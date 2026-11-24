@@ -100,3 +100,33 @@ ayrıca denetlenmedi -- `app` servisinin kod incelemesi (`app/` dizininde
 `httpx` import'u YOK, sadece `core.db`/Postgres) hiçbir dış ağ çağrısı
 yapmadığını zaten gösteriyor (bkz. `app/main.py` docstring: "app servisi
 ... orchestrator modullerini import ETMEZ").
+## V3 yeni egress: imaj hattı ve Trivy DB mirror'ı (2026-11-24)
+
+**Yöntem:** V2'dekiyle aynı — CONNECT-loglayan proxy (`HTTPS_PROXY`), orchestrator imajındaki GERÇEK `crane` ve `trivy` ile:
+`sync_trivy_db(force=True)` (1.82 GB indirme) + `resolve_digest` + `check_image_limits` (manifest) + `pull_oci_layout` (alpine:3.12) +
+allowlist DIŞI üç hedef denemesi (`evil.example.com`, `169.254.169.254`, `internal.corp.local`).
+
+**Gözlenen tekil hedefler (hepsi :443):**
+```
+4  auth.docker.io:443
+4  index.docker.io:443
+1  mirror.gcr.io:443
+1  production.cloudfront.docker.com:443
+```
+Başka hiçbir alan adı görülmedi. Allowlist dışı üç deneme proxy'ye **hiç ulaşmadı** (uygulama katmanında `registry_not_allowed` ile ağ çağrısından ÖNCE reddedildi).
+
+| Amaç | Alan adı | Not |
+|---|---|---|
+| Trivy DB (birincil) | `mirror.gcr.io` | Yedek yol (`ghcr.io`, `pkg-containers.githubusercontent.com`) bu ölçümde kullanılmadı; V3-0'da ayrıca ölçüldü |
+| Docker Hub imajları | `index.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` | |
+| Kurumsal registry | **ops ekler** (`IMAGE_REGISTRY_ALLOWLIST` + ağ allowlist'i) | Gerçek kurumsal registry bu oturumda ÖLÇÜLEMEDİ |
+| Sunucu SSH | **internet DEĞİL** (kurum içi, executor → hedef:22) | Güvenlik duvarında yalnız executor çıkış IP'sinden hedeflere izin verin |
+
+**İstek içeriği:** Trivy DB indirmesi sabit, herkese açık bir OCI deposudur (`aquasec/trivy-db`); şirket verisi (repo/paket/imaj adı) YOK.
+Registry çağrılarında **çözülen imajın adı/digest'i registry'ye gider** — bu, imajı çekmenin doğası gereğidir (LIMITATIONS #37); yalnız
+allowlist'teki registry'ler çağrılır, özel imaj adlarının Docker Hub'a gitmemesi için özel imajlar kurum içi registry'den çekilmelidir.
+TLS içeriği CONNECT proxy ile denetlenemez; içerik denetimi yukarıdaki tasarım gerekçesine dayanır (DB: sabit public yol; registry: yalnızca çekilen imaj).
+Telemetri: `trivy --disable-telemetry`; `crane` telemetri göndermez (ağ ölçümünde ek alan adı görülmedi).
+
+**Worker ağsızlığı:** imaj/host işleri de `network_mode: none` worker'da koşar (V3-2/V3-3 E2E'lerinde ağsız konteynerde çalıştırıldı). Executor yalnız
+`backend` ağındadır (DB + hedef SSH); hedef-port kısıtı Docker ile uygulanamaz (LIMITATIONS #51).

@@ -216,3 +216,23 @@ Yan bulgular:
    (`orchestrator/extraction.py:40-52`). **Ayrı karar, V3-1'de önerilecek.**
 3. İmaj/host eşleştirmesi Trivy ile spike edildi (docs/V3_ANALYSIS.md §4);
    R1'in "ikinci motor" kararı yalnız repo SCA ile ilgilidir.
+## V3-5 doğruluk (precision/recall) yenilemesi (2026-11-24)
+
+Bu tablo yalnızca **ölçülenleri** içerir; ölçülmeyenler açıkça belirtilmiştir.
+
+| Hat | Ölçüt | Sonuç | Kanıt |
+|---|---|---|---|
+| Repo SCA (V3-1) | Non-CVE advisory'lerin (RUSTSEC, MAL-, GO-, GHSA-only) bulgu üretmesi | 5/5 golden fixture bulgu üretti | `test_v3_noncve_postgres.py` |
+| Repo SCA (V3-1) | Recall: yeni advisory (canary) uçtan uca | günlük canary; başarısızlıkta alarm | `test_v3_canary_postgres.py` |
+| İmaj (V3-2) | SBOM→`trivy sbom` vs doğrudan imaj taraması | **67/67** (debian 10), temizlenmiş SBOM ile de aynı | VERIFIED_FACTS #17 |
+| Sunucu (V3-3) | Toplayıcı→üretim kod yolu→Trivy vs imaj ground-truth | **Debian 67/67, Ubuntu 2/2, UBI 8.4 1335/1335** | VERIFIED_FACTS #24 |
+| Sunucu (V3-3) | 3. parti sınıflama yanlış pozitif oranı | Maintainer yöntemi %12 (reddedildi); ad+sürüm eki yöntemi 0/84 (Debian 10), 0/92 (Ubuntu), 0/190 (UBI) | `test_official_distro_packages_are_not_flagged_third_party` |
+| Repo SCA | **Gerçek repolarda** tek-motor benzersiz bulgu / FP oranı (R1) | **ÖLÇÜLMEDİ** (insan seçimli 5-10 repo bekleniyor) | `tools/engine_union.py` hazır |
+| Repo SCA | Dependabot karşılaştırması (gerçek org) | **ÖLÇÜLMEDİ** (canlı veri/token gerekir) | `tools/dependabot_compare.py` hazır |
+| Sunucu | Gerçek RHEL doğruluğu (content-set/advisory), Vuls/OpenSCAP çapraz kontrolü | **ÖLÇÜLMEDİ** (lab VM) | ASSUMPTIONS #30 |
+| Sunucu | Ubuntu ESM / vendor-ESM düzeltmeleri gerçek veriyle | **ÖLÇÜLMEDİ** | VERIFIED_FACTS #27 |
+| Docker engine (S5) | OSV Go eşlemesi hassasiyeti | **ÖLÇÜLMEDİ**, uygulanmadı | VERIFIED_FACTS #28 |
+
+**Precision hakkında dürüst not:** imaj ve sunucu bulguları, Trivy'nin vendor DB'lerine (Debian Security Tracker, Alpine secdb, RHEL OVAL, GHSA…) güvenir;
+bizim tarafımızda sürüm karşılaştırması YOKTUR. "Birebir ground-truth" ifadesi, hattımızın Trivy'nin kendi çıktısını DEĞİŞTİRMEDEN taşıdığını gösterir; Trivy'nin
+kendi precision/recall'ını (ör. EOL OS'te eksik veri, ESM) ölçmez. EOL tabanlı imaj/host'larda sonuçlar eksik olabilir ve arayüzde böyle işaretlenir.
