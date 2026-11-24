@@ -1,0 +1,41 @@
+#!/bin/sh
+# scanner-collect v1 -- SALT-OKUNUR envanter toplayici (V3-3 S2).
+#
+# Hedefte root'a ait (0755, root:root) tek dosya olarak /usr/local/sbin/scanner-collect konumuna kurulur
+# ve authorized_keys'te FORCED COMMAND olarak baglanir (bkz. INSTALL.md). Calistirildigi hesap sudo'suzdur.
+#
+# KURALLAR (degistirmeyin):
+#   * ARGUMAN VE SSH_ORIGINAL_COMMAND TAMAMEN YOK SAYILIR (komut enjeksiyonu yok).
+#   * Yalniz asagidaki SABIT komutlar calisir; baska dosya/komut/ag erisimi YOK.
+#   * Cikti boyutu sinirlidir (8 MiB); sabit, satir tabanli, sekmeyle ayrilmis sema.
+#   * Yazma/kurma/servis degistirme YOK; paket yoneticisi yalniz SORGU modunda.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+LC_ALL=C
+export LC_ALL
+
+{
+  echo "SCANNER-COLLECT 1"
+
+  echo "[os-release]"
+  for f in /etc/os-release /usr/lib/os-release; do
+    if [ -r "$f" ]; then
+      grep -E '^(ID|ID_LIKE|VERSION_ID|VERSION_CODENAME|PRETTY_NAME)=' "$f"
+      break
+    fi
+  done
+
+  echo "[kernel]"
+  uname -r
+
+  if command -v dpkg-query >/dev/null 2>&1 && [ -r /var/lib/dpkg/status ]; then
+    echo "[packages-dpkg]"
+    dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t${db:Status-Abbrev}\t${Maintainer}\n' 2>/dev/null
+  elif command -v rpm >/dev/null 2>&1; then
+    echo "[packages-rpm]"
+    rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\t%{VENDOR}\n' 2>/dev/null
+  fi
+
+  echo "[end]"
+} | head -c 8388608

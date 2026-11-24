@@ -1,0 +1,94 @@
+SCANNER-COLLECT 1
+[os-release]
+PRETTY_NAME="Debian GNU/Linux 10 (buster)"
+VERSION_ID="10"
+VERSION_CODENAME=buster
+ID=debian
+[kernel]
+6.18.58.1-microsoft-standard-WSL2
+[packages-dpkg]
+adduser	3.118	all	adduser	3.118	ii 	Debian Adduser Developers <adduser@packages.debian.org>
+apt	1.8.2.3	amd64	apt	1.8.2.3	ii 	APT Development Team <deity@lists.debian.org>
+base-files	10.3+deb10u13	amd64	base-files	10.3+deb10u13	ii 	Santiago Vila <sanvila@debian.org>
+base-passwd	3.5.46	amd64	base-passwd	3.5.46	ii 	Colin Watson <cjwatson@debian.org>
+bash	5.0-4	amd64	bash	5.0-4	ii 	Matthias Klose <doko@debian.org>
+bsdutils	1:2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+coreutils	8.30-3	amd64	coreutils	8.30-3	ii 	Michael Stone <mstone@debian.org>
+dash	0.5.10.2-5	amd64	dash	0.5.10.2-5	ii 	Andrej Shadura <andrewsh@debian.org>
+debconf	1.5.71+deb10u1	all	debconf	1.5.71+deb10u1	ii 	Debconf Developers <debconf-devel@lists.alioth.debian.org>
+debian-archive-keyring	2019.1+deb10u2	all	debian-archive-keyring	2019.1+deb10u2	ii 	Debian Release Team <packages@release.debian.org>
+debianutils	4.8.6.1	amd64	debianutils	4.8.6.1	ii 	Clint Adams <clint@debian.org>
+diffutils	1:3.7-3	amd64	diffutils	1:3.7-3	ii 	Santiago Vila <sanvila@debian.org>
+dpkg	1.19.8	amd64	dpkg	1.19.8	ii 	Dpkg Developers <debian-dpkg@lists.debian.org>
+e2fsprogs	1.44.5-1+deb10u3	amd64	e2fsprogs	1.44.5-1+deb10u3	ii 	Theodore Y. Ts'o <tytso@mit.edu>
+fdisk	2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+findutils	4.6.0+git+20190209-2	amd64	findutils	4.6.0+git+20190209-2	ii 	Andreas Metzler <ametzler@debian.org>
+gcc-8-base	8.3.0-6	amd64	gcc-8	8.3.0-6	ii 	Debian GCC Maintainers <debian-gcc@lists.debian.org>
+gpgv	2.2.12-1+deb10u2	amd64	gnupg2	2.2.12-1+deb10u2	ii 	Debian GnuPG Maintainers <pkg-gnupg-maint@lists.alioth.debian.org>
+grep	3.3-1	amd64	grep	3.3-1	ii 	Anibal Monsalve Salazar <anibal@debian.org>
+gzip	1.9-3+deb10u1	amd64	gzip	1.9-3+deb10u1	ii 	Bdale Garbee <bdale@gag.com>
+hostname	3.21	amd64	hostname	3.21	ii 	Michael Meskes <meskes@debian.org>
+init-system-helpers	1.56+nmu1	all	init-system-helpers	1.56+nmu1	ii 	Debian systemd Maintainers <pkg-systemd-maintainers@lists.alioth.debian.org>
+libacl1	2.2.53-4	amd64	acl	2.2.53-4	ii 	Guillem Jover <guillem@debian.org>
+libapt-pkg5.0	1.8.2.3	amd64	apt	1.8.2.3	ii 	APT Development Team <deity@lists.debian.org>
+libattr1	1:2.4.48-4	amd64	attr	1:2.4.48-4	ii 	Guillem Jover <guillem@debian.org>
+libaudit-common	1:2.8.4-3	all	audit	1:2.8.4-3	ii 	Laurent Bigonville <bigon@debian.org>
+libaudit1	1:2.8.4-3	amd64	audit	1:2.8.4-3	ii 	Laurent Bigonville <bigon@debian.org>
+libblkid1	2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+libbz2-1.0	1.0.6-9.2~deb10u2	amd64	bzip2	1.0.6-9.2~deb10u2	ii 	Anibal Monsalve Salazar <anibal@debian.org>
+libc-bin	2.28-10+deb10u3	amd64	glibc	2.28-10+deb10u3	ii 	GNU Libc Maintainers <debian-glibc@lists.debian.org>
+libc6	2.28-10+deb10u3	amd64	glibc	2.28-10+deb10u3	ii 	GNU Libc Maintainers <debian-glibc@lists.debian.org>
+libcap-ng0	0.7.9-2	amd64	libcap-ng	0.7.9-2	ii 	Pierre Chifflier <pollux@debian.org>
+libcom-err2	1.44.5-1+deb10u3	amd64	e2fsprogs	1.44.5-1+deb10u3	ii 	Theodore Y. Ts'o <tytso@mit.edu>
+libdb5.3	5.3.28+dfsg1-0.5	amd64	db5.3	5.3.28+dfsg1-0.5	ii 	Debian Berkeley DB Team <team+bdb@tracker.debian.org>
+libdebconfclient0	0.249	amd64	cdebconf	0.249	ii 	Debian Install System Team <debian-boot@lists.debian.org>
+libext2fs2	1.44.5-1+deb10u3	amd64	e2fsprogs	1.44.5-1+deb10u3	ii 	Theodore Y. Ts'o <tytso@mit.edu>
+libfdisk1	2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+libffi6	3.2.1-9	amd64	libffi	3.2.1-9	ii 	Debian GCC Maintainers <debian-gcc@lists.debian.org>
+libgcc1	1:8.3.0-6	amd64	gcc-8	8.3.0-6	ii 	Debian GCC Maintainers <debian-gcc@lists.debian.org>
+libgcrypt20	1.8.4-5+deb10u1	amd64	libgcrypt20	1.8.4-5+deb10u1	ii 	Debian GnuTLS Maintainers <pkg-gnutls-maint@lists.alioth.debian.org>
+libgmp10	2:6.1.2+dfsg-4+deb10u1	amd64	gmp	2:6.1.2+dfsg-4+deb10u1	ii 	Debian Science Team <debian-science-maintainers@lists.alioth.debian.org>
+libgnutls30	3.6.7-4+deb10u12	amd64	gnutls28	3.6.7-4+deb10u12	ii 	Debian GnuTLS Maintainers <pkg-gnutls-maint@lists.alioth.debian.org>
+libgpg-error0	1.35-1	amd64	libgpg-error	1.35-1	ii 	Debian GnuPG Maintainers <pkg-gnupg-maint@lists.alioth.debian.org>
+libhogweed4	3.4.1-1+deb10u1	amd64	nettle	3.4.1-1+deb10u1	ii 	Magnus Holmgren <holmgren@debian.org>
+libidn2-0	2.0.5-1+deb10u1	amd64	libidn2	2.0.5-1+deb10u1	ii 	Debian Libidn team <help-libidn@gnu.org>
+liblz4-1	1.8.3-1+deb10u1	amd64	lz4	1.8.3-1+deb10u1	ii 	Nobuhiro Iwamatsu <iwamatsu@debian.org>
+liblzma5	5.2.4-1+deb10u1	amd64	xz-utils	5.2.4-1+deb10u1	ii 	Jonathan Nieder <jrnieder@gmail.com>
+libmount1	2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+libncursesw6	6.1+20181013-2+deb10u5	amd64	ncurses	6.1+20181013-2+deb10u5	ii 	Craig Small <csmall@debian.org>
+libnettle6	3.4.1-1+deb10u1	amd64	nettle	3.4.1-1+deb10u1	ii 	Magnus Holmgren <holmgren@debian.org>
+libp11-kit0	0.23.15-2+deb10u1	amd64	p11-kit	0.23.15-2+deb10u1	ii 	Debian GnuTLS Maintainers <pkg-gnutls-maint@lists.alioth.debian.org>
+libpam-modules	1.3.1-5	amd64	pam	1.3.1-5	ii 	Steve Langasek <vorlon@debian.org>
+libpam-modules-bin	1.3.1-5	amd64	pam	1.3.1-5	ii 	Steve Langasek <vorlon@debian.org>
+libpam-runtime	1.3.1-5	all	pam	1.3.1-5	ii 	Steve Langasek <vorlon@debian.org>
+libpam0g	1.3.1-5	amd64	pam	1.3.1-5	ii 	Steve Langasek <vorlon@debian.org>
+libpcre3	2:8.39-12	amd64	pcre3	2:8.39-12	ii 	Matthew Vernon <matthew@debian.org>
+libseccomp2	2.3.3-4	amd64	libseccomp	2.3.3-4	ii 	Kees Cook <kees@debian.org>
+libselinux1	2.8-1+b1	amd64	libselinux	2.8-1	ii 	Debian SELinux maintainers <selinux-devel@lists.alioth.debian.org>
+libsemanage-common	2.8-2	all	libsemanage	2.8-2	ii 	Debian SELinux maintainers <selinux-devel@lists.alioth.debian.org>
+libsemanage1	2.8-2	amd64	libsemanage	2.8-2	ii 	Debian SELinux maintainers <selinux-devel@lists.alioth.debian.org>
+libsepol1	2.8-1	amd64	libsepol	2.8-1	ii 	Debian SELinux maintainers <selinux-devel@lists.alioth.debian.org>
+libsmartcols1	2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+libss2	1.44.5-1+deb10u3	amd64	e2fsprogs	1.44.5-1+deb10u3	ii 	Theodore Y. Ts'o <tytso@mit.edu>
+libstdc++6	8.3.0-6	amd64	gcc-8	8.3.0-6	ii 	Debian GCC Maintainers <debian-gcc@lists.debian.org>
+libsystemd0	241-7~deb10u10	amd64	systemd	241-7~deb10u10	ii 	Debian systemd Maintainers <pkg-systemd-maintainers@lists.alioth.debian.org>
+libtasn1-6	4.13-3+deb10u1	amd64	libtasn1-6	4.13-3+deb10u1	ii 	Debian GnuTLS Maintainers <pkg-gnutls-maint@lists.alioth.debian.org>
+libtinfo6	6.1+20181013-2+deb10u5	amd64	ncurses	6.1+20181013-2+deb10u5	ii 	Craig Small <csmall@debian.org>
+libudev1	241-7~deb10u10	amd64	systemd	241-7~deb10u10	ii 	Debian systemd Maintainers <pkg-systemd-maintainers@lists.alioth.debian.org>
+libunistring2	0.9.10-1	amd64	libunistring	0.9.10-1	ii 	Jörg Frings-Fürst <debian@jff.email>
+libuuid1	2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+libzstd1	1.3.8+dfsg-3+deb10u2	amd64	libzstd	1.3.8+dfsg-3+deb10u2	ii 	Debian Med Packaging Team <debian-med-packaging@lists.alioth.debian.org>
+login	1:4.5-1.1	amd64	shadow	1:4.5-1.1	ii 	Shadow package maintainers <pkg-shadow-devel@lists.alioth.debian.org>
+mawk	1.3.3-17+b3	amd64	mawk	1.3.3-17	ii 	Steve Langasek <vorlon@debian.org>
+mount	2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+ncurses-base	6.1+20181013-2+deb10u5	all	ncurses	6.1+20181013-2+deb10u5	ii 	Craig Small <csmall@debian.org>
+ncurses-bin	6.1+20181013-2+deb10u5	amd64	ncurses	6.1+20181013-2+deb10u5	ii 	Craig Small <csmall@debian.org>
+passwd	1:4.5-1.1	amd64	shadow	1:4.5-1.1	ii 	Shadow package maintainers <pkg-shadow-devel@lists.alioth.debian.org>
+perl-base	5.28.1-6+deb10u1	amd64	perl	5.28.1-6+deb10u1	ii 	Niko Tyni <ntyni@debian.org>
+sed	4.7-1	amd64	sed	4.7-1	ii 	Clint Adams <clint@debian.org>
+sysvinit-utils	2.93-8	amd64	sysvinit	2.93-8	ii 	Debian sysvinit maintainers <debian-init-diversity@chiark.greenend.org.uk>
+tar	1.30+dfsg-6+deb10u1	amd64	tar	1.30+dfsg-6+deb10u1	ii 	Bdale Garbee <bdale@gag.com>
+tzdata	2024a-0+deb10u1	all	tzdata	2024a-0+deb10u1	ii 	GNU Libc Maintainers <debian-glibc@lists.debian.org>
+util-linux	2.33.1-0.1+deb10u1	amd64	util-linux	2.33.1-0.1+deb10u1	ii 	LaMont Jones <lamont@debian.org>
+zlib1g	1:1.2.11.dfsg-1+deb10u2	amd64	zlib	1:1.2.11.dfsg-1+deb10u2	ii 	Mark Brown <broonie@debian.org>
+[end]
