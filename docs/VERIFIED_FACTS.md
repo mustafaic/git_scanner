@@ -97,4 +97,34 @@ Doğrulama tarihi (hepsi için): **2026-11-08**.
 3. **Gitleaks fingerprint'i satır numarasına bağlı ve kararsız.** master_prompt.md 4.4'teki "kararlı fingerprint" beklentisiyle çelişiyor — Aşama 3 tasarımında kullanıcı kararı gerekiyor (bkz. Aşama 0 raporu).
 4. **`tools/inventory.py` Contents API yerine Blobs API kullanacak şekilde güncellendi** — boyut limiti ayrımıyla uğraşmadan tutarlı çalışır.
 5. **Webhook IP allowlist'i statik değil, periyodik yenileme gerektirir** (Aşama 2b, koşullu modül — henüz onaylanmadı).
-6. **KULLANICI KARARLARI (Aşama 0 DUR noktası, 2026-11-08):** (a) Build (DefectDojo değerlendirmesi şimdilik atlandı, sıfırdan inşa edilecek); (b) eşleştirme stratejisi S2 (lockfile tabanlı) onaylandı, bkz. MATCHING_SPIKE.md §6; (c) Gitleaks fingerprint için kendi ikincil fingerprint'imiz (rule ID + dosya yolu + secret-content hash) hesaplanacak, bkz. ASSUMPTIONS.md §3; (d) **webhook modülü (Aşama 2b) KAPALI** — MVP hızlı yoklama + elle tetikleme + günlük uzlaştırma ile ilerleyecek, webhook sonraya bırakıldı.
+6. **(V3 eki: aşağıdaki "V3-0 spike'ları" bölümü, 2026-11-24.)** **KULLANICI KARARLARI (Aşama 0 DUR noktası, 2026-11-08):** (a) Build (DefectDojo değerlendirmesi şimdilik atlandı, sıfırdan inşa edilecek); (b) eşleştirme stratejisi S2 (lockfile tabanlı) onaylandı, bkz. MATCHING_SPIKE.md §6; (c) Gitleaks fingerprint için kendi ikincil fingerprint'imiz (rule ID + dosya yolu + secret-content hash) hesaplanacak, bkz. ASSUMPTIONS.md §3; (d) **webhook modülü (Aşama 2b) KAPALI** — MVP hızlı yoklama + elle tetikleme + günlük uzlaştırma ile ilerleyecek, webhook sonraya bırakıldı.
+
+---
+
+## V3-0 spike'ları (Trivy / crane / host eşleştirme) — doğrulama tarihi: 2026-11-24
+
+Ortam: Windows 11 + Docker Desktop 29.9.3; Linux testleri `aquasec/trivy:0.76.2`
+(`sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb`)
+konteynerinde `--network none --read-only --cap-drop ALL --security-opt
+no-new-privileges:true --tmpfs /tmp` ile (worker ile aynı kısıtlar). Tüm girdiler
+herkese açık/sentetik; şirket verisi KULLANILMADI. İkili dosyalar resmi release
+checksum dosyasıyla doğrulandı: trivy 0.76.2 windows-64bit.zip `691f737a…ddb6`,
+osv-scanner 2.7.0 `9964ed64…6438`, crane v0.22.1 `0e073ea8…8b21`.
+
+| # | İddia | Durum | Kanıt |
+|---|---|---|---|
+| 1 | Trivy offline bayrakları: `--skip-db-update --skip-java-db-update --skip-check-update --skip-vex-repo-update --offline-scan --disable-telemetry --skip-version-check --no-progress`. `--skip-check-update` `trivy sbom` komutunda YOKTUR (`unknown flag`) — bayraklar alt komuta göre değişir. | **AMPİRİK DOĞRULANDI** | `--help` + gerçek çalıştırma |
+| 2 | **`trivy fs`/`image` varsayılan `--scanners vuln,secret`** → secret tarayıcı AÇIK gelir. D4 gereği HER çağrıda `--scanners vuln` verilmeli. `trivy sbom` varsayılanı `vuln`. `--scanners vuln` ile JSON'da `Secrets` anahtarı yok. | **AMPİRİK DOĞRULANDI** | spike çıktıları |
+| 3 | DB salt-okunur mount edilince `trivy image` varsayılan fs cache ile ÇÖKER (`unable to open cache DB: open /db/fanal/fanal.db: read-only file system`). Çözüm: `--cache-backend memory`. `trivy sbom` varsayılanı zaten memory. | **AMPİRİK DOĞRULANDI** | 3 deneme |
+| 4 | `trivy image --input <docker-archive.tar>` VE `--input <OCI layout DİZİNİ>` Linux konteynerinde, ağsız, salt-okunur DB ile çalışır. Windows yerel ikilisi OCI yolunu `C\index.json` diye yanlış ayrıştırdı (sürücü harfi); üretim Linux olduğu için etkisiz. | **AMPİRİK DOĞRULANDI** | alpine/debian/ubuntu/ubi8 |
+| 5 | Trivy DB varsayılan kaynak sırası `mirror.gcr.io/aquasec/trivy-db:2` → `ghcr.io/aquasecurity/trivy-db:2`. Açılmış `trivy.db` ≈ **1.82 GB** (1 815 789 568 bayt), indirme ~18 sn. Java DB (`trivy-java-db:1`) yalnız JAR taramasında gerekir. | **AMPİRİK DOĞRULANDI** | indirme + `ls` |
+| 6 | **Egress allowlist (CONNECT-loglayan proxy ile ölçüldü):** Trivy DB varsayılan → `mirror.gcr.io:443`; ghcr yedek yolu → `ghcr.io:443` + `pkg-containers.githubusercontent.com:443`; crane ile Docker Hub imajı → `index.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` (:443). Başka alan adı görülmedi. Ölçüm `--disable-telemetry` ile yapıldı; bayraksız telemetri davranışı test EDİLMEDİ. | **AMPİRİK DOĞRULANDI** (kapsam: bu 3 indirme türü) | proxy logu |
+| 7 | `crane pull --format oci` bir **OCI layout DİZİNİ** üretir (tar değil); `--format tarball` docker-archive tar üretir. Digest ile çekim (`repo@sha256:…`) çalışır, `crane digest <tag>` etiketi digest'e çözer, `--platform linux/amd64` tek mimari seçer. Docker daemon GEREKMEZ. | **AMPİRİK DOĞRULANDI** | crane v0.22.1 |
+| 8 | Bu geliştirme ağında `production.cloudfront.docker.com` bağlantısı aralıklı sıfırlandı; 1–3 tekrar denemede başarılı. İmaj çekicide retry/backoff ZORUNLU. | **GÖZLEM** | 6 pull denemesi |
+| 9 | Trivy imaj JSON'u `Metadata.OS = {Family, Name, EOSL}` döner; EOL OS için `EOSL: true` (debian 10.13, ubuntu 20.04 → true). EOL rozeti (S4a) Trivy'den okunabilir. | **AMPİRİK DOĞRULANDI** | JSON çıktıları |
+| 10 | Trivy ID'leri ağırlıkla CVE/GHSA (+ nadiren NSWG-ECO); RUSTSEC-/GO-/PYSEC-/MAL- gibi OSV-yerel kimlikleri **taşımaz**; OSV-Scanner taşır. | **AMPİRİK DOĞRULANDI** (fixture) | MATCHING_SPIKE.md R1 |
+| 11 | Ubuntu 20.04 (standart destek bitti) imajında Trivy yalnız **2** zafiyet raporladı (`EOSL: true`); ESM'ye özel düzeltmeler görünmez. S4 "ESM'de PATCH_AVAILABLE gösterme" kuralı için veri. | **AMPİRİK DOĞRULANDI** (tek imaj) | ubuntu2004.json |
+| 12 | `univers` 32.0.1: `NpmVersionRange.from_native("^4.17.0")` → `vers:npm/>=4.17.0\|<5.0.0`; `PypiVersionRange.from_native(">=2.0,<2.2.4")` çalışır. **Aralık kesişimi operatörü YOK**; sınır-noktası denemesi açık-alt-sınırlı aralıklarda (`>1.0`) kaçırır. | **AMPİRİK DOĞRULANDI** | venv smoke test |
+| 13 | **D5:** imaj → CycloneDX SBOM (`trivy image --format cyclonedx`) → `trivy sbom` ile ağsız yeniden eşleştirme, doğrudan imaj taramasıyla **birebir aynı** (debian 10: 67/67 bulgu, `EOSL` dahil). Günlük eşleştirme imajı yeniden çekmeden yapılabilir. | **AMPİRİK DOĞRULANDI** | cmp_img |
+| 14 | **S3 Debian:** `dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t${db:Status-Abbrev}\n'` düz-metin çıktısından üretilen SBOM, kaynak paket bilgisiyle imaj ground-truth'una **67/67 eşit**; **kaynak paket bilgisi OLMADAN yalnız 4/67** (59 pakette binary≠source; sessiz %94 recall kaybı). OS sürümü `10` (yalnız major) da yeterli. | **AMPİRİK DOĞRULANDI** (debian 10 imajı) | H_nosrc/H_src |
+| 15 | **S3 Ubuntu 20.04** (2/2) ve **S3 RHEL-türevi UBI 8.4** (`rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\t…'` + `SrcName/SrcVersion/SrcRelease` özellikleri) düz metin SBOM'u imaj ground-truth'una eşit (1335/1335). Host rpmdb ikilisi AYRIŞTIRILMADI. **Kısıt:** UBI imajında içerik-seti (content set) bilgisi vardı; hostta yok → RHEL doğruluğu content-set'siz de aynı çıktı ama bu UBI'ye özgü olabilir; **gerçek RHEL VM'de DOĞRULANMADI.** | **KISMEN DOĞRULANDI** | HU/HR_cs/HR_nocs |

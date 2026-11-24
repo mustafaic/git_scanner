@@ -158,3 +158,61 @@ tarafında yeniden kullanılabilir.**
 | CVSS sayısal skor doğrudan geliyor mu? | **HAYIR** — vektörden hesaplanmalı (yeni bulgu, Aşama 2 tasarımına girdi) |
 | Monorepo/çoklu-lockfile bağımsız hata izolasyonu | **TEST EDİLMEDİ** (Aşama 2 fixture'ında yapılacak) |
 | pom.xml gerçek "resolved" sürüm üretiyor mu (offline)? | **TEST EDİLMEDİ** — ASSUMPTIONS.md madde 5'te açık kaldı |
+
+---
+
+# V3-0 / R1 — Trivy ikinci motor ölçümü (2026-11-24)
+
+**Durum: ÖN ÖLÇÜM (fixture). Karar kriteri için insan seçimli 5–10 gerçek repo
+ölçümü BEKLENİYOR — kalıcı ekleme onayı bu ölçümden sonra istenecek.**
+
+Yöntem: aynı fixture'lar OSV-Scanner 2.7.0 (`--offline --offline-vulnerabilities`)
+ve Trivy 0.76.2 (`fs --scanners vuln --offline-scan --skip-db-update ...`, bayrak
+listesi: VERIFIED_FACTS V3-0 #1) ile bozuk proxy (`127.0.0.1:1`) altında
+çalıştırıldı; ikisi de ağsız tam sonuç üretti. Eşleştirme: kayıtlar (paket@sürüm,
+ID ∪ alias) kümeleriyle kesişimden kümelendi. Ölçüm betikleri oturum
+scratchpad'indeydi; kalıcı araç V3-1'de `tools/` altına alınacak.
+
+Fixture'lar (sentetik): npm lodash 4.17.15, go.mod gin v1.6.3, Cargo.lock
+(rust-crypto 0.2.36, chan 0.1.23, time 0.1.43, smallvec 0.6.9), requirements.txt
+(requests 2.19.1, Django 2.2.0, PyYAML 5.3, embiggen 0.11.97), Gemfile.lock
+(nokogiri 1.10.0, rack 2.0.5).
+
+| Ekosistem | Her iki motor | Yalnız OSV | Yalnız Trivy |
+|---|---|---|---|
+| npm | 5 | 0 | 1 |
+| Go | 3 | 0 | 0 |
+| crates.io | 6 | 2 | 0 |
+| PyPI | 50 | 1 | 0 |
+| RubyGems | 83 | 0 | 3 |
+| **Toplam** | **147** | **3** | **4** |
+
+Yalnız-tek-motor kayıtlarının değerlendirmesi (elle, OSV kaydı/aralığı okunarak):
+
+- **Yalnız OSV (3) — 3'ü de gerçek benzersiz:** `RUSTSEC-2016-0005` (rust-crypto
+  0.2.36), `RUSTSEC-2018-0014` (chan 0.1.23), `MAL-2026-5314` (embiggen 0.11.97,
+  kötü amaçlı paket). Üçünde de CVE/GHSA kimliği YOK; Trivy bu kimlik türlerini
+  taşımıyor (VERIFIED_FACTS V3-0 #10).
+- **Yalnız Trivy (4):** `NSWG-ECO-516` (lodash, CVE'siz Node Security WG kaydı —
+  benzersiz gerçek olma ihtimali yüksek, kaynak metin okunmadı) ve nokogiri 1.10.0
+  için 3 kayıt (CVE-2022-24839, CVE-2022-23437, GHSA-g9g8-vgvw-g3vf). İlk ikisi
+  bilgime göre yalnız **JRuby** etkiliyor ve fixture `PLATFORMS: ruby` → **olası
+  yanlış pozitif** (advisory metni bu oturumda DOĞRULANMADI). Üçüncüsü
+  adjudicate edilmedi.
+- Özet: fixture'da OSV'nin benzersiz katkısı 3 gerçek; Trivy'nin 1 olası gerçek +
+  3 olası FP. **Bu, Trivy'nin değerini tek başına göstermez**; asıl soru gerçek
+  repolarda (npm/Maven/PyPI transitif ağaçları) ölçülecek.
+
+Yan bulgular:
+
+1. Kimlik uzayları farklı: birleştirme `ID ∪ alias` kesişimiyle yapılmalı. OSV
+   şeması `related`/`upstream` alanı da kullanıyor — bazı eşdeğer kayıtlar
+   `aliases`'ta görünmüyor (ör. nokogiri GHSA kayıtları `aliases: None`).
+   Kümeleme yalnız `aliases`'a dayanırsa iki motor için sahte "benzersiz" çıkar.
+2. Trivy `--list-all-pkgs` varsayılan **true** (JSON'da `Packages`): Trivy aynı
+   çağrıda tam envanteri de veriyor. Mevcut Hat A (kendi lockfile ayrıştırıcıları)
+   yalnız 11 dosya adını tanıyor; pnpm-lock.yaml, requirements.txt, uv.lock,
+   pdm.lock, bun.lock, pom.xml, packages.config, deps.json vb. kapsam dışı
+   (`orchestrator/extraction.py:40-52`). **Ayrı karar, V3-1'de önerilecek.**
+3. İmaj/host eşleştirmesi Trivy ile spike edildi (docs/V3_ANALYSIS.md §4);
+   R1'in "ikinci motor" kararı yalnız repo SCA ile ilgilidir.

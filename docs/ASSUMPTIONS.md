@@ -237,3 +237,53 @@ karardır -- sistem artık tek faktörlü (sadece parola) kimlik doğrulama
 kullanıyor. Argon2id parola hash'leme, giriş rate-limit + geçici kilitleme
 ve oturum güvenliği (HttpOnly+SameSite, boşta zaman aşımı) DEĞİŞMEDİ.
 
+---
+
+# V3 varsayımları (2026-11-24, V3-0) — DOĞRULANMADI
+
+Bunlar V3-0 spike'larında ölçülemeyen noktalardır; ilgili aşamada gerçek
+lab VM/gerçek veriyle netleştirilecek.
+
+## 15. RHEL host eşleştirmesi: content-set duyarlılığı
+
+**Varsayım:** `/etc/yum.repos.d/redhat.repo` içindeki etkin repo kimlikleri
+(`rhel-8-for-x86_64-baseos-rpms` vb.) sudo'suz okunabilir ve SBOM'a
+`aquasecurity:trivy:ContentSet` özelliği olarak eklenince Trivy RHEL
+advisory'lerini doğru süzer.
+**Neden doğrulanamadı:** Spike UBI 8.4 imajıyla yapıldı (host değil); content-set
+verilse de verilmese de çıktı aynıydı, yani Trivy'nin içerik-seti yokken ne
+yaptığı (tüm setleri mi varsayıyor?) bu veriyle ayırt edilemedi. EUS/E4S/3.
+parti repo içeren gerçek bir RHEL hostta sonuç farklı olabilir.
+**Nasıl netleştirilir:** V3-3'te gerçek RHEL lab VM'de: (a) `redhat.repo`
+okunabilirliği, (b) content-set'li/siz SBOM farkı, (c) gerekirse Vuls/OpenSCAP
+çapraz kontrolü.
+
+## 16. Çalışan kernel dışı eski kernel paketleri
+
+**Varsayım:** Toplayıcı SBOM'unu oluştururken yalnız `uname -r` ile eşleşen
+kernel paketini bırakıp diğer `kernel*`/`linux-image-*` paketlerini
+düşürmek yeterli ve güvenli. Konteyner spike'ında kernel paketi olmadığı için
+TEST EDİLMEDİ (Debian: `linux-image-$(uname -r)`; RHEL: `kernel-core`/`kernel-modules`
+sürüm-sürüm eşlemesi farklı).
+
+## 17. 3. parti repo paketlerini tespit için vendor/kaynak verisi
+
+**Varsayım:** RPM'de `%{VENDOR}`/`%{PACKAGER}` yeterli; dpkg'de `Origin`
+doğrudan `dpkg-query`'de yok, `apt-cache policy`/`/var/lib/apt/lists/*Release`
+gerekebilir (sudo'suz okunur mu belirsiz). Docker-ce/containerd.io/nginx.org/
+nodesource/PGDG/mongodb tespiti için paket→repo eşlemesi lab VM'de doğrulanmalı.
+
+## 18. Ubuntu ESM / Pro durumu
+
+**Gözlem:** Ubuntu 20.04 imajında Trivy yalnız 2 bulgu üretti (EOSL=true).
+**Varsayım:** ESM'ye özel düzeltmeler Trivy DB'sinde yok; bu yüzden "PATCH_AVAILABLE"
+asla ESM'ye bağımlı bir düzeltme için gösterilmez (S4). Ubuntu Pro bağlı
+bir hostta davranış TEST EDİLMEDİ.
+
+## 19. Trivy telemetri: bayraksız davranış
+
+`--disable-telemetry` bayrağı VAR (`--help`). Bayraksız çalıştırmada ne
+gönderildiği ölçülmedi; çünkü worker `network_mode: none` ve orchestrator'da
+her çağrıya bayrak verilecek. Egress testi (V3-5) bayraksız bir deneme de
+içermeli (kanıt amaçlı, izole ortamda).
+
