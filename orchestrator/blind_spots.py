@@ -65,6 +65,10 @@ def _add(bucket: Dict[str, Any], category: str, sample: str) -> None:
         entry["samples"].append(sample[:SAMPLE_MAX_CHARS])
 
 
+def add_blind_spot_sample(spots: Dict[str, Any], category: str, sample: str) -> None:
+    _add(spots, category, sample)
+
+
 def _dirname(path: str) -> str:
     return path.rsplit("/", 1)[0] if "/" in path else ""
 

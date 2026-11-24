@@ -35,6 +35,7 @@ BLIND_SPOT_LABELS = {
     "manifest_without_lockfile": "Lockfile'ı olmayan manifest'ler",
     "git_url_dependency": "Git/URL/yerel bağımlılıklar (advisory eşleşmesi yapılamaz)",
     "unpinned_requirement": "requirements.txt'te sürümü sabitlenmemiş satırlar",
+    "manifest_spec_unparsed": "package.json'da sürüm aralığı olmayan şartnameler (dist-tag/git/URL/workspace) — aralık eşleşmesi yapılamaz",
 }
 
 

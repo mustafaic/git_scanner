@@ -68,6 +68,7 @@ from orchestrator.jobs import (
     enqueue_job,
     fail_job,
 )
+from orchestrator.manifest_match import run_manifest_match
 from orchestrator.matching import current_ecosystems, is_advisory_data_fresh, run_daily_match, run_immediate_match
 from orchestrator.mirror import apply_mirror_result, sync_epss, sync_kev, sync_osv_ecosystem_db
 from orchestrator.refs import list_candidate_refs, mark_ref_scanned, parse_patterns, sync_repo_refs
@@ -485,6 +486,12 @@ def _run_hat_b_full_match() -> None:
             session, staging_dir, _osv_binary_path, settings.db_cache_dir, db_is_fresh=db_fresh,
             smtp_settings=smtp_settings, notify_recipients=notify_recipients, teams_settings=teams_settings,
         )
+        # R4: lockfile'siz manifest kisitlari (POSSIBLY_AFFECTED / Needs Review) -- ayri savepoint'te.
+        try:
+            with session.begin_nested():
+                run_manifest_match(session, Path(settings.db_cache_dir), db_fresh)
+        except Exception:  # noqa: BLE001 - manifest hatasi tam eslestirmeyi bozmamali
+            LOG.exception("Manifest aralik eslestirmesi basarisiz")
         _write_heartbeat(session, "hat_b")
 
 

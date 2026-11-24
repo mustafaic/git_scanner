@@ -30,6 +30,7 @@ from core.worker_protocol import (
     write_job,
 )
 from orchestrator.blind_spots import (
+    add_blind_spot_sample,
     classify_tree,
     find_non_registry_dependencies,
     find_unpinned_requirements,
@@ -345,6 +346,25 @@ def extract_repository(
                     relation=comp.get("relation", "unknown"), is_current=True,
                 )
             )
+
+    # R4: lockfile'siz manifest kisitlari (ayri tablo; bulgu uretimi daily Hat B'de).
+    from orchestrator.manifest_extract import sync_manifest_dependencies
+
+    try:
+        manifest_summary = sync_manifest_dependencies(
+            session, api_base_url, auth, repo, ref, scan_run.id, tree_entries, [p for p, _, _ in lockfiles],
+            changed_contents, truncated, http_client,
+        )
+    except Exception as exc:  # noqa: BLE001 - manifest hatasi lockfile taramasini bozmamali
+        LOG.exception("Manifest senkronu basarisiz: %s", repo.full_name)
+        manifest_summary = {"error": str(exc)[:200]}
+    details = dict(scan_run.details or {})
+    details["manifest"] = manifest_summary
+    spots = details.get("blind_spots") or {}
+    for spec in manifest_summary.get("skipped_specs", []) or []:
+        add_blind_spot_sample(spots, "manifest_spec_unparsed", spec)
+    details["blind_spots"] = spots
+    scan_run.details = details
 
     scan_run.status = "partial" if any_failure else "success"
     scan_run.finished_at = dt.datetime.now(dt.timezone.utc)
