@@ -199,3 +199,21 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 42. **Orchestrator tek süreç varsayımı** (staging kilidi, ASSUMPTIONS #27).
 43. **İmaj envanteri DB'de** (gzip CycloneDX, temizlenmiş; imaj başına ~5-250 KB). Kullanılmayan imajların
     envanteri 14 gün sonra silinir; yeniden kullanılırsa yeniden çekilir.
+## V3-3 ile gelen sınırlar (2026-11-24)
+
+44. **Sunucu taraması varsayılan KAPALI** (`HOST_SCAN_ENABLED=false`); açılmadan önce SOC bildirimi, scanner IP allowlist'i ve yazılı onay (RUNBOOK §13).
+45. **Desteklenen OS:** yalnız Debian, Ubuntu, RHEL (spike ile doğrulananlar). CentOS/Rocky/Alma/Oracle/SUSE/Alpine host'lar NOT_ASSESSED (`os_unsupported`).
+    **RHEL doğruluğu gerçek RHEL'de ölçülmedi** (ASSUMPTIONS #30); Vuls/OpenSCAP çapraz kontrolü YAPILMADI (lab VM gerekir).
+46. **3. parti paket tespiti sezgiseldir:** ad listesi (docker-ce, containerd.io, mongodb-org*…) + sürüm eki (pgdg, nodesource, ~codename) + RPM vendor.
+    Rastgele PPA/özel depo paketi dpkg'de TESPİT EDİLEMEZ ve distro advisory'siyle (yanlış) eşleşebilir (apt origin verisi toplanmıyor).
+    Maintainer-alan adı yöntemi %12 yanlış pozitif verdiği için REDDEDİLDİ.
+47. **Docker engine/containerd/runc (S5):** 3. parti depo paketleri distro DB'sinde yok → `NOT_ASSESSED`. OSV Go eşlemesi spike ile mekanik doğrulandı,
+    hassasiyeti doğrulanmadı; **uygulanmadı (onay bekliyor)**.
+48. **Kernel:** yalnız çalışan kernel'in paketleri taranır; eski kernel paketleri gürültü olmasın diye atlanır (sayısı taramada gösterilir).
+    Canlı yama (livepatch/kpatch) durumu BİLİNMEZ → livepatch'li host'ta kernel bulgusu fazla raporlanabilir.
+49. **Ubuntu ESM kuralı sentetik testli** (VERIFIED_FACTS #27); ESM'ye bağlı düzeltmeler çoğunlukla zaten DB'de görünmez (EOL rozeti şart).
+50. **Sanity gate muhafazakârdır:** paket sayısı 0.5×–2× dışı veya OS ailesi değişimi PARTIAL olur; meşru büyük değişim (toplu kurulum/OS yükseltme)
+    bir tarama boyunca bulgu kapatmayı geciktirir (sonraki tarama kendi kendine düzelir).
+51. **Executor tek makine, tek süreç;** ağ kısıtı (yalnız hedef SSH portları) Docker ile uygulanamaz → kurum güvenlik duvarında yapılmalıdır.
+    DB kullanıcısı executor için ayrı/kısıtlı değildir (aynı kullanıcı).
+52. **Bildirim/dışa aktarma/manuel durum yok** sunucu bulgularında da (LIMITATIONS #38 ile aynı).

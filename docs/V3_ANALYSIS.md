@@ -351,3 +351,37 @@ watchdog (+3).
 - Kurumsal registry (kimlik, alan adı) gerçek ortamda DOĞRULANMADI: kullanıcı lab'ında test edecek (RUNBOOK §12).
 - Büyük (>500 MB) imaj ve kurum ağı ölçümleri yok (PERF §7).
 - Egress'in proxy ile ölçümü ve EGRESS_REPORT güncellemesi V3-5'te.
+
+---
+
+## 11. V3-3 sonucu (2026-11-24)
+
+### 11.1 Mimari
+`hosts` / `host_scans` / `host_findings` / `host_finding_events` (migration 0012; imaj bulgularıyla AYNI genel yaşam döngüsü kodu:
+`core/image_model.ingest_asset_findings`). **Executor** yeni servis (`deploy/Dockerfile.executor`): SSH anahtarları yalnız burada;
+ham toplayıcı çıktısını `host_scans.raw_output`a yazar, YORUMLAMAZ. **Orchestrator** ayrıştırır (`orchestrator/hosts.py`): katı parser →
+kernel filtresi → 3. parti dışlama → CycloneDX SBOM → worker `trivy_sbom_match` → bulgular; SBOM host başına son 3 tarama saklanır,
+yeni DB gelince SSH'siz yeniden eşleştirilir. Kill-switch `settings` tablosunda; executor her döngüde ve bağlantıdan önce okur.
+
+### 11.2 Gerçek bileşenlerle doğrulananlar
+Gerçek toplayıcı çıktısı + üretim kod yolu + gerçek Trivy = imaj ground-truth'u (Debian 67/67, Ubuntu 2/2, UBI 1335/1335).
+Gerçek OpenSSH sshd (Ubuntu 20.04) uçtan uca: forced command istenen komutu çalıştırmadı; pinli yanlış host anahtarı, yetkisiz anahtar, eksik anahtar,
+kill-switch doğru davrandı; ardından ham çıktı → orchestrator → gerçek worker/Trivy → host bulguları. Detay: VERIFIED_FACTS #23-28.
+
+### 11.3 Testlerin yakaladığı gerçek hatalar (düzeltildi)
+(1) `process_collected` host'un OS'unu gate'ten ÖNCE güncelliyordu → "OS ailesi değişti" kontrolü hiç tetiklenemezdi.
+(2) Maintainer-alan adı ile 3. parti sınıflaması gerçek Debian'da %12 yanlış pozitif (reddedildi).
+
+### 11.4 S5 (Docker engine/containerd/runc) — ÖNERİ, onay bekliyor
+Mekanik eşleme çalışıyor (VERIFIED_FACTS #28); **hassasiyet doğrulanmadı**. Öneri: `docker-ce` → `github.com/docker/docker`,
+`containerd.io` → `github.com/containerd/containerd` (paket sürümünden epoch/`-N~distro` atılır; `v` öneki sonucu değiştirmiyor),
+OSV Go DB + osv-scanner (V2 yolu) ile; `containerd.io` içine gömülü **runc sürümü paket meta verisinden bilinemez** (çalıştırıp `--version` almak
+"hostta üçüncü taraf ikili çalıştırma" olur, kapsam dışı) → gömülü runc NOT_ASSESSED. Hassasiyet için lab'da bilinen sürümlü bir docker-ce hostu
+gerekir. Onay verilirse: `core/host_collector.py`'ye modül eşleme tablosu + `orchestrator/hosts.py`'ye ek osv eşleştirme adımı (~1 gün).
+
+### 11.5 Test durumu
+`docker compose run --rm test-runner pytest tests -q` → **761 geçti** (V3-2 sonu: 605).
+
+### 11.6 Yapılmayanlar / açık
+Gerçek RHEL / Debian / Ubuntu lab VM'lerinde ölçüm (kullanıcı lab'ında yapılacak); Vuls/OpenSCAP çapraz kontrolü; S5 uygulaması (onay);
+bir gerçek hostta pilot (kullanıcı onayı + SOC bildirimi); bildirim/dışa aktarma.

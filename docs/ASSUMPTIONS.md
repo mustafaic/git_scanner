@@ -336,3 +336,14 @@ tek replika, uvicorn tek worker). Birden çok süreç/replika çalıştırılır
 ## 28. Trivy DB tazeliği = `metadata.UpdatedAt` (V3-2)
 Bulgu kapatma kapısı DB'nin YAYIN zamanına bakar (`TRIVY_DB_MAX_AGE_SECONDS`, 72 sa), indirme zamanına
 değil: mirror "başarılı" olsa bile yukarı akış bayatsa hiçbir imaj bulgusu kapanmaz.
+## 29. Host toplayıcı sudo'suz çalışır (V3-3)
+`dpkg-query` (dpkg durum dosyası herkesçe okunur) Ubuntu 20.04'te sudo'suz kullanıcıyla doğrulandı. `rpm -qa`'nın sudo'suz
+kullanıcıyla tüm paketleri döndürmesi RHEL'de beklenen davranıştır (rpmdb okunabilir) ama GERÇEK RHEL'de DOĞRULANMADI.
+Hardened (ör. `hidepid`, özel rpmdb izinleri) hostlarda envanter eksik/boş dönebilir: boş/eksik çıktı sanity gate'e takılır.
+
+## 30. RHEL content-set (V3-3, #15'i günceller)
+UBI 8.4 ile (content-set olsun/olmasın) 1335/1335 doğrulandı; ama UBI'ye özgü olabilir. Toplayıcı v1 repo yapılandırmasını
+(`/etc/yum.repos.d/redhat.repo`) TOPLAMAZ (S2 kapsamı dışı). Gerçek RHEL lab VM'inde ölçülmeden RHEL doğruluğu İDDİA EDİLMEZ.
+
+## 31. Aynı CVE, aynı host'ta bir kez (V3-3)
+Bulgu anahtarı (host, paket-purl, sürüm, advisory). Aynı paketin birden çok mimarisi (`amd64`+`i386`) ayrı purl olduğundan ayrı bulgu olabilir.

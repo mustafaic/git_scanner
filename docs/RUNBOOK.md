@@ -240,3 +240,37 @@ IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry     # kurum registry'si i
 | Bulgular kapanmıyor | Trivy DB yayın yaşı > 72 sa (Overview "Tarama sağlığı") veya sanity gate (`images.last_error`: `trivy_db_stale`, `empty_results_for_nonempty_inventory`, `os_family_changed`) |
 | `insufficient_disk` | `image_store`/`trivy_db` volume'larında yer aç (`IMAGE_MIN_FREE_BYTES`) |
 | Trivy DB inmiyor | `advisory_mirror_syncs` (source=`trivy-db`) hata alanı; başarısızlıkta en az 1 saat ara ile yeniden denenir |
+## 13. Sunucu OS CVE taraması (V3-3)
+
+**Varsayılan KAPALI.** Açmadan ÖNCE (zorunlu): (1) SOC/altyapı ekibine bildirim, (2) scanner (executor) çıkış IP'sinin hedef hostlarda ve ağda allowlist'e
+alınması, (3) YAZILI ONAY. Hedef taraf kurulumu: `deploy/host-collector/INSTALL.md`.
+
+1. **Yedek:** `docker compose run --rm backup` (migration 0012 yalnız ek tablo/sütun; `alembic downgrade 0011` denendi).
+2. **Anahtar üret (prod ve nonprod AYRI):**
+   ```
+   ssh-keygen -t ed25519 -N '' -C scanner@platform -f deploy/secrets/ssh-keys/prod-web
+   ssh-keygen -t ed25519 -N '' -C scanner@platform -f deploy/secrets/ssh-keys/nonprod-web
+   chown 10002 deploy/secrets/ssh-keys/*; chmod 0400 deploy/secrets/ssh-keys/*
+   ```
+   Genel anahtarı (`*.pub`) hedeflerin `authorized_keys` satırına koyun (INSTALL.md §3). Özel anahtar YALNIZ bu dizinde, yalnız `executor` servisine mount edilir.
+3. **Güvenlik duvarı:** executor çıkışını yalnız hedef host IP:SSH port'larına izin verecek şekilde kısıtlayın (Docker bunu yapamaz).
+4. `.env`: `HOST_SCAN_ENABLED=true`; `docker compose up -d --build` (executor servisi + orchestrator host döngüsü + Trivy DB mirror başlar).
+5. Panel → *Altyapı → Sunucular → + Sunucu ekle*: ad, IP, port, kullanıcı (root olamaz), ortam, anahtar referansı (`prod-…`/`nonprod-…`), host anahtarı + **beklenen parmak izi**.
+6. *Şimdi tara* → ~1 dk içinde executor toplar; orchestrator ≤10 dk içinde işler (Sunucular listesinde OS/EOL, bulgular).
+7. **Kill-switch:** *Sunucular* sayfası → "Tüm sunucu taramalarını durdur" (anında; yeniden başlatma da oradan). Her SSH eylemi *Audit Log*'da (`host_ssh_collect_*`).
+
+**Lab'da kendi testin için**
+- Debian/Ubuntu/RHEL VM'lerine INSTALL.md ile kur → ekle → bulgular; aynı VM'de Docker imajı çekip (imaj hattı) sonuçları karşılaştır.
+- Yanlış host anahtarı gir → `HOST ANAHTARI UYUŞMUYOR`; farklı ortam anahtarı gir → kayıt reddedilir; kill-switch → yeni SSH yok.
+- Eski kernel paketi olan host: "yok sayılan eski kernel paketi" sayısı taramada görünür. 3. parti repo (docker-ce vb.): Coverage → "3. parti paketler (NOT_ASSESSED)".
+- RHEL VM'de **doğruluk ölçümü** (ASSUMPTIONS #30): bulgu sayısını Vuls/OpenSCAP çıktısıyla karşılaştırıp sonucu bana ilet.
+
+| Belirti | Neden / çözüm |
+|---|---|
+| `credential_missing` | `deploy/secrets/ssh-keys/<credential_ref>` yok / okunamıyor (sahibi 10002, mod 0400) |
+| `auth_failed` | `authorized_keys` satırı yok/`from=` scanner IP'sini kapsamıyor/hesap kilitli; günde 1 yeniden dener ("Şimdi tara" bekletmeyi sıfırlar) |
+| `host_key_mismatch` | Host anahtarı değişti (yeniden kurulum) VEYA MITM: parmak izini sunucu konsolundan doğrula, sonra sil + yeniden ekle |
+| `connect_failed`/`timeout` | Güvenlik duvarı/port/yönlendirme; saatte 1 dener |
+| PARTIAL (`package_count_out_of_range`, `os_family_changed`, `trivy_db_stale`) | Bulgular KAPATILMADI; sonraki normal tarama düzeltir; DB yaşı için Overview |
+| `os_unsupported` | Yalnız Debian/Ubuntu/RHEL desteklenir |
+| Boş envanter | Hardened hostta paket DB okunamıyor olabilir (ASSUMPTIONS #29) |

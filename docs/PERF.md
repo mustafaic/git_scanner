@@ -121,3 +121,13 @@ en kötü 24 s'den **~6 s + mirror aralığına** (varsayılan 24 s; mirror daha
 
 **Ölçülmedi:** büyük (>500 MB) imajlar; çok sayıda eşzamanlı digest; staging kilidi altında uzun imaj işlerinin
 repo taramasını geciktirme süresi (en kötü durum: bir imaj envanter işi 600 sn timeout'a kadar worker'ı tutar).
+## 8. V3-3 sunucu hattı ölçümleri (2026-11-24, Docker laboratuvarı)
+
+| Ölçüm | Değer |
+|---|---|
+| Toplayıcı çıktısı | Debian 10: 8.6 KB, Ubuntu 20.04: 11 KB (sshd hedefi 12.8 KB / 107 paket), UBI 8.4: 15 KB |
+| SBOM (gzip, saklanan) | ~4 KB / host taraması |
+| Ayrıştırma + SBOM üretimi (84-190 paket) | milisaniyeler (birim testlerde gözlenmedi; ölçüm ayrıca yapılmadı) |
+| Eşleştirme işi (`trivy sbom`) | 0.1-0.3 sn (UBI 1335 bulgu dahil birkaç sn altı) |
+
+**Ölçülmedi:** gerçek ağ üzerinde SSH gecikmesi; yüzlerce host; büyük paket envanterli (10k+) hostlar; Trivy DB 12 saatlik güncellemeyle eşleştirme yeniden-koşu süresi (host sayısıyla doğrusal).
