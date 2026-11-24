@@ -71,9 +71,11 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 
 ## Bilinen tasarım sınırlamaları (davranış, bug değil)
 
-14. **Sadece varsayılan dal (default branch) taranır.** Diğer dallardaki
-    zafiyetler/secret'lar hiç görünmez (`app/templates/coverage.html`
-    "Bilinen kör noktalar" bölümünde panelde de gösterilir).
+14. **Varsayılan olarak yalnızca default branch taranır** (V3-1 R2 ile
+    güncellendi). `EXTRA_REFS_BRANCH_PATTERNS` / `EXTRA_REFS_LAST_TAGS`
+    ile ek branch/tag taranabilir; yapılandırılmazsa diğer dallardaki
+    zafiyetler görünmez (Coverage "Bilinen kör noktalar"da gösterilir).
+    Secret taraması ek ref'ler için YOK (zaten tüm geçmişi tarar).
 15. **"Lockfile'sız repo" sinyali gürültülü.** `orchestrator/extraction.py`
     bir repoda hiç lockfile bulamadığında `details.files=[]` yazar; bu,
     "repo'da lockfile eksik" ile "repo'nun hiç bağımlılığı yok" durumlarını
@@ -127,3 +129,45 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     "App'e geçir" gibi bir buton YOK; admin'in token'ı yeniden eklemesi
     (aynı "+ Proje Ekle" formuyla) veya doğrudan veritabanında
     `discovered_via='github_app'` yapması gerekir.
+
+## V3-1 ile gelen sınırlar (2026-11-24)
+
+25. **Ek ref taraması saatlik REST yoklamasıdır** (varsayılan dal gibi GraphQL toplu
+    yoklama değil): ek ref'teki commit en geç `EXTRA_REFS_CHECK_INTERVAL_MINUTES` (60 dk)
+    sonra görülür. Repo başına üst sınır 10 ref. "Son N tag" sıralaması GitHub'ın
+    belgelenmemiş `/tags` sırasına değil, sayısal sürüm anahtarına dayanır
+    (ASSUMPTIONS #20). Bir ref'in ilk taraması baseline'dır (bildirim yok). Ek ref
+    bulguları `findings.ref` ile ayrıdır; aynı CVE iki ref'te iki ayrı bulgudur. Ek
+    ref'ler için per-repo yapılandırma arayüzü YOK (yalnızca global env; `repo_refs`
+    tablosu yalnız izleme durumu tutar).
+26. **Hibrit Hat A: pnpm'de yalnızca-dev bağımlılıklar envantere girmez** (Trivy
+    `--include-dev-deps` pnpm'i desteklemiyor, V3-1'de doğrulandı). `requirements.txt`'te
+    yalnız `==` ile sabitlenmiş satırlar envantere girer; sabitlenmemişler R4'e/Coverage'a gider.
+    Yalnızca pnpm-lock.yaml, requirements.txt, uv.lock eklendi; pdm.lock, bun.lock,
+    packages.config, pom.xml vb. doğrulanmadığı için Coverage "tanınmayan manifest"te kalır.
+27. **R4 manifest eşleşmesi dardır:** yalnız `package.json` (lockfile'sız) ve
+    `requirements.txt` (sabitlenmemiş satırlar); pyproject.toml/Cargo.toml/composer.json/
+    Gemfile için kısıt çıkarılmaz (Coverage'da "lockfile'sız manifest" olarak görünür). Sonuç
+    asla VERIFIED değildir. Kısıt/advisory ayrıştırılamazsa **Needs Review** üretilir
+    (onaylı politika) → belirsiz kısıtların çok olduğu repolarda gürültü beklenir. `!=`
+    dışlamaları yok sayılır (muhafazakâr: fazladan Needs Review olabilir, kaçırma olmaz).
+    Hat B döngüsünde çalışır; manifest bulgularının KEV/EPSS zenginleştirmesi mirror
+    döngüsünde (≤ mirror aralığı) uygulanır ve bildirim üretmez.
+28. **R6 varsayılan görünüm davranış değişikliğidir:** v2'de `/findings` tüm açık
+    bulguları gösteriyordu; artık CVSS ≥ 7, KEV veya skorsuz olanlar gösterilir, gizlenen
+    sayı ekranda yazılır ve `?show=all` ile açılır. Dışa aktarımlar (CSV/JSON/API) etkilenmez;
+    Dashboard sayaçları/Analitik hâlâ tüm açık bulguları sayar.
+29. **Canary yalnızca OSV-Scanner yolunu (npm sentetik paketi) + DB ingest'i doğrular:**
+    Trivy envanter yolunu, manifest eşleşmesini ve ek ref yolunu doğrulamaz; ayrıca
+    mirror'daki GERÇEK DB'nin bozuk olduğunu yakalamaz (izole DB kullanır; onu B3 kapısı
+    ve Coverage tazelik tablosu izler).
+30. **KEV'e sonradan girme bildirim üretmez:** `KEV_ADDED` olayı kaydedilir ve bulgunun
+    öncelik/SLA'sı güncellenir, ama "kritik anlık bildirim" yalnız YENİ oluşan bulgu için
+    tetiklenir (v2 davranışı korundu).
+31. **R1 ikinci eşleştirme motoru (Trivy) etkin DEĞİL.** Trivy yalnız envanter için
+    kullanılıyor; iki motorun birleştirilmesi (`scan_sources.engine`, confidence,
+    çelişki gösterimi) gerçek repo ölçümü ve onay beklediği için yazılmadı
+    (`tools/engine_union.py` ölçüm aracı hazır).
+32. **NuGet/Packagist ad normalizasyonu (küçük harf) gerçek OSV çıktısıyla DOĞRULANMADI**
+    (yalnız PyPI için B2 deneyle yeniden üretildi); `unmatched_vulnerable_packages` güvenlik
+    ağı herhangi bir uyuşmazlığı Coverage'da gösterir.

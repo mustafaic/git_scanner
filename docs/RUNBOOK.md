@@ -177,3 +177,31 @@ HEARTBEAT_STALE_THRESHOLD_SECONDS=1800
 ```
 Ping içerik TAŞIMAZ (sadece "yaşıyorum" sinyali). Günlük özetin
 GELMEMESİ de bir sinyaldir (madde 6 "Dead man's switch") — ayrıca izleyin.
+
+## 11. V3-1 ayarları ve alarmlar
+
+| Ayar (`deploy/.env`) | Varsayılan | Anlamı |
+|---|---|---|
+| `MIRROR_SYNC_INTERVAL_HOURS` | 24 | OSV/KEV/EPSS indirme sıklığı. Yeni advisory'nin görünme gecikmesinin ÜST sınırını belirler |
+| `HAT_B_INTERVAL_HOURS` | 6 | Tam eşleştirme (lockfile + R4 manifest) sıklığı |
+| `DAILY_JOBS_INTERVAL_HOURS` | 24 | Yalnız günlük özet bildirimi |
+| `CANARY_INTERVAL_HOURS` | 24 | Uçtan uca canary |
+| `EXTRA_REFS_BRANCH_PATTERNS` | boş (kapalı) | Ek branch kalıpları, örn. `release/*,production` |
+| `EXTRA_REFS_LAST_TAGS` | 0 (kapalı) | Her repo için en yeni N tag |
+| `EXTRA_REFS_MAX_PER_REPO` | 10 | Repo başına ek ref üst sınırı (süre/rate-limit koruması) |
+| `EXTRA_REFS_CHECK_INTERVAL_MINUTES` | 60 | Ek ref yoklama sıklığı |
+
+**İlk açılışta ek ref'leri açmadan önce:** önce 2–3 repoyla dene, `ref_check` job süresini
+(`/metrics` `job_duration_seconds`) ve GitHub kalan kotasını izle (docs/PERF.md §6).
+
+**Canary alarmı** (Dashboard'da kırmızı "CANARY BAŞARISIZ" + watchdog logunda `ERROR`):
+1. `docker compose logs orchestrator | grep -i canary` → başarısız aşamayı oku (`worker`,
+   `match`, `build`, `ingest`).
+2. `worker`: worker konteyneri çalışıyor mu, `/staging` yazılabilir mi? `match`: osv-scanner
+   sentetik advisory'yi görmedi (ikili/DB profili bozuk). `ingest`: DB/migrasyon sorunu.
+3. Düzelince bir sonraki canary turunda alarm kendiliğinden kalkar (`canary_failed`
+   heartbeat satırı silinir). Beklemek istemezseniz orchestrator'u yeniden başlatın.
+
+**Watchdog "Döngü heartbeat BAYAT" (mirror_sync / hat_b / canary):** orchestrator canlı ama o
+döngü sessizce durmuş demektir; yeni advisory/KEV işlenmiyor olabilir. Önce orchestrator
+loglarında ilgili döngünün hata satırına bakın.

@@ -258,3 +258,25 @@ tekilligiyle AYNI risk sinifi, bkz. madde 3).
 | Zehirlenmiş mirror | Düşük (checksum + tazelik kontrolü) |
 | Egress/veri sızdırma | Düşük (bkz. EGRESS_REPORT.md) |
 | Panelden PAT ile repo ekleme | Düşük-Orta (şifreli, tek kullanım alanı orchestrator, ama izin kapsamı sunucu tarafında doğrulanmaz) |
+
+## V3-1 eklemeleri (2026-11-24)
+
+- **Trivy ikilisi worker'da (hibrit Hat A):** sürüm + SHA-256 pinli indirilir
+  (`deploy/Dockerfile.worker`); yalnız envanter için ve **her çağrıda** `--scanners ""`
+  (secret/misconfig/vuln tarayıcısı yok), `--offline-scan --skip-db-update
+  --disable-telemetry`; worker `network_mode: none` olduğundan ağa çıkamaz. Girdi
+  (lockfile) ve Trivy çıktısı güvenilmeyen veridir: purl türleri beyaz liste, ad/sürüm
+  uzunluk sınırı, bilinmeyen kayıtlar atılır (`adapters/trivy.py`, testli).
+- **Canary `db_profile` alanı:** orchestrator→worker protokolüne eklendi; worker yalnız
+  allowlist'teki değeri (`canary`) kabul eder, serbest yol YOK (`../../etc` testi:
+  `test_worker_rejects_unknown_db_profile`). Canary DB'si gerçek OSV DB'sinden ayrı dizindedir.
+- **Kör nokta örnekleri repo içeriğidir (güvenilmeyen metin):** dosya yolları ve bağımlılık
+  satırları Coverage'da Jinja otomatik escape ile gösterilir; `<script>` içeren örnekle
+  entegrasyon testi vardır (`test_coverage_shows_blind_spots_...`).
+- **Manifest kısıtları** (`package.json`/`requirements.txt`) `univers`'e verilmeden önce
+  uzunluk + karakter beyaz listesinden geçer; ayrıştırılamayan kısıt kod çalıştırmaz, yalnız
+  "belirsiz → Needs Review" üretir. Orchestrator OSV `all.zip`'i okur (üye boyutu ≤ 20 MB
+  sınırı; veri kaynağı allowlist'li GCS). Zip-bomb'a karşı toplam açılmış boyut sınırı YOK
+  (kaynak güvenilir/public; V3-2'de imaj arşivleri için ayrıca ele alınacak).
+- **Mirror yazımı atomik ve doğrulanmış:** geçerli zip değilse mevcut DB'nin üzerine yazılmaz
+  (yakalama portalı/HTML yanıtı DB'yi bozmasın).

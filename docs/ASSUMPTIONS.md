@@ -287,3 +287,24 @@ gönderildiği ölçülmedi; çünkü worker `network_mode: none` ve orchestrato
 her çağrıya bayrak verilecek. Egress testi (V3-5) bayraksız bir deneme de
 içermeli (kanıt amaçlı, izole ortamda).
 
+
+## 20. GitHub `/tags` sıralaması (V3-1 R2)
+
+**Gözlem:** `GET /repos/{o}/{r}/tags` yanıtı (aquasecurity/trivy) yeni→eski sürüm sırasında
+döndü. **Varsayım yok:** bu sıra resmi dokümanda garanti edilmedi (isim sırasına yakın
+olabilir: `v0.9` > `v0.10`). **Karar:** "son N tag" için sayısal sürüm anahtarıyla kendi
+sıralamamız (`orchestrator/refs.py`); sürüm içermeyen tag'ler API sırasıyla sona eklenir.
+
+## 21. NuGet/Packagist ad normalizasyonu (V3-1 B2)
+
+`core.finding_model.normalize_name_for_ecosystem` yalnız korelasyon anahtarında NuGet ve
+Packagist adlarını küçük harfe çeker. Gerçek bir NuGet/Packagist lockfile'ıyla OSV-Scanner
+çıktısı karşılaştırılmadı; yanlışsa aşırı eşleşme (iki farklı paketin aynı anahtara düşmesi)
+teorik olarak mümkün ama bu ekosistemlerde adlar büyük/küçük harfe duyarsızdır.
+
+## 22. Manifest ayrıştırması orchestrator'da (V3-1 R4)
+
+Repo içeriği ilkesi (parse worker'da) bu istisnada **orchestrator**'da uygulanır:
+`package.json` (JSON, ≤1 MB, `RecursionError` yakalanır) ve `requirements.txt` satırları
+(katı regex). Gerekçe: sonuç yalnızca kısıt dizgesidir; kısıt dizgesi katı beyaz liste
+regex'inden geçmeden `univers`'e verilmez. İstenirse worker'a taşınabilir (iş türü eklemek yeterli).

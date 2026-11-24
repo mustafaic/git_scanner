@@ -272,7 +272,7 @@ Maven taramasında gerekir; ilk fazda kapalı tutulacak (`--skip-java-db-update`
 - [ ] V3-0 S3 gerçek RHEL/Debian/Ubuntu lab VM (**erişim bekleniyor**)
 - [x] V3-0 R4 kütüphane değerlendirmesi (onay bekliyor)
 - [x] V3-0 egress alan adı ölçümü
-- [ ] V3-1: R2–R8 (+B1–B6 kararı, R1 onaydan sonra)
+- [x] V3-1: R2–R8 + B1–B6 + hibrit Hat A (R1 ikinci motor eşleştirmesi HARİÇ: onay bekliyor). Ayrıntı: §9
 - [ ] V3-2: D1 + imaj hattı (D3–D6, repo kaynaklı base imajlar)
 - [ ] V3-3: S1–S7 lab VM → bir gerçek host
 - [ ] V3-4: D2 sunucu imaj envanteri (erişim modeli seçimi: a/b/c)
@@ -280,3 +280,29 @@ Maven taramasında gerekir; ilk fazda kapalı tutulacak (`--skip-java-db-update`
 
 **D2 için erişim modeli (a/b/c) sunumu V3-4 başında yapılacak** (V3-0'da sorulması
 gereken tek şey registry/yerel build, aşağıda).
+
+---
+
+## 9. V3-1 sonucu (2026-11-24)
+
+| Madde | Durum | Kanıt |
+|---|---|---|
+| B1 KEV/EPSS bağlama | **Düzeltildi** | `core/enrichment.py`; CVE kimliği `aliases`'tan da aranır; `KEV_ADDED` olayı; mirror döngüsü sonunda tüm açık bulgular yeniden zenginleştirilir. `test_v3_recall_postgres.py` |
+| B2 PyPI ad eşleşmesi | **Düzeltildi** + güvenlik ağı | `component_key()`; eşleşmeyen zafiyetli paket `scan_runs.details.unmatched_vulnerable_packages` + Coverage |
+| B3 OSV tazelik kapısı + atomik mirror | **Düzeltildi** | `required_fresh_sources()`; geçersiz zip DB'yi ezmez; Coverage "Advisory kaynak tazeliği" |
+| B4 Hat A boşluğu | **Hibrit**: pnpm-lock.yaml, requirements.txt, uv.lock → Trivy envanteri (izole worker'da doğrulandı) | `adapters/trivy.py`; pnpm yalnız-dev sınırı LIMITATIONS #26 |
+| B5/R2 ek ref | **Yapıldı** (varsayılan KAPALI) | migration 0010, `orchestrator/refs.py`; `ref_check` job'u; ref-bazlı RESOLVED izolasyon testi |
+| B6/R3 ayrı periyotlar | **Yapıldı** | mirror 24s / Hat B 6s / özet 24s / canary 24s; kaynak başına transaction; watchdog bayat-döngü alarmı |
+| R4 manifest aralığı | **Yapıldı** (onaylı yöntem) | `univers` aralık-listesi kesişimi, belirsiz → Needs Review, asla VERIFIED; 26 birim + 6 entegrasyon testi |
+| R5 kör nokta envanteri | **Yapıldı** | `orchestrator/blind_spots.py`; 8 kategori; Coverage'da |
+| R6 görünüm politikası | **Yapıldı** (v2'de uygulanmamıştı → davranış değişikliği, LIMITATIONS #28) | gizlenen sayı + `?show=all` |
+| R7 canary | **Yapıldı** | gerçek osv-scanner'la izole worker'da doğrulandı; DB yazımı savepoint'te geri alınır; CVE/GHSA öneksiz kimlik |
+| R8 recall testleri | **Yapıldı**, iki-motor-birleşim fixture'ı hariç | GHSA-only/GO-/RUSTSEC-/MAL- (gerçek osv-scanner golden), ek-branch zafiyeti, `tools/engine_union.py` + fixture, Dependabot aracı V3 kapsamıyla güncellendi |
+| R1 ikinci motor eşleştirmesi | **YAZILMADI (onay bekliyor)** | gerçek repo ölçümü yok; ölçüm aracı hazır |
+
+**Deploy notu (üretim DB'si):** migration 0010 `findings.uq_findings_natural_key` kısıtını yeniden
+kurar ve 3 tabloya sütun ekler (mevcut satırlar `@default`). Mevcut `deploy_postgres_data` hacmi
+canlı veri içeriyor olabilir: önce `docker compose run --rm backup`, sonra güncelle. Worker imajı
+yeniden build edilmeli (Trivy eklendi). Downgrade 0010→0009 test edildi.
+
+**Test durumu:** `docker compose run --rm test-runner pytest tests -q` → **383 geçti** (v2 başlangıcı: 195 birim).

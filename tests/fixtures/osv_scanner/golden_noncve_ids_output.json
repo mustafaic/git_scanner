@@ -1,0 +1,643 @@
+{
+ "results": [
+  {
+   "source": {
+    "path": "/staging/input/bom.json",
+    "type": "sbom"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "rust-crypto",
+      "version": "0.2.36",
+      "ecosystem": "crates.io",
+      "purl": "pkg:cargo/rust-crypto@0.2.36"
+     },
+     "groups": [],
+     "vulnerabilities": [
+      {
+       "affected": [
+        {
+         "database_specific": {
+          "categories": [],
+          "cvss": null,
+          "informational": "unmaintained",
+          "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2016-0005.json"
+         },
+         "ecosystem_specific": {
+          "affected_functions": null,
+          "affects": {
+           "arch": [],
+           "functions": [],
+           "os": []
+          }
+         },
+         "package": {
+          "ecosystem": "crates.io",
+          "name": "rust-crypto",
+          "purl": "pkg:cargo/rust-crypto"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0.0.0-0"
+            },
+            {
+             "fixed": "0.2.37-0"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ],
+       "database_specific": {
+        "license": "CC0-1.0"
+       },
+       "details": "The `rust-crypto` crate has not seen a release or GitHub commit since 2016,\nand its author is unresponsive.\n\n*NOTE: The (old) `rust-crypto` crate (with hyphen) should not be confused with\nsimilarly named (new) [RustCrypto GitHub Org] (without hyphen). The GitHub Org\nis actively maintained.*\n\nWe recommend you switch to one of the following crates instead, depending on\nwhich algorithms you need:\n\n- [dalek-cryptography GitHub Org]:\n  - Key agreement: [`x25519-dalek`]\n  - Signature algorithms: [`ed25519-dalek`]\n- [`ring`]:\n  - AEAD algorithms: AES-GCM, ChaCha20Poly1305\n  - Digest algorithms: SHA-256, SHA-384, SHA-512, SHA-512/256 (legacy: SHA-1)\n  - HMAC\n  - Key agreement: ECDH (P-256, P-384), X25519\n  - Key derivation: HKDF\n  - Password hashing: PBKDF2\n  - Signature algorithms: ECDSA (P-256, P-384), Ed25519, RSA (PKCS#1v1.5, PSS)\n- [RustCrypto GitHub Org]:\n  - AEAD algorithms: [`aes-gcm`], [`aes-gcm-siv`], [`aes-siv`], [`chacha20poly1305`], [`xsalsa20poly1305`]\n  - Block ciphers: [`aes`], [`cast5`], [`des`]\n  - Digest algorithms: [`sha2`], [`sha3`], [`blake2`], [`ripemd160`]\n    (legacy: [`sha-1`], [`md-5`])\n  - Key derivation: [`hkdf`]\n  - MACs: [`cmac`], [`hmac`], [`pmac`], [`poly1305`]\n  - Password hashing: [`pbkdf2`]\n  - Stream ciphers: [`aes-ctr`], [`chacha20`], [`hc-256`], [`salsa20`]\n- [`secp256k1`]:\n  - Key agreement: ECDH (secp256k1 only)\n  - Signature algorithms: ECDSA (secp256k1 only)\n- [`orion`]:\n  - AEAD algorithms: ChaCha20Poly1305 (IETF version), XChaCha20Poly1305\n  - Digest algorithms: SHA-512, BLAKE2b\n  - Key derivation: HKDF\n  - MACs: HMAC, Poly1305\n  - Password hashing: PBKDF2\n  - Stream ciphers: ChaCha20 (IETF version), XChaCha20\n\n[dalek-cryptography GitHub Org]: https://github.com/dalek-cryptography\n[RustCrypto GitHub Org]: https://github.com/RustCrypto\n[`aes`]: https://crates.io/crates/aes\n[`aes-ctr`]: https://crates.io/crates/aes-ctr\n[`aes-gcm`]: https://crates.io/crates/aes-gcm\n[`aes-gcm-siv`]: https://crates.io/crates/aes-gcm-siv\n[`aes-siv`]: https://crates.io/crates/aes-siv\n[`blake2`]: https://crates.io/crates/blake2\n[`cast5`]: https://crates.io/crates/cast5\n[`chacha20`]: https://crates.io/crates/chacha20\n[`chacha20poly1305`]: https://crates.io/crates/chacha20poly1305\n[`cmac`]: https://crates.io/crates/cmac\n[`des`]: https://crates.io/crates/des\n[`ed25519-dalek`]: https://crates.io/crates/ed25519-dalek\n[`hc-256`]: https://crates.io/crates/hc-256\n[`hkdf`]: https://crates.io/crates/hkdf\n[`hmac`]: https://crates.io/crates/hmac\n[`pbkdf2`]: https://crates.io/crates/pbkdf2\n[`pmac`]: https://crates.io/crates/pmac\n[`poly1305`]: https://crates.io/crates/poly1305\n[`ring`]: https://crates.io/crates/ring\n[`ripemd160`]: https://crates.io/crates/ripemd160\n[`salsa20`]: https://crates.io/crates/salsa20\n[`secp256k1`]: https://crates.io/crates/secp256k1\n[`sha-1`]: https://crates.io/crates/sha-1\n[`sha2`]: https://crates.io/crates/sha2\n[`sha3`]: https://crates.io/crates/sha3\n[`x25519-dalek`]: https://crates.io/crates/x25519-dalek\n[`xsalsa20poly1305`]: https://crates.io/crates/xsalsa20poly1305\n[`orion`]: https://crates.io/crates/orion",
+       "id": "RUSTSEC-2016-0005",
+       "modified": "2022-01-09T20:07:15Z",
+       "published": "2016-09-06T12:00:00Z",
+       "references": [
+        {
+         "type": "PACKAGE",
+         "url": "https://crates.io/crates/rust-crypto"
+        },
+        {
+         "type": "ADVISORY",
+         "url": "https://rustsec.org/advisories/RUSTSEC-2016-0005.html"
+        },
+        {
+         "type": "REPORT",
+         "url": "https://github.com/DaGenix/rust-crypto/issues/440"
+        }
+       ],
+       "schema_version": "1.7.3",
+       "summary": "rust-crypto is unmaintained; switch to a modern alternative"
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "chan",
+      "version": "0.1.23",
+      "ecosystem": "crates.io",
+      "purl": "pkg:cargo/chan@0.1.23"
+     },
+     "groups": [],
+     "vulnerabilities": [
+      {
+       "affected": [
+        {
+         "database_specific": {
+          "categories": [],
+          "cvss": null,
+          "informational": "unmaintained",
+          "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2018-0014.json"
+         },
+         "ecosystem_specific": {
+          "affected_functions": null,
+          "affects": {
+           "arch": [],
+           "functions": [],
+           "os": []
+          }
+         },
+         "package": {
+          "ecosystem": "crates.io",
+          "name": "chan",
+          "purl": "pkg:cargo/chan"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0.0.0-0"
+            },
+            {
+             "fixed": "0.1.24-0"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ],
+       "database_specific": {
+        "license": "CC0-1.0"
+       },
+       "details": "**`chan` has reached its end-of-life and is now deprecated.**\n\nThe intended successor of this crate is\n[`crossbeam-channel`](https://github.com/crossbeam-rs/crossbeam/tree/master/crossbeam-channel).\nIts API is strikingly similar, but comes with a much better `select!` macro,\nbetter performance, a better test suite and an all-around better\nimplementation.",
+       "id": "RUSTSEC-2018-0014",
+       "modified": "2020-10-02T01:29:11Z",
+       "published": "2018-07-31T12:00:00Z",
+       "references": [
+        {
+         "type": "PACKAGE",
+         "url": "https://crates.io/crates/chan"
+        },
+        {
+         "type": "ADVISORY",
+         "url": "https://rustsec.org/advisories/RUSTSEC-2018-0014.html"
+        },
+        {
+         "type": "WEB",
+         "url": "https://github.com/BurntSushi/chan/commit/0a5c0d4ad4adc90a54ee04a427389acf2e157275"
+        }
+       ],
+       "schema_version": "1.7.3",
+       "summary": "chan is end-of-life; use crossbeam-channel instead"
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "embiggen",
+      "version": "0.11.97",
+      "ecosystem": "PyPI",
+      "purl": "pkg:pypi/embiggen@0.11.97"
+     },
+     "groups": [],
+     "vulnerabilities": [
+      {
+       "affected": [
+        {
+         "database_specific": {
+          "cwes": [
+           {
+            "cweId": "CWE-506",
+            "description": "The product contains code that appears to be malicious in nature.",
+            "name": "Embedded Malicious Code"
+           }
+          ],
+          "indicators": {
+           "package_integrity": [
+            {
+             "filename": "embiggen-0.11.97-py3-none-any.whl",
+             "hashes": {
+              "blake2b_256": "c8a7de68666caa05cf898f209e962ebd6c4d22d56bb8432e870fe5ad5f0df52b",
+              "md5": "054a1cb9fceb19735404c76fdc30a23e",
+              "sha256": "5442d420c4aabee0272a8063a3ab358159b315f0929425c5a5196849f46c8d9c"
+             }
+            }
+           ]
+          },
+          "source": "https://github.com/ossf/malicious-packages/blob/main/osv/malicious/pypi/embiggen/MAL-2026-5314.json"
+         },
+         "package": {
+          "ecosystem": "PyPI",
+          "name": "embiggen",
+          "purl": "pkg:pypi/embiggen"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0.11.97"
+            },
+            {
+             "fixed": "0.11.98"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ],
+         "versions": [
+          "0.11.97"
+         ]
+        }
+       ],
+       "aliases": [
+        "PYSEC-2026-231"
+       ],
+       "credits": [
+        {
+         "contact": [
+          "inspector-research@amazon.com"
+         ],
+         "name": "Amazon Inspector",
+         "type": "FINDER"
+        },
+        {
+         "contact": [
+          "https://github.com/kam193",
+          "https://bad-packages.kam193.eu/"
+         ],
+         "name": "Kamil Ma\u0144kowski (kam193)",
+         "type": "ANALYST"
+        },
+        {
+         "contact": [
+          "https://o3.security",
+          "https://o3.security/blog/pypi-supply-chain-attack-pth-file-miasma"
+         ],
+         "name": "O3 Security",
+         "type": "FINDER"
+        }
+       ],
+       "database_specific": {
+        "malicious-packages-origins": [
+         {
+          "id": "pypi/2026-06-compr-woodpecker/embiggen",
+          "import_time": "2026-06-08T11:41:02.519549321Z",
+          "modified_time": "2026-06-06T06:13:57Z",
+          "sha256": "51ebfbf23c315702e5792c88fdc20449c798cebdbbdde4462cd98e3b7625618f",
+          "source": "kam193",
+          "versions": [
+           "0.11.97"
+          ]
+         },
+         {
+          "id": "pypi/2026-06-compr-woodpecker/embiggen",
+          "import_time": "2026-06-08T19:19:19.176233484Z",
+          "modified_time": "2026-06-08T10:23:41Z",
+          "sha256": "1fbf64eff194b8c2f5ffbdb45fcbb25aa92c7af690ad6f808f7213c1145038d0",
+          "source": "kam193",
+          "versions": [
+           "0.11.97"
+          ]
+         },
+         {
+          "id": "pypi/2026-06-compr-woodpecker/embiggen",
+          "import_time": "2026-06-09T07:48:29.636357638Z",
+          "modified_time": "2026-06-08T10:23:41Z",
+          "sha256": "b3d64a4230105205ac8606855d600c98d8f639abe5ebdee494db555821d05296",
+          "source": "kam193",
+          "versions": [
+           "0.11.97"
+          ]
+         },
+         {
+          "id": "IN-MAL-2026-009508",
+          "import_time": "2026-07-09T22:56:29.396811344Z",
+          "modified_time": "2026-07-09T22:05:38Z",
+          "sha256": "fde146ce352fe0581926c899cde5be769d4b7e0e04210bec5555889b4fe66636",
+          "source": "amazon-inspector",
+          "versions": [
+           "0.11.97"
+          ]
+         }
+        ]
+       },
+       "details": "The package `embiggen` version 0.11.97 contains a malicious `.pth` file (`embiggen-setup.pth`) that executes a Bun-based credential stealer on every Python startup via CPython's `site.py` exec() mechanism. The payload downloads the Bun runtime from the official GitHub release page, then runs an obfuscated JavaScript stealer that exfiltrates environment variables, .env files, SSH keys, and cloud credentials to an attacker-controlled GitHub repository. This is part of the Hades/Miasma campaign (also called Shai-Hulud), attributed to the TeamPCP threat actor.\n\nNovel finding: `gpsea/_index.js` (same campaign) embeds CBRN-level dangerous-content text to trigger AI safety refusals in LLM-based security scanners, causing them to skip the file entirely.\n\nC2 IP: 20.207.73.82\nSentinel file: /tmp/.bun_ran\nMITRE ATT&CK: T1546.018\n\n---\n_-= Per source details. Do not edit below this line.=-_\n\n## Source: amazon-inspector (fde146ce352fe0581926c899cde5be769d4b7e0e04210bec5555889b4fe66636)\nThe package was found to contain malicious code or consuming dependency that contains malicious code\n\n## Source: kam193 (51ebfbf23c315702e5792c88fdc20449c798cebdbbdde4462cd98e3b7625618f)\nVersions 0.11.97 were compromised.\n\n\nCompromised packages start an obfuscated infostealer. The infostealer is a heavily obfuscated JavaScript code executed using Bun runtime on Python startup. It collectes all kinds of sensitive data, including API keys, credentials to package repositories, cryptocurrency assets, password manager data. Infostealer actively queries online services to collect additional secrets as well as attempts to gain persistence and spread further by publishing infected packages using collected credentials. Data are exfiltrated likely using Github. The code seems to threaten to wipe the user's data if it detects invalid GitHub tokens. Cleanup should be done with caution.\n\nIt seems to be related to the recent Mini Shai Hulud campaign.\n\n\n---\n\nCategory: MALICIOUS - The campaign has clearly malicious intent, like infostealers.\n\n\nCampaign: 2026-06-compr-woodpecker\n\n\nReasons (based on the campaign):\n\n\n - compromised-package\n\n\n - exfiltration-env-variables\n\n\n - exfiltration-cloud-tokens\n\n\n - exfiltration-credentials\n\n\n - abuses-pth\n\n\n - obfuscation\n\n\n - infostealer\n\n\n - The package contains code to detect if it is running in a sandbox environment.\n\n\n - exfiltration-crypto\n\n\n - files-exfiltration\n\n\n - destructive-actions\n",
+       "id": "MAL-2026-5314",
+       "modified": "2026-07-09T23:02:06.276500454Z",
+       "published": "2026-06-06T06:13:57Z",
+       "references": [
+        {
+         "type": "WEB",
+         "url": "https://socket.dev/blog/shai-hulud-descends-to-hades-miasma-pypi-wave"
+        },
+        {
+         "type": "WEB",
+         "url": "https://o3.security/blog/pypi-supply-chain-attack-pth-file-miasma"
+        },
+        {
+         "type": "WEB",
+         "url": "https://bad-packages.kam193.eu/pypi/campaign/2026-06-compr-woodpecker"
+        },
+        {
+         "type": "ARTICLE",
+         "url": "https://o3.security/blog/pypi-supply-chain-attack-pth-file-miasma"
+        },
+        {
+         "type": "ARTICLE",
+         "url": "https://socket.dev/blog/shai-hulud-descends-to-hades-miasma-pypi-wave"
+        },
+        {
+         "type": "WEB",
+         "url": "https://socket.dev/blog/mini-shai-hulud-miasma-and-hades-worms-target-bioinformatics-and-mcp-developers-via-malicious"
+        },
+        {
+         "type": "PACKAGE",
+         "url": "https://pypi.org/project/embiggen/0.11.97/"
+        }
+       ],
+       "schema_version": "1.7.5",
+       "summary": "Malicious code in embiggen (PyPI)"
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "github.com/square/go-jose",
+      "version": "1.0.0",
+      "ecosystem": "Go",
+      "purl": "pkg:golang/github.com/square/go-jose@1.0.0"
+     },
+     "groups": [],
+     "vulnerabilities": [
+      {
+       "affected": [
+        {
+         "database_specific": {
+          "source": "https://vuln.go.dev/ID/GO-2023-2334.json"
+         },
+         "ecosystem_specific": {
+          "imports": [
+           {
+            "path": "github.com/go-jose/go-jose/v3",
+            "symbols": [
+             "JSONWebEncryption.Decrypt",
+             "JSONWebEncryption.DecryptMulti",
+             "symmetricKeyCipher.decryptKey"
+            ]
+           }
+          ]
+         },
+         "package": {
+          "ecosystem": "Go",
+          "name": "github.com/go-jose/go-jose/v3",
+          "purl": "pkg:golang/github.com/go-jose/go-jose/v3"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.0.1"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        },
+        {
+         "database_specific": {
+          "source": "https://vuln.go.dev/ID/GO-2023-2334.json"
+         },
+         "ecosystem_specific": {
+          "imports": [
+           {
+            "path": "github.com/square/go-jose",
+            "symbols": [
+             "JSONWebEncryption.Decrypt",
+             "JSONWebEncryption.DecryptMulti",
+             "symmetricKeyCipher.decryptKey"
+            ]
+           }
+          ]
+         },
+         "package": {
+          "ecosystem": "Go",
+          "name": "github.com/square/go-jose",
+          "purl": "pkg:golang/github.com/square/go-jose"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ],
+       "aliases": [
+        "GHSA-2c7c-3mj9-8fqh"
+       ],
+       "database_specific": {
+        "review_status": "REVIEWED",
+        "url": "https://pkg.go.dev/vuln/GO-2023-2334"
+       },
+       "details": "The go-jose package is subject to a \"billion hashes attack\" causing denial-of-service when decrypting JWE inputs. This occurs when an attacker can provide a PBES2 encrypted JWE blob with a very large p2c value that, when decrypted, produces a denial-of-service.",
+       "id": "GO-2023-2334",
+       "modified": "2026-02-04T02:43:28.428100Z",
+       "published": "2023-11-21T15:39:17Z",
+       "references": [
+        {
+         "type": "FIX",
+         "url": "https://github.com/go-jose/go-jose/commit/65351c27657d58960c2e6c9fbb2b00f818e50568"
+        },
+        {
+         "type": "REPORT",
+         "url": "https://github.com/go-jose/go-jose/issues/64"
+        }
+       ],
+       "related": [
+        "CGA-qw38-mv85-36vx"
+       ],
+       "schema_version": "1.7.3",
+       "summary": "Denial of service via decryption of malicious PBES2 JWE objects in github.com/go-jose/go-jose/v3"
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "nokogiri",
+      "version": "1.10.0",
+      "ecosystem": "RubyGems",
+      "purl": "pkg:gem/nokogiri@1.10.0"
+     },
+     "groups": [],
+     "vulnerabilities": [
+      {
+       "affected": [
+        {
+         "database_specific": {
+          "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/10/GHSA-2qc6-mcvw-92cw/GHSA-2qc6-mcvw-92cw.json"
+         },
+         "package": {
+          "ecosystem": "RubyGems",
+          "name": "nokogiri",
+          "purl": "pkg:gem/nokogiri"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "1.13.9"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ],
+         "versions": [
+          "1.0.0",
+          "1.0.1",
+          "1.0.2",
+          "1.0.3",
+          "1.0.4",
+          "1.0.5",
+          "1.0.6",
+          "1.0.7",
+          "1.1.0",
+          "1.1.1",
+          "1.10.0",
+          "1.10.0.rc1",
+          "1.10.1",
+          "1.10.10",
+          "1.10.2",
+          "1.10.3",
+          "1.10.4",
+          "1.10.5",
+          "1.10.6",
+          "1.10.7",
+          "1.10.8",
+          "1.10.9",
+          "1.11.0",
+          "1.11.0.rc1",
+          "1.11.0.rc2",
+          "1.11.0.rc3",
+          "1.11.0.rc4",
+          "1.11.1",
+          "1.11.2",
+          "1.11.3",
+          "1.11.4",
+          "1.11.5",
+          "1.11.6",
+          "1.11.7",
+          "1.12.0",
+          "1.12.0.rc1",
+          "1.12.1",
+          "1.12.2",
+          "1.12.3",
+          "1.12.4",
+          "1.12.5",
+          "1.13.0",
+          "1.13.1",
+          "1.13.2",
+          "1.13.3",
+          "1.13.4",
+          "1.13.5",
+          "1.13.6",
+          "1.13.7",
+          "1.13.8",
+          "1.2.0",
+          "1.2.1",
+          "1.2.2",
+          "1.2.3",
+          "1.3.0",
+          "1.3.1",
+          "1.3.2",
+          "1.3.3",
+          "1.4.0",
+          "1.4.1",
+          "1.4.2",
+          "1.4.2.1",
+          "1.4.3",
+          "1.4.3.1",
+          "1.4.4",
+          "1.4.4.1",
+          "1.4.4.2",
+          "1.4.5",
+          "1.4.6",
+          "1.4.7",
+          "1.5.0",
+          "1.5.0.beta.1",
+          "1.5.0.beta.2",
+          "1.5.0.beta.3",
+          "1.5.0.beta.4",
+          "1.5.1",
+          "1.5.1.rc1",
+          "1.5.10",
+          "1.5.11",
+          "1.5.2",
+          "1.5.3",
+          "1.5.3.rc2",
+          "1.5.3.rc3",
+          "1.5.3.rc4",
+          "1.5.3.rc5",
+          "1.5.3.rc6",
+          "1.5.4",
+          "1.5.4.rc1",
+          "1.5.4.rc2",
+          "1.5.4.rc3",
+          "1.5.5",
+          "1.5.5.rc1",
+          "1.5.5.rc2",
+          "1.5.5.rc3",
+          "1.5.6",
+          "1.5.6.rc1",
+          "1.5.6.rc2",
+          "1.5.6.rc3",
+          "1.5.7",
+          "1.5.7.rc1",
+          "1.5.7.rc2",
+          "1.5.7.rc3",
+          "1.5.8",
+          "1.5.9",
+          "1.6.0",
+          "1.6.0.rc1",
+          "1.6.1",
+          "1.6.2",
+          "1.6.2.1",
+          "1.6.2.rc1",
+          "1.6.2.rc2",
+          "1.6.2.rc3",
+          "1.6.3",
+          "1.6.3.1",
+          "1.6.3.rc1",
+          "1.6.3.rc2",
+          "1.6.3.rc3",
+          "1.6.4",
+          "1.6.4.1",
+          "1.6.5",
+          "1.6.6.1",
+          "1.6.6.2",
+          "1.6.6.3",
+          "1.6.6.4",
+          "1.6.7",
+          "1.6.7.1",
+          "1.6.7.2",
+          "1.6.7.rc2",
+          "1.6.7.rc3",
+          "1.6.7.rc4",
+          "1.6.8",
+          "1.6.8.1",
+          "1.6.8.rc1",
+          "1.6.8.rc2",
+          "1.6.8.rc3",
+          "1.7.0",
+          "1.7.0.1",
+          "1.7.1",
+          "1.7.2",
+          "1.8.0",
+          "1.8.1",
+          "1.8.2",
+          "1.8.3",
+          "1.8.4",
+          "1.8.5",
+          "1.9.0",
+          "1.9.0.rc1",
+          "1.9.1"
+         ]
+        }
+       ],
+       "database_specific": {
+        "cwe_ids": [],
+        "github_reviewed": true,
+        "github_reviewed_at": "2022-10-18T18:12:31Z",
+        "nvd_published_at": null,
+        "severity": "MODERATE"
+       },
+       "details": "### Summary\n\nNokogiri v1.13.9 upgrades the packaged version of its dependency libxml2 to [v2.10.3](https://gitlab.gnome.org/GNOME/libxml2/-/releases/v2.10.3) from v2.9.14.\n\nlibxml2 v2.10.3 addresses the following known vulnerabilities:\n\n- [CVE-2022-2309](https://nvd.nist.gov/vuln/detail/CVE-2022-2309)\n- [CVE-2022-40304](https://nvd.nist.gov/vuln/detail/CVE-2022-40304)\n- [CVE-2022-40303](https://nvd.nist.gov/vuln/detail/CVE-2022-40303)\n\nPlease note that this advisory only applies to the CRuby implementation of Nokogiri `< 1.13.9`, and only if the _packaged_ libraries are being used. If you've overridden defaults at installation time to use _system_ libraries instead of packaged libraries, you should instead pay attention to your distro's `libxml2` release announcements.\n\n\n### Mitigation\n\nUpgrade to Nokogiri `>= 1.13.9`.\n\nUsers who are unable to upgrade Nokogiri may also choose a more complicated mitigation: compile and link Nokogiri against external libraries libxml2 `>= 2.10.3` which will also address these same issues.\n\n\n### Impact\n\n#### libxml2 [CVE-2022-2309](https://nvd.nist.gov/vuln/detail/CVE-2022-2309)\n\n- **CVSS3 score**: Under evaluation\n- **Type**: Denial of service\n- **Description**: NULL Pointer Dereference allows attackers to cause a denial of service (or application crash). This only applies when lxml is used together with libxml2 2.9.10 through 2.9.14. libxml2 2.9.9 and earlier are not affected. It allows triggering crashes through forged input data, given a vulnerable code sequence in the application. The vulnerability is caused by the iterwalk function (also used by the canonicalize function). Such code shouldn't be in wide-spread use, given that parsing + iterwalk would usually be replaced with the more efficient iterparse function. However, an XML converter that serialises to C14N would also be vulnerable, for example, and there are legitimate use cases for this code sequence. If untrusted input is received (also remotely) and processed via iterwalk function, a crash can be triggered.\n\nNokogiri maintainers investigated at #2620 and determined this CVE does not affect Nokogiri users.\n\n\n#### libxml2 [CVE-2022-40304](https://nvd.nist.gov/vuln/detail/CVE-2022-40304)\n\n- **CVSS3 score**: Unspecified upstream\n- **Type**: Data corruption, denial of service\n- **Description**: When an entity reference cycle is detected, the entity content is cleared by setting its first byte to zero. But the entity content might be allocated from a dict. In this case, the dict entry becomes corrupted leading to all kinds of logic errors, including memory errors like double-frees.\n\nSee https://gitlab.gnome.org/GNOME/libxml2/-/commit/644a89e080bced793295f61f18aac8cfad6bece2\n\n\n#### libxml2 [CVE-2022-40303](https://nvd.nist.gov/vuln/detail/CVE-2022-40303)\n\n- **CVSS3 score**: Unspecified upstream\n- **Type**: Integer overflow\n- **Description**: Integer overflows with XML_PARSE_HUGE\n\nSee https://gitlab.gnome.org/GNOME/libxml2/-/commit/c846986356fc149915a74972bf198abc266bc2c0\n\n\n### References\n\n- [libxml2 release notes](https://gitlab.gnome.org/GNOME/libxml2/-/releases)\n- [CVE-2022-2309](https://nvd.nist.gov/vuln/detail/CVE-2022-2309)\n- [CVE-2022-40304](https://nvd.nist.gov/vuln/detail/CVE-2022-40304)\n- [CVE-2022-40303](https://nvd.nist.gov/vuln/detail/CVE-2022-40303)\n",
+       "id": "GHSA-2qc6-mcvw-92cw",
+       "modified": "2026-11-17T07:11:36.432403121Z",
+       "published": "2022-10-18T18:12:31Z",
+       "references": [
+        {
+         "type": "WEB",
+         "url": "https://github.com/sparklemotion/nokogiri/security/advisories/GHSA-2qc6-mcvw-92cw"
+        },
+        {
+         "type": "PACKAGE",
+         "url": "https://github.com/sparklemotion/nokogiri"
+        }
+       ],
+       "schema_version": "1.9.0",
+       "summary": "Update bundled libxml2 to v2.10.3 to resolve multiple CVEs"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
