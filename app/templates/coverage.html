@@ -129,10 +129,65 @@
   </table>
 </div>
 
+<div class="card" id="blind-spots">
+  <h3>Kör nokta envanteri</h3>
+  <p class="hint">Yalnızca raporlama: aşağıdakiler taranmıyor ya da eksik taranıyor. Bulgu üretmezler; "bir şey kaçmasın" hedefinin kaçabileceği yerlerdir.</p>
+  {% for category, label in blind_spot_labels.items() %}
+    {% set b = blind_spots.get(category) %}
+    {% if b %}
+    <h4>{{ label }} — {{ b.total }}</h4>
+    <ul class="hint">
+      {% for r in b.repos[:8] %}
+      <li>{{ repo_names.get(r.repo_id, r.repo_id) }} ({{ r.count }}){% if r.samples %}: <code>{{ r.samples[0] }}</code>{% if r.count > 1 %} …{% endif %}{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  {% else %}
+  {% endfor %}
+  {% if not blind_spots %}<p>Henüz kör nokta verisi yok (yeni extraction bekleniyor).</p>{% endif %}
+</div>
+
+<div class="card" id="unmatched-packages">
+  <h3>Eşleşmeyen zafiyetli paketler (güvenlik ağı)</h3>
+  <p class="hint">OSV-Scanner zafiyetli bildirdi ama envanterde karşılığı bulunamadı (ad/sürüm temsil uyuşmazlığı). Bu bulgular DÜŞMÜŞ olabilir — son {{ 7 }} gün.</p>
+  <table>
+    <thead><tr><th class="col-num">#</th><th>Repo</th><th>Adet</th><th>Örnek</th><th>Zaman</th></tr></thead>
+    <tbody>
+      {% for run in unmatched_runs %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td>{{ repo_names.get(run.repo_id, "tüm repolar (günlük)") }}</td>
+        <td>{{ run.details.unmatched_vulnerable_packages }}</td>
+        <td><code>{{ (run.details.unmatched_sample or [])[:3] | join(", ") }}</code></td>
+        <td>{{ (run.finished_at or run.started_at) | ts }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">Yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card" id="advisory-freshness">
+  <h3>Advisory kaynak tazeliği</h3>
+  <p class="hint">{{ advisory_max_age_hours }} saatten eski kaynak BAYAT sayılır: yeni advisory kaçabilir ve ilgili ekosistemde hiçbir bulgu kapanmaz.</p>
+  <table>
+    <thead><tr><th>Kaynak</th><th>Son başarılı senkron (saat önce)</th><th>Durum</th></tr></thead>
+    <tbody>
+      {% for a in advisory_sources %}
+      <tr><td>{{ a.source }}</td><td>{{ a.age_hours }}</td><td>{% if a.stale %}<span class="badge badge-OPEN">BAYAT</span>{% else %}taze{% endif %}</td></tr>
+      {% else %}
+      <tr><td colspan="3">Henüz başarılı senkron yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
 <div class="card">
   <h3>Bilinen kör noktalar</h3>
   <ul class="hint">
-    <li>Sadece default branch taranır; diğer dallardaki zafiyetler/secret'lar görünmez.</li>
+    <li>Varsayılan olarak yalnızca default branch taranır; ek branch/tag'ler yalnızca <code>EXTRA_REFS</code> ile yapılandırıldıysa taranır.</li>
+    <li>pnpm-lock.yaml'da yalnızca dev bağımlılıkları olan paketler envantere girmez (Trivy sınırı).</li>
     <li>"Lockfile'sız" sinyali, bağımlılığı olmayan bir repo ile lockfile'ı eksik bir repoyu ayırt etmez.</li>
   </ul>
 </div>

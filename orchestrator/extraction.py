@@ -29,6 +29,12 @@ from core.worker_protocol import (
     stage_input_file,
     write_job,
 )
+from orchestrator.blind_spots import (
+    classify_tree,
+    find_non_registry_dependencies,
+    find_unpinned_requirements,
+    merge_file_level_spots,
+)
 from orchestrator.github_auth import API_VERSION_HEADER, GitHubAppAuth
 
 LOG = logging.getLogger(__name__)
@@ -49,6 +55,12 @@ LOCKFILE_BASENAME_TO_PARSER_KEY: Dict[str, str] = {
     "packages.lock.json": "nuget",
     "gradle.lockfile": "gradle",
     "buildscript-gradle.lockfile": "gradle",
+    # V3-1 hibrit Hat A (B4): kendi ayristiricisi OLMAYAN, ama OSV-Scanner'in
+    # eslestirebildigi turler icin envanter worker'da Trivy ile alinir
+    # (adapters/trivy.py). Yalnizca V3-0/V3-1'de DOGRULANAN turler eklendi.
+    "pnpm-lock.yaml": "trivy",
+    "requirements.txt": "trivy",
+    "uv.lock": "trivy",
 }
 
 MAX_LOCKFILE_BLOB_BYTES = 10 * 1024 * 1024
@@ -141,6 +153,38 @@ def run_lockfile_parse_job(
     raise RuntimeError(f"Worker lockfile_parse zaman asimi: {input_filename}")
 
 
+def _file_level_extras(path: str, content: bytes) -> Dict[str, Any]:
+    """R5: dosya bazli kor nokta sinyalleri (git/URL bagimliligi, sabitlenmemis
+    requirements satiri). Bos sinyaller anahtar olarak YAZILMAZ."""
+    basename = path.rsplit("/", 1)[-1]
+    extras: Dict[str, Any] = {}
+    non_registry = find_non_registry_dependencies(basename, content)
+    if non_registry:
+        extras["non_registry_deps"] = non_registry
+    if basename == "requirements.txt":
+        unpinned = find_unpinned_requirements(content)
+        if unpinned:
+            extras["unpinned_requirements"] = unpinned[:50]
+    return extras
+
+
+def _previous_file_extras(session: Session, repo_id: int, current_run_id: int) -> Dict[str, Dict[str, Any]]:
+    """DEGISMEYEN lockfile'in icerigi bu calistirmada indirilmez; kor nokta
+    sinyallerini bir onceki extraction kaydindan tasiriz (aksi halde her
+    'unchanged' calistirmada kaybolurdu)."""
+    prev = session.execute(
+        select(ScanRun.details).where(
+            ScanRun.run_type == "extraction", ScanRun.repo_id == repo_id, ScanRun.id < current_run_id
+        ).order_by(ScanRun.id.desc()).limit(1)
+    ).scalar_one_or_none()
+    out: Dict[str, Dict[str, Any]] = {}
+    for entry in (prev or {}).get("files", []) or []:
+        extras = {k: entry[k] for k in ("non_registry_deps", "unpinned_requirements") if k in entry}
+        if extras:
+            out[entry.get("path", "")] = extras
+    return out
+
+
 def _latest_cached_components(session: Session, blob_sha: str) -> Optional[List[ComponentSnapshot]]:
     """Icerik-adresli onbellek: bu blob_sha (HANGI repo/lockfile_path'tan
     gelmis olursa olsun) daha once parse edildiyse, yeniden parse ETME."""
@@ -196,6 +240,7 @@ def extract_repository(
         return scan_run, {}
 
     lockfiles = find_lockfiles(tree_entries)
+    previous_extras = _previous_file_extras(session, repo.github_repo_id, scan_run.id)
     file_statuses: List[Dict[str, Any]] = []
     # Pass 1: her lockfile icin YENI bilesen listesini (DB'ye DOKUNMADAN) topla.
     pending_writes: List[Tuple[str, str, List[Dict[str, Any]]]] = []  # (path, blob_sha, components)
@@ -213,7 +258,7 @@ def extract_repository(
         ).scalar_one_or_none()
 
         if prev_blob_sha == blob_sha:
-            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "unchanged"})
+            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "unchanged", **previous_extras.get(path, {})})
             unchanged_paths.append(path)
             continue
 
@@ -225,6 +270,7 @@ def extract_repository(
             any_failure = True
             continue
         changed_contents[path] = (blob_sha, content)
+        extras = _file_level_extras(path, content)
 
         cached = _latest_cached_components(session, blob_sha)
         if cached is not None:
@@ -232,7 +278,7 @@ def extract_repository(
                 {"ecosystem": c.ecosystem, "name": c.name, "version": c.version, "scope": c.scope, "relation": c.relation, "purl": c.purl}
                 for c in cached
             ]
-            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "cache_hit", "component_count": len(components)})
+            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "cache_hit", "component_count": len(components), **extras})
             pending_writes.append((path, blob_sha, components))
             continue
 
@@ -242,7 +288,7 @@ def extract_repository(
                 file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "parse_failed", "exit_code": exit_code})
                 any_failure = True
                 continue
-            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "parsed", "component_count": len(components)})
+            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "parsed", "component_count": len(components), **extras})
             pending_writes.append((path, blob_sha, components))
         except Exception as exc:  # noqa: BLE001 - bir lockfile'in hatasi digerlerini etkilemez (monorepo izolasyonu)
             LOG.exception("Lockfile isleme hatasi: %s", path)
@@ -257,9 +303,11 @@ def extract_repository(
         and after_count < before_count * (1 - COLLAPSE_RATIO_THRESHOLD)
     )
 
+    blind_spots = merge_file_level_spots(classify_tree(tree_entries, [p for p, _, _ in lockfiles]), file_statuses)
     scan_run.details = {
         "files": file_statuses, "truncated": truncated,
         "component_count_before": before_count, "component_count_after": after_count,
+        "blind_spots": blind_spots,
     }
 
     if collapsed:

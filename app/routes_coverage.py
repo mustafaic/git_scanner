@@ -17,13 +17,25 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.deps import get_db, get_repo_names, render_page, require_user
-from core.models import Repository, ScanRun, ScanTrigger, User
+from core.config import Settings
+from core.models import AdvisoryMirrorSync, Repository, ScanRun, ScanTrigger, User
 from core.owners import list_unowned_repo_ids
 
 router = APIRouter()
 
 STALE_DAYS_THRESHOLD = 7
 STALE_TRIGGER_MINUTES = 30
+UNMATCHED_LOOKBACK_DAYS = 7
+
+BLIND_SPOT_LABELS = {
+    "vendored": "Vendored/commit'lenmiş kütüphane dizinleri (taranmaz)",
+    "minified": "Minified JS/CSS (gömülü kütüphane olabilir, taranmaz)",
+    "submodule": "Git submodule'ler (içeriği bu repoda taranmaz)",
+    "unrecognized_manifest": "Tanınmayan manifest/lockfile türleri",
+    "manifest_without_lockfile": "Lockfile'ı olmayan manifest'ler",
+    "git_url_dependency": "Git/URL/yerel bağımlılıklar (advisory eşleşmesi yapılamaz)",
+    "unpinned_requirement": "requirements.txt'te sürümü sabitlenmemiş satırlar",
+}
 
 
 @router.get("/coverage")
@@ -77,6 +89,38 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
     repo_ids = {run.repo_id for run in (lockfile_less + partial_or_failed)} | {r.github_repo_id for r in never_scanned}
     repo_ids |= {t.repo_id for t in lagging_triggers} | {r.github_repo_id for r in archived_or_fork}
     repo_ids |= {r.github_repo_id for r in unowned_active}
+    # R5 kor nokta envanteri (son extraction'lardan): kategori -> toplam + repo bazli.
+    blind_spots = {}
+    for run in latest_runs:
+        for category, info in ((run.details or {}).get("blind_spots") or {}).items():
+            bucket = blind_spots.setdefault(category, {"total": 0, "repos": []})
+            bucket["total"] += int(info.get("count", 0))
+            bucket["repos"].append({"repo_id": run.repo_id, "count": int(info.get("count", 0)), "samples": info.get("samples", [])})
+    for bucket in blind_spots.values():
+        bucket["repos"].sort(key=lambda r: -r["count"])
+    repo_ids |= {r["repo_id"] for b in blind_spots.values() for r in b["repos"]}
+
+    # B2 guvenlik agi: OSV'nin zafiyetli bildirdigi ama envanterde karsiligi bulunamayan paketler.
+    unmatched_cutoff = now - dt.timedelta(days=UNMATCHED_LOOKBACK_DAYS)
+    unmatched_runs = [
+        r for r in db.execute(
+            select(ScanRun).where(ScanRun.run_type.in_(["immediate_match", "daily_match"]), ScanRun.started_at >= unmatched_cutoff)
+            .order_by(ScanRun.id.desc()).limit(500)
+        ).scalars().all()
+        if (r.details or {}).get("unmatched_vulnerable_packages")
+    ][:50]
+    repo_ids |= {r.repo_id for r in unmatched_runs if r.repo_id is not None}
+
+    # B3: advisory kaynagi tazeligi (OSV ekosistemleri + KEV + EPSS), bayat olan isaretli.
+    max_age = Settings.model_fields["advisory_max_age_seconds"].default
+    source_rows = db.execute(
+        select(AdvisoryMirrorSync.source, func.max(AdvisoryMirrorSync.synced_at))
+        .where(AdvisoryMirrorSync.succeeded.is_(True)).group_by(AdvisoryMirrorSync.source).order_by(AdvisoryMirrorSync.source)
+    ).all()
+    advisory_sources = [
+        {"source": r[0], "age_hours": round((now - r[1]).total_seconds() / 3600, 1), "stale": (now - r[1]).total_seconds() > max_age}
+        for r in source_rows
+    ]
     repo_names = get_repo_names(db, list(repo_ids))
 
     return render_page(
@@ -86,6 +130,8 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
             "stale": stale, "never_scanned": never_scanned, "lagging_triggers": lagging_triggers,
             "archived_or_fork": archived_or_fork, "unowned_active": unowned_active, "repo_names": repo_names,
             "stale_days_threshold": STALE_DAYS_THRESHOLD, "stale_trigger_minutes": STALE_TRIGGER_MINUTES,
+            "blind_spots": blind_spots, "blind_spot_labels": BLIND_SPOT_LABELS, "unmatched_runs": unmatched_runs,
+            "advisory_sources": advisory_sources, "advisory_max_age_hours": max_age // 3600,
         },
         user=user,
     )

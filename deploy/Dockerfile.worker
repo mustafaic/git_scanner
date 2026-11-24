@@ -10,6 +10,10 @@ ARG OSV_SCANNER_VERSION=v2.7.0
 ARG OSV_SCANNER_SHA256=160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b
 ARG GITLEAKS_VERSION=8.30.1
 ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+# V3-1 (hibrit Hat A): Trivy YALNIZ envanter icin (bkz. adapters/trivy.py).
+# PINLI + CHECKSUM DOGRULAMALI: resmi trivy_0.76.2_checksums.txt (2026-11-24).
+ARG TRIVY_VERSION=0.76.2
+ARG TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
 WORKDIR /dl
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN curl -sL -o osv-scanner "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64" \
@@ -20,6 +24,8 @@ RUN curl -sL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/d
     && tar -xzf gitleaks.tar.gz gitleaks \
     && chmod +x gitleaks
 
+RUN curl -sL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"     && echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c -     && tar -xzf trivy.tar.gz trivy     && chmod +x trivy
+
 FROM python:3.12-slim
 # gitleaks `git log` cagirir (git CLI gerekli, bkz. docs/VERIFIED_FACTS.md).
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
@@ -27,6 +33,7 @@ RUN groupadd -r worker && useradd -r -g worker -u 10001 worker
 WORKDIR /srv
 COPY --from=downloader /dl/osv-scanner /usr/local/bin/osv-scanner
 COPY --from=downloader /dl/gitleaks /usr/local/bin/gitleaks
+COPY --from=downloader /dl/trivy /usr/local/bin/trivy
 COPY adapters ./adapters
 COPY core ./core
 COPY worker ./worker
@@ -35,6 +42,8 @@ USER worker
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 ENV OSV_SCANNER_BINARY=/usr/local/bin/osv-scanner
 ENV GITLEAKS_BINARY=/usr/local/bin/gitleaks
+ENV TRIVY_BINARY=/usr/local/bin/trivy
+ENV TRIVY_CACHE_DIR=/tmp/trivy-cache
 ENV STAGING_DIR=/staging
 ENV DB_CACHE_DIR=/dbs
 ENV GIT_MIRRORS_DIR=/mirrors
