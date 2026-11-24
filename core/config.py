@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     daily_jobs_interval_hours: int = 24  # gunluk ozet periyodu (geriye uyum icin ad korundu)
     mirror_sync_interval_hours: int = 24
     hat_b_interval_hours: int = 6
+    # V3 R2: ek branch/tag taramasi. Varsayilan KAPALI (hicbir ek GitHub cagrisi yok).
+    #   EXTRA_REFS_BRANCH_PATTERNS="release/*,production"   EXTRA_REFS_LAST_TAGS=3
+    extra_refs_branch_patterns: str = ""
+    extra_refs_last_tags: int = 0
+    extra_refs_max_per_repo: int = 10
+    extra_refs_check_interval_minutes: int = 60
     # V3 R7: uctan uca canary periyodu (saat).
     canary_interval_hours: int = 24
     # master_prompt.md 3.3/4.6: taze olmayan DB hicbir bulguyu kapatamaz.

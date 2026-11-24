@@ -38,7 +38,9 @@ from core.metrics import (
     QUEUE_LENGTH,
 )
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
-from core.models import Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun, SystemHeartbeat
+from core.models import (
+    DEFAULT_REF, Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun, SystemHeartbeat,
+)
 from core.notifications import (
     CHANNEL_EMAIL,
     EVENT_DAILY_DIGEST,
@@ -68,6 +70,7 @@ from orchestrator.jobs import (
 )
 from orchestrator.matching import current_ecosystems, is_advisory_data_fresh, run_daily_match, run_immediate_match
 from orchestrator.mirror import apply_mirror_result, sync_epss, sync_kev, sync_osv_ecosystem_db
+from orchestrator.refs import list_candidate_refs, mark_ref_scanned, parse_patterns, sync_repo_refs
 from orchestrator.sync import EmptyRepositoryError, sync_repository_head
 from orchestrator.triggers import consume_triggers_and_enqueue, poll_head_shas, record_trigger
 
@@ -115,8 +118,10 @@ def _get_heartbeat_age_seconds(session: Any, component: str) -> Optional[float]:
     return (dt.datetime.now(dt.timezone.utc) - row[0]).total_seconds()
 
 
-def _repo_has_any_finding(session: Any, repo_id: int) -> bool:
-    return session.execute(select(Finding.id).where(Finding.repo_id == repo_id).limit(1)).first() is not None
+def _repo_has_any_finding(session: Any, repo_id: int, ref: str = DEFAULT_REF) -> bool:
+    return session.execute(
+        select(Finding.id).where(Finding.repo_id == repo_id, Finding.ref == ref).limit(1)
+    ).first() is not None
 
 
 def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], List[str]]:
@@ -205,41 +210,73 @@ def _process_repo_check_job(job: Job) -> None:
             complete_job(session, job.id)
             return
 
-        is_baseline = not _repo_has_any_finding(session, repo.github_repo_id)
-        scan_run, changed_contents = extract_repository(
-            session, settings.github_api_base_url, auth, staging_dir, repo
+        _extract_and_match(session, repo, auth, DEFAULT_REF)
+        complete_job(session, job.id)
+
+
+def _extract_and_match(session: Any, repo: Repository, auth: Any, ref: str, commit_sha: Optional[str] = None) -> None:
+    """Bir (repo, ref) icin Hat A + anlik Hat B. Varsayilan dal ve R2 ek
+    ref'leri AYNI yolu kullanir; ilk tarama (o ref'te hic bulgu yok) baseline'dir."""
+    staging_dir = Path(settings.staging_dir)
+    is_baseline = not _repo_has_any_finding(session, repo.github_repo_id, ref)
+    scan_run, changed_contents = extract_repository(
+        session, settings.github_api_base_url, auth, staging_dir, repo, ref=ref, commit_sha=commit_sha
+    )
+    if scan_run.status in ("success", "partial") and changed_contents:
+        db_fresh = is_advisory_data_fresh(
+            session, settings.advisory_max_age_seconds, current_ecosystems(session, repo.github_repo_id)
         )
-
-        if scan_run.status in ("success", "partial") and changed_contents:
-            db_fresh = is_advisory_data_fresh(
-                session, settings.advisory_max_age_seconds, current_ecosystems(session, repo.github_repo_id)
+        smtp_settings, notify_recipients = _build_notification_config(session)
+        teams_settings = _build_teams_config(session)
+        for lockfile_path, (blob_sha, content) in changed_contents.items():
+            run_immediate_match(
+                session, staging_dir, _osv_binary_path, settings.db_cache_dir,
+                repo_id=repo.github_repo_id, lockfile_path=lockfile_path,
+                lockfile_blob_sha=blob_sha,
+                lockfile_content=content, db_is_fresh=db_fresh, is_baseline=is_baseline,
+                smtp_settings=smtp_settings, notify_recipients=notify_recipients,
+                teams_settings=teams_settings, ref=ref,
             )
-            smtp_settings, notify_recipients = _build_notification_config(session)
-            teams_settings = _build_teams_config(session)
-            for lockfile_path, (blob_sha, content) in changed_contents.items():
-                run_immediate_match(
-                    session, staging_dir, _osv_binary_path, settings.db_cache_dir,
-                    repo_id=repo.github_repo_id, lockfile_path=lockfile_path,
-                    lockfile_blob_sha=blob_sha,
-                    lockfile_content=content, db_is_fresh=db_fresh, is_baseline=is_baseline,
-                    smtp_settings=smtp_settings, notify_recipients=notify_recipients,
-                    teams_settings=teams_settings,
-                )
 
+
+def _process_ref_check_job(job: Job) -> None:
+    """R2: bir repo'nun ek branch/tag'lerini listeler, yeni/degisen olanlari
+    tarar. Varsayilan config'te (kalip yok, tag 0) hic GitHub cagrisi yapmaz."""
+    patterns = parse_patterns(settings.extra_refs_branch_patterns)
+    with session_scope() as session:
+        repo = session.get(Repository, job.repo_id)
+        if repo is None or repo.scan_excluded or not (patterns or settings.extra_refs_last_tags > 0):
+            complete_job(session, job.id)
+            return
+        auth = resolve_auth_for_repo(session, repo, _auth, _repo_token_fernet_key())
+        candidates = list_candidate_refs(
+            settings.github_api_base_url, auth, repo, patterns, settings.extra_refs_last_tags,
+            settings.extra_refs_max_per_repo,
+        )
+        to_scan = sync_repo_refs(session, repo.github_repo_id, candidates)
+        for info in to_scan:
+            try:
+                _extract_and_match(session, repo, auth, info.ref, commit_sha=info.sha)
+                mark_ref_scanned(session, repo.github_repo_id, info.ref, info.sha)
+            except Exception:  # noqa: BLE001 - bir ref'in hatasi digerlerini ve varsayilan dali etkilemez
+                LOG.exception("Ek ref taramasi basarisiz: %s %s", repo.full_name, info.ref)
         complete_job(session, job.id)
 
 
 def _claim_loop_tick() -> bool:
     with session_scope() as session:
         consume_triggers_and_enqueue(session, settings.debounce_window_seconds)
-        job = claim_next_job(session, ["repo_check"], settings.job_lock_duration_seconds, locked_by="orchestrator")
+        job = claim_next_job(session, ["repo_check", "ref_check"], settings.job_lock_duration_seconds, locked_by="orchestrator")
 
     processed = job is not None
     if job is not None:
         JOBS_CLAIMED_TOTAL.labels(job_type=job.job_type).inc()
         start = time.monotonic()
         try:
-            _process_repo_check_job(job)
+            if job.job_type == "ref_check":
+                _process_ref_check_job(job)
+            else:
+                _process_repo_check_job(job)
             JOBS_COMPLETED_TOTAL.labels(job_type=job.job_type, status="done").inc()
         except Exception as exc:  # noqa: BLE001
             LOG.exception("Job %s basarisiz", job.id)
@@ -493,6 +530,24 @@ def _hat_b_loop() -> None:
     _interval_loop("Hat B tam eslestirme", "hat_b", settings.hat_b_interval_hours, _run_hat_b_full_match, requires_heartbeat="mirror_sync")
 
 
+def _enqueue_ref_checks() -> None:
+    """R2: aktif/dahil her repo icin saatlik bir 'ref_check' isi (idempotent anahtar)."""
+    if not (parse_patterns(settings.extra_refs_branch_patterns) or settings.extra_refs_last_tags > 0):
+        return
+    bucket = int(time.time() // (settings.extra_refs_check_interval_minutes * 60))
+    with session_scope() as session:
+        repos = session.execute(
+            select(Repository.github_repo_id).where(Repository.is_active.is_(True), Repository.scan_excluded.is_(False))
+        ).scalars().all()
+        for repo_id in repos:
+            enqueue_job(session, "ref_check", build_idempotency_key("ref_check", repo_id, str(bucket)), repo_id=repo_id, priority=50)
+        _write_heartbeat(session, "ref_check")
+
+
+def _ref_check_loop() -> None:
+    _interval_loop("Ek ref kontrolu", "ref_check", settings.extra_refs_check_interval_minutes / 60, _enqueue_ref_checks)
+
+
 def _canary_loop() -> None:
     _interval_loop("Canary", "canary", settings.canary_interval_hours, _run_canary)
 
@@ -511,6 +566,7 @@ async def lifespan(_app: FastAPI):
         threading.Thread(target=_hat_b_loop, daemon=True, name="hat-b-loop"),
         threading.Thread(target=_daily_digest_loop, daemon=True, name="daily-digest-loop"),
         threading.Thread(target=_canary_loop, daemon=True, name="canary-loop"),
+        threading.Thread(target=_ref_check_loop, daemon=True, name="ref-check-loop"),
     ]
     for t in threads:
         t.start()
