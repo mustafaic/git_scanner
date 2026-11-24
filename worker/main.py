@@ -32,6 +32,7 @@ LOG = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = float(os.environ.get("WORKER_POLL_INTERVAL_SECONDS", "0.5"))
 SCAN_TIMEOUT_SECONDS = int(os.environ.get("WORKER_SCAN_TIMEOUT_SECONDS", "120"))
 GITLEAKS_SCAN_TIMEOUT_SECONDS = int(os.environ.get("WORKER_GITLEAKS_TIMEOUT_SECONDS", "300"))
+ALLOWED_DB_PROFILES = {"canary"}
 TRIVY_CACHE_DIR = os.environ.get("TRIVY_CACHE_DIR", "/tmp/trivy-cache")  # worker rootfs salt-okunur; /tmp tmpfs
 
 
@@ -68,10 +69,16 @@ def process_one_job(
         return
 
     if job.job_kind == "osv_scan":
+        effective_db_dir = db_cache_dir
+        if job.db_profile:
+            if job.db_profile not in ALLOWED_DB_PROFILES:
+                write_result(staging_dir, exit_code=-6, stdout=b"", stderr=b"unknown db_profile")
+                return
+            effective_db_dir = str(Path(db_cache_dir) / job.db_profile)
         result = run_osv_scanner(
             binary_path=binary_path,
             target_path=str(target_path),
-            db_cache_dir=db_cache_dir,
+            db_cache_dir=effective_db_dir,
             timeout_seconds=SCAN_TIMEOUT_SECONDS,
         )
         LOG.info("Is tamamlandi: job_id=%s exit_code=%s", job.job_id, result.exit_code)

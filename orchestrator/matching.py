@@ -67,7 +67,7 @@ REQUIRED_FRESH_SOURCES = ("kev", "epss")
 
 def run_osv_scan_job(
     staging_dir: Path, binary_path: str, db_cache_dir: str, input_filename: str, content: bytes,
-    timeout_seconds: int = WORKER_JOB_TIMEOUT_SECONDS,
+    timeout_seconds: int = WORKER_JOB_TIMEOUT_SECONDS, db_profile: Optional[str] = None,
 ) -> Tuple[int, List[NormalizedPackageMatch]]:
     """Worker'a bir 'osv_scan' isi verir (dosya tabanli protokol uzerinden,
     gercek calistirmada worker/main.py bunu isler). Donen: (exit_code, matches)."""
@@ -75,7 +75,7 @@ def run_osv_scan_job(
 
     clear_staging(staging_dir)
     stage_input_file(staging_dir, input_filename, content)
-    write_job(staging_dir, WorkerJob(job_id=str(uuid.uuid4()), job_kind="osv_scan", input_filename=input_filename))
+    write_job(staging_dir, WorkerJob(job_id=str(uuid.uuid4()), job_kind="osv_scan", input_filename=input_filename, db_profile=db_profile))
 
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:

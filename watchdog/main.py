@@ -42,6 +42,9 @@ def stale_loop_components(session, settings: Settings) -> list:
     }
     now = dt.datetime.now(dt.timezone.utc)
     stale = []
+    # R7: canary BASARISIZ kaydi varsa hemen alarm (hat bulgu uretmiyor).
+    if session.execute(text("SELECT 1 FROM system_heartbeats WHERE component = 'canary_failed'")).first():
+        stale.append("canary_failed")
     for component, interval_hours in thresholds.items():
         row = session.execute(
             text("SELECT last_success_at FROM system_heartbeats WHERE component = :c"), {"c": component}

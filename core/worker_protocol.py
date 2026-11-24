@@ -49,6 +49,10 @@ class WorkerJob:
     # job_kind == 'secret_scan' icin opsiyonel: "sha1..sha2" (incremental);
     # bos ise TAM tarama (ilk tarama/force-push/ruleset degisimi, 4.4).
     log_opts: Optional[str] = None
+    # job_kind == 'osv_scan' icin opsiyonel: ALLOWLIST'li bir DB profili
+    # ('canary' -> <db_cache>/canary; bkz. orchestrator/canary.py). Serbest
+    # yol DEGIL -- worker yalnizca bilinen degerleri kabul eder.
+    db_profile: Optional[str] = None
 
 
 def write_job(staging_dir: Path, job: WorkerJob) -> None:
@@ -63,6 +67,7 @@ def write_job(staging_dir: Path, job: WorkerJob) -> None:
                 "lockfile_type": job.lockfile_type,
                 "mirror_subdir": job.mirror_subdir,
                 "log_opts": job.log_opts,
+                "db_profile": job.db_profile,
             }
         ),
         encoding="utf-8",
@@ -78,6 +83,7 @@ def read_job(staging_dir: Path) -> WorkerJob:
         lockfile_type=data.get("lockfile_type"),
         mirror_subdir=data.get("mirror_subdir"),
         log_opts=data.get("log_opts"),
+        db_profile=data.get("db_profile"),
     )
 
 

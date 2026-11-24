@@ -49,6 +49,7 @@ from core.notifications import (
     record_and_maybe_send_teams,
 )
 from core.settings_store import NOTIFICATIONS_KEY, TEAMS_KEY, get_setting
+from orchestrator.canary import record_canary_result, run_canary
 from orchestrator.discovery import (
     fetch_repository_by_name,
     list_installation_repositories,
@@ -458,6 +459,13 @@ def _run_daily_digest() -> None:
         _write_heartbeat(session, "daily_digest")
 
 
+def _run_canary() -> None:
+    """R7: sentetik bilesen + sentetik advisory ile hattin bulgu URETTIGINI dogrular."""
+    with session_scope() as session:
+        result = run_canary(session, Path(settings.staging_dir), _osv_binary_path, settings.db_cache_dir)
+        record_canary_result(session, result)
+
+
 def _interval_loop(name: str, heartbeat_component: str, interval_hours: float, fn: Any, requires_heartbeat: Optional[str] = None) -> None:
     """Heartbeat yasina bagli periyodik dongu (yeniden baslatmaya dayanikli).
     `requires_heartbeat`: o bilesen en az BIR KEZ calismadan baslama (ör. Hat B,
@@ -485,6 +493,10 @@ def _hat_b_loop() -> None:
     _interval_loop("Hat B tam eslestirme", "hat_b", settings.hat_b_interval_hours, _run_hat_b_full_match, requires_heartbeat="mirror_sync")
 
 
+def _canary_loop() -> None:
+    _interval_loop("Canary", "canary", settings.canary_interval_hours, _run_canary)
+
+
 def _daily_digest_loop() -> None:
     _interval_loop("Gunluk ozet", "daily_digest", settings.daily_jobs_interval_hours, _run_daily_digest)
 
@@ -498,6 +510,7 @@ async def lifespan(_app: FastAPI):
         threading.Thread(target=_mirror_loop, daemon=True, name="mirror-loop"),
         threading.Thread(target=_hat_b_loop, daemon=True, name="hat-b-loop"),
         threading.Thread(target=_daily_digest_loop, daemon=True, name="daily-digest-loop"),
+        threading.Thread(target=_canary_loop, daemon=True, name="canary-loop"),
     ]
     for t in threads:
         t.start()

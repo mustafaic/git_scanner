@@ -69,6 +69,9 @@
 
 <div class="card">
   <h3>Sistem sağlığı (heartbeat)</h3>
+  {% if heartbeat_rows | selectattr("component", "equalto", "canary_failed") | list %}
+  <p class="alert" role="alert" id="canary-alert"><strong>CANARY BAŞARISIZ:</strong> sentetik advisory ile uçtan uca test bulgu üretemedi — hat yeni bulguları kaçırıyor olabilir. Orchestrator loglarına bakın.</p>
+  {% endif %}
   <table>
     <thead><tr><th class="col-num">#</th><th>Bileşen</th><th>Son başarıdan geçen süre</th></tr></thead>
     <tbody>
