@@ -1,0 +1,15 @@
+# Executor (V3-3): SSH anahtarlarinin yasadigi TEK servis. Yalniz openssh-client + core/executor kodu.
+# Worker/orchestrator/app imajlarinda SSH istemcisi veya anahtar YOKTUR. Anahtarlar imaja GOMULMEZ,
+# runtime'da salt-okunur mount edilir (deploy/secrets/ssh-keys -> /run/ssh-keys, bkz. docs/RUNBOOK.md 13).
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*
+RUN groupadd -r executor -g 10002 && useradd -r -g executor -u 10002 executor
+WORKDIR /srv
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY core ./core
+COPY executor ./executor
+RUN chown -R executor:executor /srv
+USER executor
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 SERVICE_NAME=executor
+CMD ["python", "-m", "executor.main"]

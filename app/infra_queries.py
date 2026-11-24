@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.deps import get_repo_names
-from core.models import Image, ImageFinding, RepoImageRef, SystemHeartbeat
+from core.models import Host, HostFinding, HostScan, Image, ImageFinding, RepoImageRef, SystemHeartbeat
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
@@ -77,3 +77,37 @@ def image_coverage(db: DbSession) -> Dict[str, Any]:
         "trivy_db_sync_age_hours": _age_hours(hb["mirror_trivy"].last_success_at, now) if "mirror_trivy" in hb else None,
         "image_count": len(images),
     }
+
+
+def host_coverage(db: DbSession) -> Dict[str, Any]:
+    """Coverage'a eklenen sunucu siniflari: EOL host, desteklenmeyen OS, 3. parti (NOT_ASSESSED) paketler,
+    toplama hatalari (host anahtari uyusmazligi dahil), tarama yasi, PARTIAL taramalar."""
+    now = dt.datetime.now(dt.timezone.utc)
+    hosts = db.execute(select(Host).order_by(Host.hostname)).scalars().all()
+    latest: Dict[int, HostScan] = {}
+    for h in hosts:
+        sc = db.execute(
+            select(HostScan).where(HostScan.host_id == h.id, HostScan.status != "collect_failed").order_by(HostScan.id.desc()).limit(1)
+        ).scalar_one_or_none()
+        if sc is not None:
+            latest[h.id] = sc
+    eol = [h for h in hosts if h.eosl]
+    unsupported = [h for h in hosts if h.id in latest and latest[h.id].error == "os_unsupported"]
+    collect_failed = [h for h in hosts if h.enabled and h.last_collect_status == "failed"]
+    key_mismatch = [h for h in collect_failed if h.last_collect_error == "host_key_mismatch"]
+    never = [h for h in hosts if h.enabled and h.last_success_scan_at is None]
+    stale = [h for h in hosts if h.enabled and h.last_success_scan_at is not None
+             and (now - h.last_success_scan_at).total_seconds() > 3 * h.scan_frequency_hours * 3600]
+    partial = [h for h in hosts if h.id in latest and latest[h.id].status == "partial"]
+    third_party = [(h, latest[h.id]) for h in hosts if h.id in latest and (latest[h.id].third_party_count or 0) > 0]
+    return {
+        "hosts": hosts, "latest": latest, "eol": eol, "unsupported": unsupported, "collect_failed": collect_failed,
+        "key_mismatch": key_mismatch, "never": never, "stale": stale, "partial": partial, "third_party": third_party,
+        "executor_age_hours": _executor_age(db, now),
+    }
+
+
+def _executor_age(db: DbSession, now: dt.datetime):
+    hb = db.get(SystemHeartbeat, "executor")
+    return _age_hours(hb.last_success_at, now) if hb else None
+

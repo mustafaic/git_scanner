@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.deps import get_db, render_page, require_user, templates
-from app.infra_queries import DIGEST_RE, OPEN_STATUSES, image_coverage, open_counts_by_digest, referenced_by_digest
+from app.infra_queries import DIGEST_RE, OPEN_STATUSES, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest
 from core.models import Image, ImageFinding, ImageFindingEvent, User
 from core.view_policy import image_default_view_clause
 
@@ -63,7 +63,7 @@ def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User
     return render_page(
         request, "infra_overview.html",
         {"cov": cov, "open_total": totals[0], "open_default": totals[1], "kev": totals[2], "patchable": totals[3],
-         "status_counts": status_counts},
+         "status_counts": status_counts, "hcov": host_coverage(db)},
         user=user,
     )
 

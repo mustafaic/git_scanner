@@ -42,6 +42,9 @@ def stale_loop_components(session, settings: Settings) -> list:
         # V3-2: imaj hatti (ozellik kapaliysa bu kayitlar hic olusmaz -> alarm yok).
         "mirror_trivy": settings.trivy_db_sync_interval_hours,
         "image_scan": settings.image_cycle_interval_hours,
+        # V3-3: host hatti (kapaliysa kayit hic olusmaz -> alarm yok). executor her ~30 sn heartbeat yazar.
+        "host_scan": settings.host_cycle_interval_minutes / 60,
+        "executor": 0.1,
     }
     now = dt.datetime.now(dt.timezone.utc)
     stale = []

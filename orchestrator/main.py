@@ -59,6 +59,7 @@ from orchestrator.discovery import (
     upsert_single_repository,
 )
 from orchestrator.extraction import extract_repository
+from orchestrator.hosts import HostCfg, run_host_cycle
 from orchestrator.image_refs import sync_repo_image_refs_from_github
 from orchestrator.images import ImageCfg, run_image_cycle
 from orchestrator.github_auth import GitHubAppAuth, load_private_key, resolve_auth_for_repo
@@ -547,6 +548,13 @@ def _run_image_cycle() -> None:
         _write_heartbeat(session, "image_scan", summary)
 
 
+def _run_host_cycle() -> None:
+    """V3-3: toplanan host ciktisini isle (ayristir -> SBOM -> esle -> lifecycle) + SSH'siz yeniden esleme."""
+    summary = run_host_cycle(HostCfg.from_settings(settings))
+    with session_scope() as session:
+        _write_heartbeat(session, "host_scan", summary)
+
+
 def _run_daily_digest() -> None:
     with session_scope() as session:
         smtp_settings, notify_recipients = _build_notification_config(session)
@@ -615,6 +623,10 @@ def _image_loop() -> None:
     _interval_loop("Imaj taramasi", "image_scan", settings.image_cycle_interval_hours, _run_image_cycle, requires_heartbeat="mirror_trivy")
 
 
+def _host_loop() -> None:
+    _interval_loop("Host taramasi", "host_scan", settings.host_cycle_interval_minutes / 60, _run_host_cycle, requires_heartbeat="mirror_trivy")
+
+
 def _canary_loop() -> None:
     _interval_loop("Canary", "canary", settings.canary_interval_hours, _run_canary)
 
@@ -635,11 +647,12 @@ async def lifespan(_app: FastAPI):
         threading.Thread(target=_canary_loop, daemon=True, name="canary-loop"),
         threading.Thread(target=_ref_check_loop, daemon=True, name="ref-check-loop"),
     ]
-    if settings.image_scan_enabled:  # V3-2: varsayilan KAPALI
-        threads += [
-            threading.Thread(target=_trivy_db_loop, daemon=True, name="trivy-db-loop"),
-            threading.Thread(target=_image_loop, daemon=True, name="image-loop"),
-        ]
+    if settings.image_scan_enabled or settings.host_scan_enabled:  # V3-2/V3-3: varsayilan KAPALI; DB mirror ortak
+        threads.append(threading.Thread(target=_trivy_db_loop, daemon=True, name="trivy-db-loop"))
+    if settings.image_scan_enabled:
+        threads.append(threading.Thread(target=_image_loop, daemon=True, name="image-loop"))
+    if settings.host_scan_enabled:
+        threads.append(threading.Thread(target=_host_loop, daemon=True, name="host-loop"))
     for t in threads:
         t.start()
     yield

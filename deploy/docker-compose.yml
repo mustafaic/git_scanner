@@ -139,6 +139,11 @@ services:
       TRIVY_DB_REPOSITORY: ${TRIVY_DB_REPOSITORY:-}
       TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
       TRIVY_DB_MAX_AGE_SECONDS: ${TRIVY_DB_MAX_AGE_SECONDS:-259200}
+      # V3-3 sunucu OS CVE taramasi (VARSAYILAN KAPALI). Bkz. docs/RUNBOOK.md 13.
+      HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
+      HOST_CYCLE_INTERVAL_MINUTES: ${HOST_CYCLE_INTERVAL_MINUTES:-10}
+      HOST_MATCH_INTERVAL_HOURS: ${HOST_MATCH_INTERVAL_HOURS:-6}
+      HOST_SBOM_KEEP_SCANS: ${HOST_SBOM_KEEP_SCANS:-3}
       # Teams webhook bildirimleri (docs/THREAT_MODEL.md 9): URL'nin kendisi
       # admin panelden (DB, sifreli) girilir -- burada SADECE sifreleme
       # anahtarinin dosya yolu (bkz. deploy/secrets/README.md).
@@ -189,6 +194,36 @@ services:
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
+
+  # executor (V3-3): SSH ozel anahtarlarinin yasadigi TEK servis. Worker'a is vermez, ciktiyi yorumlamaz;
+  # ham toplayici ciktisini DB'ye yazar. Ag: yalniz `backend` (DB) + hedef host SSH portlari -- hedef port
+  # kisitlamasi docker'la YAPILAMAZ: kurum guvenlik duvarinda executor cikis IP'sinden yalniz hedef
+  # hostlarin SSH portuna izin verin (docs/RUNBOOK.md 13). Anahtarlar salt-okunur mount, rootfs salt-okunur.
+  executor:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.executor
+    environment:
+      SERVICE_NAME: executor
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres:5432/${POSTGRES_DB:-scanner}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
+      EXECUTOR_KEY_DIR: /run/ssh-keys
+      EXECUTOR_MAX_CONCURRENCY: ${EXECUTOR_MAX_CONCURRENCY:-2}
+      EXECUTOR_POLL_SECONDS: ${EXECUTOR_POLL_SECONDS:-30}
+      EXECUTOR_SSH_TIMEOUT_SECONDS: ${EXECUTOR_SSH_TIMEOUT_SECONDS:-90}
+    volumes:
+      - ./secrets/ssh-keys:/run/ssh-keys:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [backend]
 
   app:
     build:

@@ -26,6 +26,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy import true as sa_true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -157,7 +158,7 @@ class ScanRun(Base):
     __tablename__ = "scan_runs"
     __table_args__ = (
         CheckConstraint(
-            "run_type in ('extraction','immediate_match','daily_match','secret_scan','image_scan')",
+            "run_type in ('extraction','immediate_match','daily_match','secret_scan','image_scan','host_scan')",
             name="scan_runs_run_type_check",
         ),
         CheckConstraint(
@@ -814,6 +815,7 @@ class ImageFinding(Base):
     epss_percentile: Mapped[Optional[float]] = mapped_column(Numeric(6, 5), nullable=True)
     fix_status: Mapped[str] = mapped_column(String(30), nullable=False, default="FIX_UNKNOWN")
     fix_version: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    fix_note: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     lifecycle_status: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
     resolved_reason: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     baseline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -828,6 +830,139 @@ class ImageFinding(Base):
 
 class ImageFindingEvent(Base):
     __tablename__ = "image_finding_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    finding_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    from_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    to_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    actor: Mapped[str] = mapped_column(String(100), nullable=False, default="system")
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+# --- V3-3: sunucu (host) OS CVE taramasi (S1-S7) -----------------------------------------------
+
+
+class Host(Base):
+    """S1 sunucu envanteri. SSH ozel anahtari BURADA TUTULMAZ: `credential_ref` yalniz executor'in
+    anahtar dizinindeki dosya ADIdir. `host_key` = PINLI host genel anahtari (zorunlu; parola girisi yok)."""
+
+    __tablename__ = "hosts"
+    __table_args__ = (
+        CheckConstraint("environment in ('prod','nonprod')", name="hosts_environment_check"),
+        CheckConstraint("ssh_port between 1 and 65535", name="hosts_port_check"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False)
+    ssh_port: Mapped[int] = mapped_column(Integer, nullable=False, default=22, server_default="22")
+    ssh_user: Mapped[str] = mapped_column(String(64), nullable=False)
+    credential_ref: Mapped[str] = mapped_column(String(64), nullable=False)
+    host_key: Mapped[str] = mapped_column(Text, nullable=False)  # 'ssh-ed25519 AAAA...' (tek satir)
+    host_key_fingerprint: Mapped[str] = mapped_column(String(100), nullable=False)  # 'SHA256:...'
+    environment: Mapped[str] = mapped_column(String(10), nullable=False, default="nonprod", server_default="nonprod")
+    owner: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    scan_frequency_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24, server_default="24")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    # son basarili toplamadan: os/kernel
+    os_id: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    os_version_id: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    os_pretty: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    kernel: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    eosl: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    last_collect_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_collect_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    last_collect_error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    last_success_scan_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class HostScan(Base):
+    """Bir toplama + eslestirme turu. `raw_output` islendikten sonra NULL'lanir; kalici envanter `sbom_gz`
+    (son N tarama) -- yeni CVE cikinca hostlara BAGLANMADAN yeniden eslestirilir."""
+
+    __tablename__ = "host_scans"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('collected','success','partial','failed','collect_failed')", name="host_scans_status_check"
+        ),
+        Index("ix_host_scans_host", "host_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    host_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    raw_output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    raw_bytes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    package_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ignored_kernel_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    third_party_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    third_party_packages: Mapped[Optional[list[Any]]] = mapped_column(JSONB, nullable=True)
+    sbom_gz: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    details: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_matched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_match_db_as_of: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class HostFinding(Base):
+    __tablename__ = "host_findings"
+    __table_args__ = (
+        UniqueConstraint("host_id", "pkg_key", "version", "canonical_vulnerability_id", name="uq_host_findings_key"),
+        CheckConstraint(
+            "lifecycle_status in ('OPEN','IN_PROGRESS','RESOLVED','REOPENED','FALSE_POSITIVE','NOT_AFFECTED','ACCEPTED_RISK')",
+            name="host_findings_lifecycle_check",
+        ),
+        CheckConstraint(
+            "fix_status in ('PATCH_AVAILABLE','NO_FIX_YET','FIX_UNKNOWN','WONT_FIX')", name="host_findings_fix_check"
+        ),
+        Index("ix_host_findings_host_status", "host_id", "lifecycle_status"),
+        Index("ix_host_findings_vuln", "canonical_vulnerability_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    host_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    pkg_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    pkg_class: Mapped[str] = mapped_column(String(20), nullable=False)
+    pkg_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    package_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    version: Mapped[str] = mapped_column(String(200), nullable=False)
+    purl: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    canonical_vulnerability_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    aliases: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    severity_label: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    severity_cvss_score: Mapped[Optional[float]] = mapped_column(Numeric(3, 1), nullable=True)
+    severity_cvss_vector: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    severity_source: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    data_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    vendor_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    kev: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    kev_added_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    epss_score: Mapped[Optional[float]] = mapped_column(Numeric(6, 5), nullable=True)
+    epss_percentile: Mapped[Optional[float]] = mapped_column(Numeric(6, 5), nullable=True)
+    fix_status: Mapped[str] = mapped_column(String(30), nullable=False, default="FIX_UNKNOWN")
+    fix_version: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    fix_note: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    lifecycle_status: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
+    resolved_reason: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    baseline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_scan_run_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class HostFindingEvent(Base):
+    __tablename__ = "host_finding_events"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     finding_id: Mapped[int] = mapped_column(BigInteger, nullable=False)

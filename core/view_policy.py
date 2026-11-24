@@ -11,7 +11,7 @@ from typing import Optional
 
 from sqlalchemy import or_
 
-from core.models import Finding, ImageFinding
+from core.models import Finding, HostFinding, ImageFinding
 
 DEFAULT_VIEW_MIN_CVSS = 7.0
 
@@ -26,6 +26,15 @@ def image_default_view_clause():
         ImageFinding.kev.is_(True),
         ImageFinding.severity_cvss_score.is_(None),
         ImageFinding.severity_cvss_score >= DEFAULT_VIEW_MIN_CVSS,
+    )
+
+
+def host_default_view_clause():
+    """Host bulgulari icin AYNI politika (CVSS >= 7 | KEV | skorsuz)."""
+    return or_(
+        HostFinding.kev.is_(True),
+        HostFinding.severity_cvss_score.is_(None),
+        HostFinding.severity_cvss_score >= DEFAULT_VIEW_MIN_CVSS,
     )
 
 

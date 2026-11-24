@@ -211,6 +211,25 @@
   {% endif %}
 </div>
 
+<div class="card" id="host-coverage">
+  <h3>Sunucu kapsamı</h3>
+  <p class="hint">Agentless SSH ile toplanan işletim sistemi paketleri. Bulgu üretmeyen ama "bir şey kaçmasın" hedefinin kaçabileceği yerler.</p>
+  {% if not hcov.hosts %}<p>Kayıtlı sunucu yok (sunucu taraması kapalı ya da henüz eklenmedi).</p>{% else %}
+  <h4>EOL işletim sistemi (bu host için sonuçlar güvenilir değil) — {{ hcov.eol | length }}</h4>
+  <ul class="hint">{% for h in hcov.eol %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_pretty or h.os_id }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>Desteklenmeyen işletim sistemi (NOT_ASSESSED) — {{ hcov.unsupported | length }}</h4>
+  <ul class="hint">{% for h in hcov.unsupported %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_id }} {{ h.os_version_id }} (yalnız Debian, Ubuntu, RHEL doğrulandı)</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>Vendor veritabanında karşılığı olmayan 3. parti paketler (NOT_ASSESSED) — {{ hcov.third_party | length }} sunucu</h4>
+  <ul class="hint">{% for h, sc in hcov.third_party %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a>: {{ sc.third_party_count }} paket{% if sc.third_party_packages %} (örn. <code>{{ sc.third_party_packages[0].name }}</code>){% endif %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>Toplama hatası — {{ hcov.collect_failed | length }}</h4>
+  <ul class="hint">{% for h in hcov.collect_failed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {% if h.last_collect_error == 'host_key_mismatch' %}<span class="badge badge-OPEN">HOST ANAHTARI UYUŞMUYOR</span> (olası MITM veya yeniden kurulum){% else %}{{ h.last_collect_error }}{% endif %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>PARTIAL tarama (sanity gate; hiçbir bulgu kapatılmadı) — {{ hcov.partial | length }}</h4>
+  <ul class="hint">{% for h in hcov.partial %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ (hcov.latest[h.id].details or {}).get('partial_reasons', []) | join(', ') }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>Tarama yaşı</h4>
+  <p class="hint">Hiç başarılı taraması olmayan: {{ hcov.never | length }} · 3× sıklıktan eski: {{ hcov.stale | length }} · executor son çalışma: {% if hcov.executor_age_hours is none %}hiç{% else %}{{ hcov.executor_age_hours }} saat önce{% endif %}.</p>
+  {% endif %}
+</div>
+
 <div class="card">
   <h3>Bilinen kör noktalar</h3>
   <ul class="hint">

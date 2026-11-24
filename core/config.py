@@ -82,6 +82,17 @@ class Settings(BaseSettings):
     image_scan_timeout_seconds: int = 600
     image_unreferenced_sbom_retention_days: int = 14
 
+    # V3-3: sunucu host OS CVE taramasi (S1-S7). VARSAYILAN KAPALI.
+    host_scan_enabled: bool = False
+    executor_key_dir: str = "/run/ssh-keys"  # SSH ozel anahtarlari: YALNIZ executor servisinde mount edilir
+    executor_max_concurrency: int = 2  # ayni anda en fazla bu kadar SSH oturumu (dusuk varsayilan)
+    executor_poll_seconds: int = 30
+    executor_ssh_timeout_seconds: int = 90
+    executor_retry_delay_seconds: int = 30
+    host_cycle_interval_minutes: int = 10  # orchestrator: toplanan ciktiyi isleme + yeniden eslestirme
+    host_match_interval_hours: float = 6
+    host_sbom_keep_scans: int = 3  # host basina saklanan envanter (SBOM) sayisi
+
     log_level: str = "INFO"
 
     # Bos ise devre disi (varsayilan): heartbeat sadece acikca konfigure

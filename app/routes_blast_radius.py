@@ -20,7 +20,7 @@ from starlette.requests import Request
 
 from app.deps import get_db, render_page, require_user
 from app.infra_queries import referenced_by_digest
-from core.models import Finding, ImageFinding, Repository, User
+from core.models import Finding, Host, HostFinding, ImageFinding, Repository, User
 from core.owners import get_owners_map
 
 router = APIRouter()
@@ -73,9 +73,21 @@ def blast_radius(
         r.github_repo_id: r.full_name
         for r in db.execute(select(Repository).where(Repository.github_repo_id.in_(list(image_repo_ids)))).scalars()
     } if image_repo_ids else {}
+    # V3-3: sunucu bulgulari (repo + imaj + host UCU BIRDEN)
+    host_results = []
+    if q.strip():
+        term = f"%{q.strip()}%"
+        for f, h in db.execute(
+            select(HostFinding, Host).join(Host, Host.id == HostFinding.host_id, isouter=True).where(
+                HostFinding.canonical_vulnerability_id.ilike(term) | HostFinding.package_name.ilike(term)
+                | cast(HostFinding.aliases, String).ilike(term)
+            ).order_by(HostFinding.lifecycle_status, HostFinding.host_id).limit(500)
+        ).all():
+            host_results.append({"finding": f, "host": h})
     return render_page(
         request, "blast_radius.html",
-        {"q": q, "results": results, "affected_repo_count": affected_repo_count,
+        {"q": q, "results": results, "affected_repo_count": affected_repo_count, "host_results": host_results,
+         "affected_host_count": len({r["finding"].host_id for r in host_results}),
          "image_results": image_results, "image_repo_names": image_repo_names,
          "image_affected_repo_count": len(image_repo_ids)},
         user=user,

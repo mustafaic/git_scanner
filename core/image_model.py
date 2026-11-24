@@ -1,21 +1,22 @@
-"""Imaj bulgusu modeli (V3-2 D5): vendor `Status` -> fix_status esleme, upsert +
-lifecycle (RESOLVED kurallari), KEV/EPSS zenginlestirme. DB'ye yazan fonksiyonlar
+"""Varlik bulgusu modeli (imaj V3-2 D5 + host V3-3 S6): vendor `Status` -> fix_status esleme, upsert +
+lifecycle (RESOLVED kurallari), KEV/EPSS zenginlestirme. Imaj (`ImageFinding`, anahtar `image_digest`) ve
+host (`HostFinding`, anahtar `host_id`) AYNI genel fonksiyonlari kullanir. DB'ye yazan fonksiyonlar
 SADECE `session` kullanir; ag/dosya yok.
 
 Lifecycle kurallari (repo `ingest_lockfile_findings` ile AYNI ilke):
-  * Bir digest'in acik bulgusu yalnizca `scan_ok=True` (envanter okundu + eslestirme
-    basarili + advisory DB taze) ise ve son taramada GORUNMUYORSA RESOLVED olur.
+  * Bir varligin acik bulgusu yalnizca `scan_ok=True` (envanter okundu + eslestirme basarili + advisory DB
+    taze + sanity gate gecti) ise ve son taramada GORUNMUYORSA RESOLVED olur.
   * Hata/bos/zehirlenmis/bayat durumda HICBIR bulgu kapanmaz.
-  * Digest artik hicbir kaynak (repo referansi; V3-4'te host) tarafindan
-    kullanilmiyorsa bulgular ancak referans toplama BASARILIYSA RESOLVED
-    (`IMAGE_NOT_REFERENCED`; host kaynaginda V3-4'te `IMAGE_NOT_RUNNING`).
+  * Imaj artik hicbir kaynak (repo referansi; V3-4'te host) tarafindan kullanilmiyorsa bulgular ancak
+    referans toplama BASARILIYSA RESOLVED (`IMAGE_NOT_REFERENCED`; host kaynaginda V3-4'te `IMAGE_NOT_RUNNING`).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Type
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -38,10 +39,15 @@ REASON_NOT_PRESENT = "not_present_in_latest_successful_scan"
 REASON_IMAGE_NOT_REFERENCED = "IMAGE_NOT_REFERENCED"
 REASON_IMAGE_NOT_RUNNING = "IMAGE_NOT_RUNNING"
 
+NOTE_FIX_REQUIRES_ESM = "fix_requires_esm"
+
 # Trivy `Status` -> bizim fix_status. Dogrulandi: Debian cikti sozlugu
 # {affected, will_not_fix, fixed}; RHEL ek olarak {fix_deferred, under_investigation,
 # end_of_life} (V3-0 spike, UBI 8.4).
 _NO_FIX_STATUSES = {"affected", "fix_deferred", "under_investigation", "end_of_life"}
+_ESM_RE = re.compile(r"(?:\+|~)esm\d+", re.IGNORECASE)
+
+FixFn = Callable[[ParsedVuln], Tuple[str, Optional[str], Optional[str]]]
 
 
 def fix_for(vendor_status: Optional[str], fixed_version: Optional[str]) -> Tuple[str, Optional[str]]:
@@ -57,6 +63,24 @@ def fix_for(vendor_status: Optional[str], fixed_version: Optional[str]) -> Tuple
     return FIX_UNKNOWN, None
 
 
+def default_fix_fn(v: ParsedVuln) -> Tuple[str, Optional[str], Optional[str]]:
+    status, version = fix_for(v.vendor_status, v.fixed_version)
+    return status, version, None
+
+
+def host_fix_fn(os_id: Optional[str]) -> FixFn:
+    """S4: vendor duzeltmesi ERISILEMEYEN depoda ise (Ubuntu ESM/Pro: surum `+esmN`) PATCH_AVAILABLE
+    GOSTERILMEZ -> NO_FIX_YET + `fix_requires_esm` notu (gercek yamaya abonelik gerekir)."""
+
+    def fn(v: ParsedVuln) -> Tuple[str, Optional[str], Optional[str]]:
+        status, version = fix_for(v.vendor_status, v.fixed_version)
+        if os_id == "ubuntu" and status == FIX_PATCH_AVAILABLE and version and _ESM_RE.search(version):
+            return FIX_NO_FIX_YET, None, NOTE_FIX_REQUIRES_ESM
+        return status, version, None
+
+    return fn
+
+
 @dataclass
 class IngestStats:
     created: int = 0
@@ -65,14 +89,15 @@ class IngestStats:
     reopened: int = 0
 
 
-def ingest_image_findings(
-    session: Session, digest: str, scan_run_id: int, scan_ok: bool, vulns: List[ParsedVuln], is_baseline: bool
-) -> Tuple[IngestStats, List[ImageFinding]]:
+def ingest_asset_findings(
+    session: Session, model: Type[Any], event_model: Type[Any], asset_col: str, asset_value: Any, scan_run_id: int,
+    scan_ok: bool, vulns: List[ParsedVuln], is_baseline: bool, fix_fn: FixFn = default_fix_fn,
+) -> Tuple[IngestStats, List[Any]]:
     now = dt.datetime.now(dt.timezone.utc)
     stats = IngestStats()
-    created: List[ImageFinding] = []
-    existing_rows = session.execute(select(ImageFinding).where(ImageFinding.image_digest == digest)).scalars().all()
-    by_key: Dict[Tuple[str, str, str], ImageFinding] = {
+    created: List[Any] = []
+    existing_rows = session.execute(select(model).where(getattr(model, asset_col) == asset_value)).scalars().all()
+    by_key: Dict[Tuple[str, str, str], Any] = {
         (f.pkg_key, f.version, f.canonical_vulnerability_id): f for f in existing_rows
     }
     current: Set[Tuple[str, str, str]] = set()
@@ -80,20 +105,21 @@ def ingest_image_findings(
     for v in vulns:
         key = (v.pkg_key, v.version, v.vuln_id)
         current.add(key)
-        fix_status, fix_version = fix_for(v.vendor_status, v.fixed_version)
+        fix_status, fix_version, fix_note = fix_fn(v)
         row = by_key.get(key)
         if row is None:
-            row = ImageFinding(
-                image_digest=digest, pkg_key=v.pkg_key, pkg_class=v.pkg_class, pkg_type=v.pkg_type, package_name=v.package_name,
-                version=v.version, purl=v.purl, canonical_vulnerability_id=v.vuln_id, aliases=v.aliases,
-                severity_label=v.severity_label, severity_cvss_score=v.cvss_score, severity_cvss_vector=v.cvss_vector,
-                severity_source=v.cvss_source, data_source=v.data_source, vendor_status=v.vendor_status,
-                fix_status=fix_status, fix_version=fix_version, lifecycle_status=STATUS_OPEN, baseline=is_baseline,
-                first_seen_at=now, last_seen_at=now, last_scan_run_id=scan_run_id,
+            row = model(
+                **{asset_col: asset_value}, pkg_key=v.pkg_key, pkg_class=v.pkg_class, pkg_type=v.pkg_type,
+                package_name=v.package_name, version=v.version, purl=v.purl, canonical_vulnerability_id=v.vuln_id,
+                aliases=v.aliases, severity_label=v.severity_label, severity_cvss_score=v.cvss_score,
+                severity_cvss_vector=v.cvss_vector, severity_source=v.cvss_source, data_source=v.data_source,
+                vendor_status=v.vendor_status, fix_status=fix_status, fix_version=fix_version, fix_note=fix_note,
+                lifecycle_status=STATUS_OPEN, baseline=is_baseline, first_seen_at=now, last_seen_at=now,
+                last_scan_run_id=scan_run_id,
             )
             session.add(row)
             session.flush()
-            session.add(ImageFindingEvent(
+            session.add(event_model(
                 finding_id=row.id, event_type="CREATED", to_status=STATUS_OPEN,
                 reason="baseline" if is_baseline else "new_finding",
             ))
@@ -107,9 +133,9 @@ def ingest_image_findings(
         row.severity_cvss_vector, row.severity_source = v.cvss_vector, v.cvss_source
         row.data_source, row.vendor_status = v.data_source, v.vendor_status
         row.aliases = v.aliases
-        row.fix_status, row.fix_version = fix_status, fix_version
+        row.fix_status, row.fix_version, row.fix_note = fix_status, fix_version, fix_note
         if row.lifecycle_status == STATUS_RESOLVED:
-            session.add(ImageFindingEvent(
+            session.add(event_model(
                 finding_id=row.id, event_type="REOPENED", from_status=STATUS_RESOLVED, to_status=STATUS_REOPENED,
                 reason="seen_again",
             ))
@@ -122,7 +148,7 @@ def ingest_image_findings(
         for key, row in by_key.items():
             if key in current or row.lifecycle_status not in OPEN_LIKE:
                 continue
-            session.add(ImageFindingEvent(
+            session.add(event_model(
                 finding_id=row.id, event_type="RESOLVED", from_status=row.lifecycle_status, to_status=STATUS_RESOLVED,
                 reason=REASON_NOT_PRESENT,
             ))
@@ -132,11 +158,19 @@ def ingest_image_findings(
     return stats, created
 
 
+def ingest_image_findings(
+    session: Session, digest: str, scan_run_id: int, scan_ok: bool, vulns: List[ParsedVuln], is_baseline: bool
+) -> Tuple[IngestStats, List[ImageFinding]]:
+    return ingest_asset_findings(
+        session, ImageFinding, ImageFindingEvent, "image_digest", digest, scan_run_id, scan_ok, vulns, is_baseline
+    )
+
+
 def resolve_unreferenced(
     session: Session, referenced_digests: Iterable[str], collection_ok: bool, reason: str = REASON_IMAGE_NOT_REFERENCED
 ) -> int:
-    """Hicbir kaynakta kullanilmayan digest'lerin ACIK bulgularini kapatir -- YALNIZ
-    referans toplama basariliysa (`collection_ok`). Donen: kapatilan bulgu sayisi."""
+    """Hicbir kaynakta kullanilmayan digest'lerin ACIK bulgularini kapatir -- YALNIZ referans toplama
+    basariliysa (`collection_ok`). Donen: kapatilan bulgu sayisi."""
     if not collection_ok:
         return 0
     keep = set(referenced_digests)
@@ -176,9 +210,9 @@ def reopen_referenced(session: Session, referenced_digests: Iterable[str]) -> in
     return len(rows)
 
 
-def enrich_image_findings(session: Session) -> Dict[str, int]:
+def enrich_asset_findings(session: Session, model: Type[Any], event_model: Type[Any]) -> Dict[str, int]:
     """KEV/EPSS (core/enrichment ile AYNI mantik, canonical + aliases icindeki CVE'ler)."""
-    findings = session.execute(select(ImageFinding).where(ImageFinding.lifecycle_status != STATUS_RESOLVED)).scalars().all()
+    findings = session.execute(select(model).where(model.lifecycle_status != STATUS_RESOLVED)).scalars().all()
     per: Dict[int, Set[str]] = {f.id: cve_ids_for(f.canonical_vulnerability_id, f.aliases) for f in findings}
     all_ids = sorted({c for s in per.values() for c in s})
     kev: Dict[str, Optional[dt.date]] = {}
@@ -201,7 +235,11 @@ def enrich_image_findings(session: Session) -> Dict[str, int]:
             continue
         if is_kev and not f.kev:
             flipped += 1
-            session.add(ImageFindingEvent(finding_id=f.id, event_type="KEV_ADDED", reason="cisa_kev_catalog"))
+            session.add(event_model(finding_id=f.id, event_type="KEV_ADDED", reason="cisa_kev_catalog"))
         f.kev, f.kev_added_date, f.epss_score, f.epss_percentile = is_kev, kev_date, new_epss, new_pct
         changed += 1
     return {"examined": len(findings), "changed": changed, "kev_flipped": flipped}
+
+
+def enrich_image_findings(session: Session) -> Dict[str, int]:
+    return enrich_asset_findings(session, ImageFinding, ImageFindingEvent)

@@ -54,5 +54,26 @@
   </tbody>
 </table>
 </div>
+<h3 id="host-blast">Sunucular</h3>
+<p><strong>{{ affected_host_count }}</strong> sunucu etkileniyor, <strong>{{ host_results | length }}</strong> bulgu eşleşti.</p>
+<div class="table-wrap">
+<table>
+  <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Ortam</th><th>Sahip</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>Durum</th></tr></thead>
+  <tbody>
+    {% for r in host_results %}
+    <tr class="row-link" data-href="/infra/host-findings/{{ r.finding.id }}">
+      <td class="col-num">{{ loop.index }}</td>
+      <td><a class="row-link-target" href="/infra/host-findings/{{ r.finding.id }}">{{ r.host.hostname if r.host else r.finding.host_id }}</a></td>
+      <td>{{ r.host.environment if r.host else '-' }}</td><td>{{ (r.host.owner if r.host else None) or '-' }}</td>
+      <td>{{ r.finding.package_name }}</td><td>{{ r.finding.version }}</td>
+      <td>{{ r.finding.canonical_vulnerability_id | cve_id(r.finding.aliases) }}</td>
+      <td><span class="badge badge-{{ r.finding.lifecycle_status }}">{{ r.finding.lifecycle_status }}</span></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="8">Eşleşen sunucu bulgusu yok.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
 {% endif %}
 {% endblock %}

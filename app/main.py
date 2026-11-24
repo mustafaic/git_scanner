@@ -29,6 +29,7 @@ from app import (
     routes_dashboard,
     routes_export,
     routes_findings,
+    routes_hosts,
     routes_infra,
     routes_owners,
     routes_repos,
@@ -63,6 +64,7 @@ app.include_router(routes_repos.router)
 app.include_router(routes_export.router)
 app.include_router(routes_findings.router)
 app.include_router(routes_infra.router)
+app.include_router(routes_hosts.router)
 app.include_router(routes_secrets.router)
 app.include_router(routes_audit.router)
 app.include_router(routes_tokens.router)

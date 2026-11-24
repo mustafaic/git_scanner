@@ -4,6 +4,8 @@
 <div class="page-header">
   <h2>Altyapı Güvenliği: İmajlar</h2>
   <div class="page-actions">
+    <a class="btn" href="/infra/servers">Sunucular</a>
+    <a class="btn" href="/infra/host-findings">Sunucu bulguları</a>
     <a class="btn" href="/infra/images">İmajlar</a>
     <a class="btn" href="/infra/findings">İmaj bulguları</a>
   </div>
@@ -34,6 +36,15 @@
     </tbody>
   </table>
   <p class="hint">DB 72 saatten eskiyse hiçbir imaj bulgusu kapanmaz (yalnızca yeni bulgular eklenir).</p>
+</div>
+
+<div class="card" id="host-health">
+  <h3>Sunucular</h3>
+  <ul class="hint">
+    <li>Kayıtlı sunucu: <strong>{{ hcov.hosts | length }}</strong> · son başarılı tarama hiç olmayan: <strong>{{ hcov.never | length }}</strong> · taraması gecikmiş (3× sıklık): <strong>{{ hcov.stale | length }}</strong></li>
+    <li>EOL işletim sistemi: <strong>{{ hcov.eol | length }}</strong> · desteklenmeyen OS (NOT_ASSESSED): <strong>{{ hcov.unsupported | length }}</strong> · toplama hatası: <strong>{{ hcov.collect_failed | length }}</strong>{% if hcov.key_mismatch %} · <span class="badge badge-OPEN">HOST ANAHTARI UYUŞMUYOR: {{ hcov.key_mismatch | length }}</span>{% endif %}</li>
+    <li>Executor son çalışma: {% if hcov.executor_age_hours is none %}hiç{% else %}{{ hcov.executor_age_hours }} saat önce{% endif %}</li>
+  </ul>
 </div>
 
 <div class="card">
