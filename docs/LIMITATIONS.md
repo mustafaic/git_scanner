@@ -171,3 +171,31 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 32. **NuGet/Packagist ad normalizasyonu (küçük harf) gerçek OSV çıktısıyla DOĞRULANMADI**
     (yalnız PyPI için B2 deneyle yeniden üretildi); `unmatched_vulnerable_packages` güvenlik
     ağı herhangi bir uyuşmazlığı Coverage'da gösterir.
+## V3-2 ile gelen sınırlar (2026-11-24)
+
+33. **İmaj taraması varsayılan KAPALI** (`IMAGE_SCAN_ENABLED=false`). Açılana kadar Dockerfile/compose
+    referansı toplanmaz, registry'ye ve Trivy DB mirror'ına bağlanılmaz.
+34. **Yalnız varsayılan dal.** Ek ref'lerde (R2) imaj referansı toplanmaz. `COPY --from=<imaj>` /
+    `RUN --mount=from=<imaj>` ile kullanılan harici imajlar toplanmaz (ASSUMPTIONS #26).
+35. **Build-arg/`.env` görünmez:** varsayılan ARG ile çözülen referanslar dağıtılan imajdan farklı
+    olabilir (`via_default_arg` rozeti). Çözülemeyenler Coverage'da UNRESOLVED_REF.
+36. **Tek platform** (linux/amd64, ASSUMPTIONS #24).
+37. **Registry allowlist:** listede olmayan registry'ye HİÇ bağlanılmaz → o imajlar NOT_ASSESSED
+    (`registry_not_allowed`). Bu bir SSRF savunmasıdır; kurumsal registry'yi ops ekler.
+    **Gizlilik notu:** çözülen imajın adı (`acme/app:1.2`) o registry'ye gider — Docker Hub izinli ise
+    Docker Hub'a özel namespace adları da gider. Özel imajlar için yalnız kurum içi registry'yi listeleyin.
+38. **Bildirim yok:** imaj bulguları için e-posta/Teams (kritik/KEV/özet) YOK; dışa aktarma (CSV/JSON/API)
+    imaj bulgularını KAPSAMAZ; panelden imaj bulgusunun durumu değiştirilemez (salt-okunur).
+39. **A1 "aksiyon grupları" sayfası 2026-11-11'de kullanıcı kararıyla kaldırılmıştı** (THREAT_MODEL madde 1:
+    komut ipucu üretimi yok). V3 brief'indeki "base imaj X→Y N bulguyu kapatır" bu yüzden YAPILMADI;
+    onun yerine imaj başına "yeniden build ile kapanabilir (yama mevcut)" ve "düzeltme yok" sayıları
+    gösterilir. Hedef tag (Y) önerilmez: tag sıralaması için güvenilir bir kaynak yok.
+40. **Disk:** `image_store` için sert kota yok; savunma = çekim öncesi manifest boyut/katman limiti,
+    `IMAGE_MIN_FREE_BYTES` boş yer koşulu, çekim sonrası dizin boyutu kontrolü, worker `/tmp` 2 GB,
+    iş zaman aşımı. Sıkıştırılmamış katman bombası ancak zaman aşımı/tmpfs ile sınırlanır
+    (`trivy --max-image-size` deneysel olduğu için kullanılmadı). Trivy DB (1.8 GB) iki sürümle ≈ 3.6 GB.
+41. **Ubuntu ESM / vendor-ESM:** imajlarda da ESM'ye bağlı düzeltmeler görünmez (ASSUMPTIONS #18);
+    EOL tabanlı imajlar Coverage'da işaretlenir ("sonuçlar eksik olabilir").
+42. **Orchestrator tek süreç varsayımı** (staging kilidi, ASSUMPTIONS #27).
+43. **İmaj envanteri DB'de** (gzip CycloneDX, temizlenmiş; imaj başına ~5-250 KB). Kullanılmayan imajların
+    envanteri 14 gün sonra silinir; yeniden kullanılırsa yeniden çekilir.

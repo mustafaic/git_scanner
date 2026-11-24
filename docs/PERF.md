@@ -108,3 +108,16 @@ R3 etkisi: Hat B aralığı 24 saatten **6 saate** indi → yeni advisory'nin bu
 en kötü 24 s'den **~6 s + mirror aralığına** (varsayılan 24 s; mirror daha sık istenirse
 `MIRROR_SYNC_INTERVAL_HOURS`) düşer. Not: yeni advisory, **mirror çekilene** kadar görünmez; Hat B'yi
 6 saate çekmek tek başına yeterli değildir, `MIRROR_SYNC_INTERVAL_HOURS` ile birlikte düşünülmeli.
+## 7. V3-2 imaj hattı ölçümleri (2026-11-24, tek makine, kurum dışı ağ)
+
+| Ölçüm | Değer |
+|---|---|
+| Trivy DB indirme (`--download-db-only`, 1.82 GB) | 21 sn; ikinci çağrı (NextUpdate gelmedi) 0 sn (atlanır) |
+| `debian:10-slim` envanter işi (worker, layout → CycloneDX) | 1.1 sn (84 paket) |
+| Eşleştirme işi (`trivy sbom`, 67 bulgu) | 0.17 sn |
+| Saklanan envanter (debian slim) | 5.5 KB gzip (ham 171 KB; temizlenmiş 87 KB) |
+| node:18-alpine | 221 paket → 139 bulgu (101 OS + 39 `node-pkg`) |
+| Uçtan uca (resolve + manifest kontrolü + çekim + envanter + eşleştirme, 2 imaj) | tek döngü, saniyeler (ağ ağırlıklı) |
+
+**Ölçülmedi:** büyük (>500 MB) imajlar; çok sayıda eşzamanlı digest; staging kilidi altında uzun imaj işlerinin
+repo taramasını geciktirme süresi (en kötü durum: bir imaj envanter işi 600 sn timeout'a kadar worker'ı tutar).

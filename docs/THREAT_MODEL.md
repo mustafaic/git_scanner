@@ -280,3 +280,21 @@ tekilligiyle AYNI risk sinifi, bkz. madde 3).
   (kaynak güvenilir/public; V3-2'de imaj arşivleri için ayrıca ele alınacak).
 - **Mirror yazımı atomik ve doğrulanmış:** geçerli zip değilse mevcut DB'nin üzerine yazılmaz
   (yakalama portalı/HTML yanıtı DB'yi bozmasın).
+## V3-2: Docker imaj taraması (D6, 2026-11-24)
+
+Varlıklar: registry kimlik bilgisi, orchestrator/worker izolasyonu, panel (XSS), disk.
+Genel ilke: **imaj = tamamen güvenilmeyen girdi**; çekme yalnız orchestrator'da, açma/analiz yalnız
+worker'da (ağsız, salt-okunur rootfs, cap_drop ALL, no-new-privileges, non-root).
+
+| # | Tehdit | Savunma | Doğrulama |
+|---|---|---|---|
+| D6-1 | **Registry kimlik bilgisi sızması** | Yalnız pull-only kimlik; yalnız orchestrator'da `DOCKER_CONFIG` dizininden (`./secrets/registry`, salt-okunur); crane ortamı **minimal** (yalnız PATH/HOME/TMPDIR/proxy/SSL_CERT_FILE + DOCKER_CONFIG; DATABASE_URL, GitHub anahtarı geçmez); worker'a ve DB'ye yazılmaz, loglanmaz (hata metni 300 karakter, kimlik içermez). Kimlik config.json'da registry'ye ANAHTARLI → saldırgan alan adına gönderilmez. | `test_crane_env_is_minimal_and_passes_docker_config_only_when_given` |
+| D6-2 | **SSRF / rastgele alan adı** (repo içeriği registry adı belirler: `169.254.169.254/x`, iç ağ) | Allowlist (varsayılan yalnız `docker.io`); listede olmayan için **hiç ağ çağrısı yok**; IP-literal/localhost ancak açıkça yazılırsa. | `test_allowlist_blocks_unknown_registries_without_any_call` |
+| D6-3 | **Argüman enjeksiyonu** (`--insecure`, `;`, `$(..)`) | `normalize_image_reference` katı regex; liste argümanı (shell yok); `--` ayırıcı; `crane`'e daima `registry/repo@digest`. | `test_hostile_reference_never_reaches_crane` |
+| D6-4 | **İmaj bombası / zip-bomb katmanlar** | Çekim ÖNCESİ manifestten toplam sıkıştırılmış boyut (`IMAGE_MAX_COMPRESSED_BYTES`) + katman sayısı limiti → aşarsa ÇEKİLMEZ; çekim sonrası dizin boyutu kontrolü; worker `/tmp` 2 GB; iş zaman aşımı (600 sn); çekim başına `IMAGE_MAX_PULLS_PER_CYCLE`; `IMAGE_MIN_FREE_BYTES`. Sıkıştırılmamış bomba: zaman aşımı + tmpfs sınırı (LIMITATIONS #40). | `test_evaluate_manifest_rejects`, `test_insufficient_disk_defers...` |
+| D6-5 | **tar path traversal / symlink** | Katmanlar orchestrator'da ASLA açılmaz; açma Trivy ile worker'da, ağsız/salt-okunur rootfs'te yapılır; çıktı olarak yalnız envanter (JSON) alınır. Worker'a yalnız doğrulanmış `image_dir` (`^[a-f0-9]{16,64}$`) ve salt-okunur mount verilir. | `test_image_sbom_job_rejects_bad_image_dir...` |
+| D6-6 | **Imaj meta verisi = güvenilmeyen girdi (XSS)** | Paket adı/sürüm/vendor metni ayrıştırmada beyaz liste + uzunluk limiti; saklanan SBOM'dan supplier/lisans/hash/açıklama atılır; arayüz Jinja autoescape; digest URL parametresi katı regex. `ImageConfig` (Env) HİÇ okunmaz/saklanmaz. | `test_untrusted_package_name_is_escaped_everywhere`, `test_parse_ignores_image_config_secrets...` |
+| D6-7 | **Disk kotası / temizlik** | İmaj içeriği envanterden sonra HER durumda silinir (`finally`); 1 saatten eski yetim çekimler her döngüde silinir; Trivy DB yalnız 2 sürüm (aktif + önceki) tutulur; kullanılmayan imaj envanteri 14 gün sonra silinir. E2E sonunda `/images` boş (doğrulandı). | `test_acquire_success_stores_sanitized_inventory_and_deletes_image_content` |
+| D6-8 | **Zehirli/boş çıktıyla yanlış RESOLVED** | Sanity gate: boş sonuç + dolu envanter, OS değişimi/kaybı, bayat DB, exit≠0, ayrıştırma hatası → tarama `partial/failed`, **hiçbir bulgu kapanmaz** (yeni bulgular yine eklenir). Digest kullanılmıyorsa ancak referans toplama başarılıysa `IMAGE_NOT_REFERENCED`. | `test_failed_empty_or_poisoned_output_never_resolves_findings` (11 senaryo) |
+| D6-9 | **Staging çapraz konuşması** (v2'den kalma hata) | `STAGING_LOCK` ile tüm iş turu serileştirildi. | `test_v3_staging_lock.py` |
+| D6-10 | **Egress içeriği** | Trivy DB: `mirror.gcr.io` (yedek `ghcr.io`, `pkg-containers.githubusercontent.com`) — yalnız toplu indirme, şirket verisi yok. Registry: `index.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` (+ ops'un eklediği kurum registry'si) — **çözülen imaj adı registry'ye gider** (LIMITATIONS #37). Telemetri kapalı (`--disable-telemetry`). | docs/EGRESS_REPORT.md (V3-5'te proxy ile yeniden ölçülecek) |

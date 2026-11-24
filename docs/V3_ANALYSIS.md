@@ -273,7 +273,7 @@ Maven taramasında gerekir; ilk fazda kapalı tutulacak (`--skip-java-db-update`
 - [x] V3-0 R4 kütüphane değerlendirmesi (onay bekliyor)
 - [x] V3-0 egress alan adı ölçümü
 - [x] V3-1: R2–R8 + B1–B6 + hibrit Hat A (R1 ikinci motor eşleştirmesi HARİÇ: onay bekliyor). Ayrıntı: §9
-- [ ] V3-2: D1 + imaj hattı (D3–D6, repo kaynaklı base imajlar)
+- [x] V3-2: D1 + imaj hattı (D3–D6, repo kaynaklı base imajlar) — bkz. §10
 - [ ] V3-3: S1–S7 lab VM → bir gerçek host
 - [ ] V3-4: D2 sunucu imaj envanteri (erişim modeli seçimi: a/b/c)
 - [ ] V3-5: egress raporu, THREAT_MODEL, RUNBOOK, LIMITATIONS, precision/recall
@@ -306,3 +306,48 @@ canlı veri içeriyor olabilir: önce `docker compose run --rm backup`, sonra g�
 yeniden build edilmeli (Trivy eklendi). Downgrade 0010→0009 test edildi.
 
 **Test durumu:** `docker compose run --rm test-runner pytest tests -q` → **383 geçti** (v2 başlangıcı: 195 birim).
+
+---
+
+## 10. V3-2 sonucu (2026-11-24)
+
+### 10.1 Tasarım kararları
+- **İmaj bulguları `findings`'ten AYRI tablolarda, digest başına TEK KEZ.** (`images`, `image_findings`,
+  `image_finding_events`, `repo_image_refs`; migration 0011.) Gerekçe: `findings` 14 dosyada ~107 yerde
+  `repo_id`/`lockfile_path` varsayıyor (NOT NULL, doğal anahtar, RESOLVED mantığı); orada `source_type`
+  açmak v2'nin repo bulgularında regresyon riski doğurur. Ayrı tablo: aynı digest bir kez taranır, sonuç
+  o digest'i kullanan tüm repolara `repo_image_refs` ile dağıtılır (D5); aynı CVE farklı imajlarda ayrı satır.
+  V3-4'te host kaynağı `image_instances` ile aynı digest'e bağlanacak.
+- **İki aşamalı tarama:** `trivy image --input <layout> --scanners ""` → CycloneDX envanteri → temizle → DB'de sakla;
+  eşleştirme HER ZAMAN `trivy sbom` ile (ilk tarama ve günlük yeniden eşleştirme aynı yol). İmaj içeriği
+  envanterden hemen sonra silinir. `ImageConfig` (Env) hiçbir yolda okunmaz.
+- **Sürümlü, salt-okunur Trivy DB** (`/trivy_db/v-<epoch>` + atomik `CURRENT`); iş kurulurken sürüm adı job'a yazılır.
+- **Kullanılmayan digest:** ancak referans toplama başarılıysa `IMAGE_NOT_REFERENCED` ile RESOLVED
+  (V3-4'te host kaynağı için `IMAGE_NOT_RUNNING`); referans dönünce REOPENED.
+- **Bulgu üretimi `Status` eşlemesi:** fixed→PATCH_AVAILABLE; affected/fix_deferred/under_investigation/end_of_life→NO_FIX_YET;
+  will_not_fix→WONT_FIX; bilinmeyen→FIX_UNKNOWN (tahmin yok).
+- **A1 aksiyon grupları kaldırılmıştı (2026-11-11 kullanıcı kararı):** sayfa/komut ipucu geri getirilmedi; imaj başına
+  "yeniden build ile kapanır / düzeltme yok" sayıları gösterilir. Kullanıcıya soruldu (rapor).
+
+### 10.2 Yeni hata bulgusu: B7 staging çapraz konuşması (v2'den kalma)
+Tek slotlu staging dizini birden çok orchestrator thread'inde (claim, Hat B, canary, ref_check, şimdi imaj döngüsü)
+kilitsiz kullanılıyordu. Kilitsiz 8 eşzamanlı çağıranda 40/40 çağrı yanlış sonuç/hata aldı. Düzeltme:
+`core/worker_protocol.STAGING_LOCK` + `@serialized_staging` (extraction, matching, secret_scan, worker_runner).
+Varsayım: orchestrator tek süreç (ASSUMPTIONS #27).
+
+### 10.3 Gerçek ikili / ağ ile doğrulananlar (VERIFIED_FACTS #16-22)
+Docker Hub → crane → ağsız worker → Trivy → Postgres uçtan uca: debian:10-slim (67 bulgu: 8 yama var/25 WONT_FIX/34 NO_FIX_YET,
+EOL), alpine:3.12, node:18-alpine (OS + `node-pkg` GHSA); izinsiz registry ağ çağrısı olmadan reddedildi; ikinci döngü
+idempotent; referans düşünce IMAGE_NOT_REFERENCED, dönünce REOPENED; `/images` döngü sonunda boş. `trivy --download-db-only`
+gerçek ikiliyle çalıştı (21 sn). Migration 0011 upgrade→downgrade→upgrade denendi.
+
+### 10.4 Test durumu
+`docker compose run --rm test-runner pytest tests -q` → **605 geçti** (V3-1 sonu: 383). Yeni: parser (49), adaptör/model (30),
+registry+DB mirror (47), worker iş türleri (24), staging kilidi (2), imaj hattı entegrasyon (45), UI (16), orkestratör yapıştırma (6),
+watchdog (+3).
+
+### 10.5 Yapılmayanlar / açık
+- Bildirim, dışa aktarma/API, manuel durum değişikliği imaj bulgularında YOK (LIMITATIONS #38).
+- Kurumsal registry (kimlik, alan adı) gerçek ortamda DOĞRULANMADI: kullanıcı lab'ında test edecek (RUNBOOK §12).
+- Büyük (>500 MB) imaj ve kurum ağı ölçümleri yok (PERF §7).
+- Egress'in proxy ile ölçümü ve EGRESS_REPORT güncellemesi V3-5'te.

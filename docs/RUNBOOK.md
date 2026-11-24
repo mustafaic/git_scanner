@@ -205,3 +205,38 @@ GELMEMESİ de bir sinyaldir (madde 6 "Dead man's switch") — ayrıca izleyin.
 **Watchdog "Döngü heartbeat BAYAT" (mirror_sync / hat_b / canary):** orchestrator canlı ama o
 döngü sessizce durmuş demektir; yeni advisory/KEV işlenmiyor olabilir. Önce orchestrator
 loglarında ilgili döngünün hata satırına bakın.
+## 12. İmaj CVE taraması (V3-2)
+
+**Varsayılan KAPALI.** Açmak için (`deploy/.env`):
+```
+IMAGE_SCAN_ENABLED=true
+IMAGE_REGISTRY_ALLOWLIST=docker.io,registry.sirket.local   # YALNIZ bağlanılacak registry'ler
+IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry     # kurum registry'si için (aşağıya bakın)
+```
+1. **Yedek al:** `docker compose run --rm backup` (migration 0011 yalnız yeni tablo/sütun ekler; geri alma `alembic downgrade 0010` denendi).
+2. `docker compose up -d --build` (orchestrator ve worker imajları Trivy/crane içerir, SHA256 doğrulamalı).
+3. **Registry kimliği (kurum registry'si):** `deploy/secrets/registry/config.json` — Docker `config.json` biçimi, **yalnız pull-only** robot hesabı:
+   `{"auths": {"registry.sirket.local": {"auth": "<base64 kullanici:token>"}}}` (dosya modu 0400). Kimlik yalnız orchestrator'a mount edilir.
+4. **Egress allowlist (ops):** Trivy DB için `mirror.gcr.io` (yedek `ghcr.io`, `pkg-containers.githubusercontent.com`), Docker Hub için
+   `index.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com`, kurum registry'si için kendi alan adı (hepsi :443).
+5. İlk döngü: Trivy DB inişi (~1.8 GB, birkaç dk) → mirror heartbeat'i `mirror_trivy` → imaj döngüsü (`image_scan`). Mevcut repoların referansları
+   `image_ref_sync` işleriyle (push beklemeden) geri doldurulur.
+6. **İzleme:** panel *Altyapı (İmajlar)* ve *Coverage → İmaj kapsamı*; watchdog `mirror_trivy`/`image_scan` bayatlarsa (2×periyot+1 sa) hata loglar.
+
+**Lab'da kendi testin için:**
+- Bir repoda `Dockerfile` içine `FROM debian:10-slim` koy, push et → `/infra/images`'da digest, `/infra/findings`'ta bulgular (EOL rozeti).
+- `ARG BASE` (varsayılansız) + `FROM ${BASE}` → Coverage'da UNRESOLVED_REF.
+- Allowlist'te olmayan bir registry'li `FROM` → NOT_ASSESSED (`registry_not_allowed`), ağ çağrısı yok.
+- Dockerfile'daki `FROM`'u değiştir → eski digest'in bulguları `IMAGE_NOT_REFERENCED` ile RESOLVED olur.
+- Döngüyü hemen tetiklemek için heartbeat'i sil: `docker compose exec postgres psql -U scanner -c "DELETE FROM system_heartbeats WHERE component='image_scan'"` (orchestrator ≤10 dk içinde çalıştırır; yoksa 6 saat bekler).
+
+**Sorun giderme**
+| Belirti | Neden / çözüm |
+|---|---|
+| Hiç imaj yok | `IMAGE_SCAN_ENABLED`; `repo_image_refs` boş mu (Dockerfile adı `Dockerfile*`/`*.Dockerfile`/`Containerfile*`, compose `docker-compose*.yml`/`compose*.yml`); log: `Imaj taramasi` |
+| NOT_ASSESSED `registry_not_allowed` | Registry'yi `IMAGE_REGISTRY_ALLOWLIST`'e ekle + egress allowlist |
+| NOT_ASSESSED `unauthorized` | Pull-only kimlik yok/yanlış (`config.json` anahtarı registry alan adıyla birebir) |
+| `too_large` / `too_many_layers` | `IMAGE_MAX_COMPRESSED_BYTES` / `IMAGE_MAX_LAYERS` bilinçli yükseltilir |
+| Bulgular kapanmıyor | Trivy DB yayın yaşı > 72 sa (Overview "Tarama sağlığı") veya sanity gate (`images.last_error`: `trivy_db_stale`, `empty_results_for_nonempty_inventory`, `os_family_changed`) |
+| `insufficient_disk` | `image_store`/`trivy_db` volume'larında yer aç (`IMAGE_MIN_FREE_BYTES`) |
+| Trivy DB inmiyor | `advisory_mirror_syncs` (source=`trivy-db`) hata alanı; başarısızlıkta en az 1 saat ara ile yeniden denenir |

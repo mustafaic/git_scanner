@@ -308,3 +308,31 @@ Repo içeriği ilkesi (parse worker'da) bu istisnada **orchestrator**'da uygulan
 `package.json` (JSON, ≤1 MB, `RecursionError` yakalanır) ve `requirements.txt` satırları
 (katı regex). Gerekçe: sonuç yalnızca kısıt dizgesidir; kısıt dizgesi katı beyaz liste
 regex'inden geçmeden `univers`'e verilmez. İstenirse worker'a taşınabilir (iş türü eklemek yeterli).
+## 23. İmaj kimliği = index/manifest digest'i (V3-2)
+`crane digest <etiket>` çok mimarili imajlarda **index digest'ini** döndürür; bu, `docker pull`'un
+yazdığı `RepoDigests` ile aynı kimliktir. V3-4'te host envanteri `ImageID` (config digest'i) değil
+`RepoDigests` raporlamalı; aksi halde aynı imaj iki farklı varlık görünür. Lab'da doğrulanacak.
+
+## 24. Tek platform (linux/amd64) (V3-2)
+Tüm imajlar `IMAGE_PLATFORM` (varsayılan `linux/amd64`) ile çekilir. arm64'te çalışan bir imajın
+paket listesi büyük ölçüde aynıdır ama garanti değildir; platformu olmayan imaj NOT_ASSESSED
+(`platform_not_found`). Doğrulanmadı: çok mimarili imajlarda amd64/arm64 paket farkı oranı.
+
+## 25. Dockerfile `ARG` varsayılanı = dağıtılan sürüm (V3-2 D1)
+CI `--build-arg` ile farklı değer geçebilir; bunu repodan göremeyiz. Varsayılanla çözülen referanslar
+`note=via_default_arg` ile işaretlenir ve arayüzde belirtilir. `.env` dosyaları OKUNMAZ (compose
+değişkenleri varsayılansız ise UNRESOLVED_REF).
+
+## 26. compose ayrıştırması satır tabanlı (V3-2 D1)
+YAML kütüphanesi yok (güvenilmeyen girdide YAML bombası/anchor riski). Yalnız `services.<ad>.image`
+okunur; çok satırlı değer, anchor/merge (`<<`), `extends` ile gelen imajlar UNRESOLVED_REF olur.
+`COPY --from=<imaj>` ve `RUN --mount=from=<imaj>` içindeki harici imajlar toplanmaz.
+
+## 27. Orchestrator tek süreç (V3-2 staging kilidi)
+`STAGING_LOCK` bir `threading.RLock`'tur: yalnız tek orchestrator sürecinde geçerlidir (compose'ta
+tek replika, uvicorn tek worker). Birden çok süreç/replika çalıştırılırsa staging için dosya kilidi
+(`flock`) gerekir.
+
+## 28. Trivy DB tazeliği = `metadata.UpdatedAt` (V3-2)
+Bulgu kapatma kapısı DB'nin YAYIN zamanına bakar (`TRIVY_DB_MAX_AGE_SECONDS`, 72 sa), indirme zamanına
+değil: mirror "başarılı" olsa bile yukarı akış bayatsa hiçbir imaj bulgusu kapanmaz.
