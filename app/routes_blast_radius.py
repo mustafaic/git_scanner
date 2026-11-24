@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.deps import get_db, render_page, require_user
-from core.models import Finding, Repository, User
+from app.infra_queries import referenced_by_digest
+from core.models import Finding, ImageFinding, Repository, User
 from core.owners import get_owners_map
 
 router = APIRouter()
@@ -50,8 +51,32 @@ def blast_radius(
         ]
 
     affected_repo_count = len({r["finding"].repo_id for r in results})
+
+    # V3-2: ayni arama imaj bulgularini da kapsar; her imaj bulgusu, o digest'i kullanan repolara baglanir.
+    image_results = []
+    image_repo_ids = set()
+    if q.strip():
+        term = f"%{q.strip()}%"
+        img_rows = db.execute(
+            select(ImageFinding).where(
+                ImageFinding.canonical_vulnerability_id.ilike(term)
+                | ImageFinding.package_name.ilike(term)
+                | cast(ImageFinding.aliases, String).ilike(term)
+            ).order_by(ImageFinding.lifecycle_status, ImageFinding.image_digest).limit(500)
+        ).scalars().all()
+        refs = referenced_by_digest(db, list({f.image_digest for f in img_rows}))
+        for f in img_rows:
+            rs = refs.get(f.image_digest, [])
+            image_repo_ids |= {r.repo_id for r in rs}
+            image_results.append({"finding": f, "refs": rs})
+    image_repo_names = {
+        r.github_repo_id: r.full_name
+        for r in db.execute(select(Repository).where(Repository.github_repo_id.in_(list(image_repo_ids)))).scalars()
+    } if image_repo_ids else {}
     return render_page(
         request, "blast_radius.html",
-        {"q": q, "results": results, "affected_repo_count": affected_repo_count},
+        {"q": q, "results": results, "affected_repo_count": affected_repo_count,
+         "image_results": image_results, "image_repo_names": image_repo_names,
+         "image_affected_repo_count": len(image_repo_ids)},
         user=user,
     )

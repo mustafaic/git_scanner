@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}İmajlar{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>İmajlar</h2>
+  <div class="page-actions"><a class="btn" href="/infra">Genel bakış</a></div>
+</div>
+<p class="hint">Aynı digest bir kez taranır; sonuç o digest'i kullanan tüm repolara yansır. İmaj içeriği saklanmaz, yalnızca paket envanteri tutulur.</p>
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th class="col-num">#</th><th>Digest</th><th>Kullanan repolar</th><th>İşletim sistemi</th><th>Durum</th><th>Açık bulgu</th><th>Yeniden build ile kapanır</th><th>Düzeltme yok</th><th>Son eşleştirme</th></tr>
+  </thead>
+  <tbody>
+    {% for i in images %}
+    {% set c = counts.get(i.digest) %}
+    <tr class="row-link" data-href="/infra/images/{{ i.digest }}">
+      <td class="col-num">{{ loop.index }}</td>
+      <td><a class="row-link-target" href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a></td>
+      <td>{% for r in refs.get(i.digest, [])[:3] %}{{ repo_names.get(r.repo_id, r.repo_id) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">kullanılmıyor</span>{% endfor %}{% if refs.get(i.digest, []) | length > 3 %} …{% endif %}</td>
+      <td>{% if i.os_family %}{{ i.os_family }} {{ i.os_name or '' }}{% if i.eosl %} <span class="badge badge-warning" title="İşletim sistemi sürümü destek ömrünü doldurmuş: sonuçlar eksik olabilir">EOL</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+      <td>{% if i.status == 'ready' %}<span class="badge badge-success">hazır</span>{% elif i.status == 'not_assessed' %}<span class="badge badge-warning" title="{{ i.not_assessed_reason | image_reason }}">NOT_ASSESSED</span>{% else %}<span class="badge badge-neutral">{{ i.status }}</span>{% endif %}</td>
+      <td>{{ c.open if c else 0 }}{% if c and c.kev %} <span class="badge sev-critical">KEV {{ c.kev }}</span>{% endif %}</td>
+      <td>{{ c.patch if c else 0 }}</td>
+      <td>{{ c.no_fix if c else 0 }}</td>
+      <td>{% if i.last_matched_at %}<span class="ts">{{ i.last_matched_at | ts }}</span>{% if i.last_match_status != 'success' %} <span class="badge badge-warning" title="{{ i.last_error or '' }}">{{ i.last_match_status }}</span>{% endif %}{% else %}-{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="9">Henüz imaj yok. Dockerfile/compose referansları toplanıp registry'den digest'e çözülünce burada görünür.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

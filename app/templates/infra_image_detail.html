@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}İmaj {{ image.digest[:19] }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>İmaj <code>{{ image.digest[:19] }}</code></h2>
+  <div class="page-actions"><a class="btn" href="/infra/images">Tüm imajlar</a></div>
+</div>
+
+<div class="card">
+  <table>
+    <tbody>
+      <tr><td>Digest</td><td><code>{{ image.digest }}</code></td></tr>
+      <tr><td>Durum</td><td>{{ image.status }}{% if image.not_assessed_reason %}: {{ image.not_assessed_reason | image_reason }}{% endif %}</td></tr>
+      <tr><td>İşletim sistemi</td><td>{% if image.os_family %}{{ image.os_family }} {{ image.os_name or '' }}{% if image.eosl %} <span class="badge badge-warning">EOL: sonuçlar eksik olabilir</span>{% endif %}{% else %}-{% endif %}</td></tr>
+      <tr><td>Paket sayısı (envanter)</td><td>{{ image.component_count if image.component_count is not none else '-' }}</td></tr>
+      <tr><td>Sıkıştırılmış boyut</td><td>{% if image.size_bytes %}{{ (image.size_bytes / 1048576) | round(1) }} MB{% else %}-{% endif %}</td></tr>
+      <tr><td>Çekilme / son eşleştirme</td><td>{% if image.pulled_at %}{{ image.pulled_at | ts }}{% else %}-{% endif %} / {% if image.last_matched_at %}{{ image.last_matched_at | ts }} ({{ image.last_match_status }}){% else %}-{% endif %}</td></tr>
+      {% if image.last_error %}<tr><td>Son hata</td><td>{{ image.last_error }}</td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h3>Bu imajı kullanan repolar</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Repo</th><th>Dosya</th><th>Referans</th><th>Not</th></tr></thead>
+    <tbody>
+      {% for r in refs %}
+      <tr><td>{{ repo_names.get(r.repo_id, r.repo_id) }}</td><td>{{ r.path }}:{{ r.line_no }}</td><td><code>{{ r.image_name }}</code></td><td>{{ r.note | image_reason if r.note else '' }}</td></tr>
+      {% else %}
+      <tr><td colspan="4">Bu imajı artık hiçbir repo kullanmıyor (bulguları IMAGE_NOT_REFERENCED ile kapatıldı).</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Bulgular</h3>
+  <p class="hint">Açık: {{ counts.open }} · yeniden build ile kapanabilir (taban imaj güncellenirse): {{ counts.patch }} · düzeltme yok: {{ counts.no_fix }}. Düzeltme yok olanlar saklanır (NO_FIX_YET) ve vendor yama yayınlayınca otomatik güncellenir.</p>
+  {% if show_all %}
+  <p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/infra/images/{{ image.digest }}">Varsayılan görünüme dön</a></p>
+  {% elif hidden_count %}
+  <p class="hint"><strong>{{ hidden_count }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/images/{{ image.digest }}?show=all">Hepsini göster</a></p>
+  {% endif %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th></tr></thead>
+    <tbody>
+      {% for f in findings %}
+      <tr class="row-link" data-href="/infra/findings/{{ f.id }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="/infra/findings/{{ f.id }}">{{ f.package_name }}</a></td>
+        <td>{{ f.version }}</td>
+        <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+        <td>{{ f.severity_cvss_score | severity_badge }}</td>
+        <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
+        <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">Bu görünümde bulgu yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

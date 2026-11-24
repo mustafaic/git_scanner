@@ -39,6 +39,9 @@ def stale_loop_components(session, settings: Settings) -> list:
         "mirror_sync": settings.mirror_sync_interval_hours,
         "hat_b": settings.hat_b_interval_hours,
         "canary": settings.canary_interval_hours,
+        # V3-2: imaj hatti (ozellik kapaliysa bu kayitlar hic olusmaz -> alarm yok).
+        "mirror_trivy": settings.trivy_db_sync_interval_hours,
+        "image_scan": settings.image_cycle_interval_hours,
     }
     now = dt.datetime.now(dt.timezone.utc)
     stale = []

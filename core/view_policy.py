@@ -11,13 +11,22 @@ from typing import Optional
 
 from sqlalchemy import or_
 
-from core.models import Finding
+from core.models import Finding, ImageFinding
 
 DEFAULT_VIEW_MIN_CVSS = 7.0
 
 
 def in_default_view(kev: bool, cvss_score: Optional[float]) -> bool:
     return bool(kev) or cvss_score is None or cvss_score >= DEFAULT_VIEW_MIN_CVSS
+
+
+def image_default_view_clause():
+    """Imaj bulgulari icin AYNI politika (CVSS >= 7 | KEV | skorsuz)."""
+    return or_(
+        ImageFinding.kev.is_(True),
+        ImageFinding.severity_cvss_score.is_(None),
+        ImageFinding.severity_cvss_score >= DEFAULT_VIEW_MIN_CVSS,
+    )
 
 
 def default_view_clause():

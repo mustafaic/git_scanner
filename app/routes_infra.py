@@ -1,0 +1,153 @@
+"""V3-2: Infrastructure Security -- Overview, Images, Findings (imaj CVE'leri).
+Servers sayfasi V3-3'te eklenir. SALT-OKUNUR: panelden imaj bulgusunun durumu degistirilmez.
+
+Imaj/paket/surum/supplier alanlari GUVENILMEYEN metindir: Jinja autoescape + ayristirmada
+uzunluk limitleri (adapters/trivy_image.py). Digest URL parametresi katı regex ile dogrulanir."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session as DbSession
+from starlette.requests import Request
+
+from app.deps import get_db, render_page, require_user, templates
+from app.infra_queries import DIGEST_RE, OPEN_STATUSES, image_coverage, open_counts_by_digest, referenced_by_digest
+from core.models import Image, ImageFinding, ImageFindingEvent, User
+from core.view_policy import image_default_view_clause
+
+router = APIRouter()
+
+_REASON_LABELS = {
+    "registry_not_allowed": "Registry izinli listede değil (ops IMAGE_REGISTRY_ALLOWLIST'e ekler)",
+    "not_found": "Registry'de bulunamadı",
+    "unauthorized": "Yetki yok (pull-only kimlik gerekli olabilir)",
+    "too_large": "Boyut limitini aşıyor",
+    "too_many_layers": "Katman sayısı limiti aşıyor",
+    "platform_not_found": "İstenen platform (linux/amd64) imajda yok",
+    "bad_manifest": "Manifest geçersiz",
+    "pull_failed": "Tekrarlanan çekim hatası",
+    "transient": "Geçici ağ hatası (tekrar denenecek)",
+    "insufficient_disk": "Depolama alanı yetersiz (yer açılınca denenecek)",
+    "sbom_failed": "Envanter çıkarılamadı",
+    "invalid_reference": "Geçersiz imaj referansı",
+    "empty_or_multiline_value": "Değer boş/çok satırlı",
+    "via_default_arg": "ARG varsayılanıyla çözüldü (build-arg gerçek değeri değiştirebilir)",
+}
+
+
+def image_reason(code: object) -> str:
+    """Neden kodunu okunur metne cevirir (bilinmeyen kod ham gosterilir -- autoescape'li)."""
+    text = str(code or "")
+    if text.startswith("unset_variable:"):
+        return f"Değişken/ARG çözülemedi: {text.split(':', 1)[1]}"
+    head = text.split(":", 1)[0]
+    return _REASON_LABELS.get(head, text)
+
+
+templates.env.filters["image_reason"] = image_reason
+
+_FINDING_STATUSES = ["OPEN", "IN_PROGRESS", "REOPENED", "RESOLVED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK"]
+
+
+@router.get("/infra")
+def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    cov = image_coverage(db)
+    totals = db.execute(
+        select(
+            func.count(), func.count().filter(image_default_view_clause()), func.count().filter(ImageFinding.kev.is_(True)),
+            func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
+        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
+    ).one()
+    status_counts = dict(db.execute(select(Image.status, func.count()).group_by(Image.status)).all())
+    return render_page(
+        request, "infra_overview.html",
+        {"cov": cov, "open_total": totals[0], "open_default": totals[1], "kev": totals[2], "patchable": totals[3],
+         "status_counts": status_counts},
+        user=user,
+    )
+
+
+@router.get("/infra/images")
+def infra_images(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    images = db.execute(select(Image).order_by(Image.created_at.desc()).limit(500)).scalars().all()
+    digests = [i.digest for i in images]
+    refs = referenced_by_digest(db, digests)
+    counts = open_counts_by_digest(db)
+    cov = image_coverage(db)
+    return render_page(
+        request, "infra_images.html",
+        {"images": images, "refs": refs, "counts": counts, "repo_names": cov["repo_names"]},
+        user=user,
+    )
+
+
+@router.get("/infra/images/{digest}")
+def infra_image_detail(request: Request, digest: str, show: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    if not DIGEST_RE.match(digest):
+        raise HTTPException(status_code=404, detail="imaj bulunamadi")
+    image = db.get(Image, digest)
+    if image is None:
+        raise HTTPException(status_code=404, detail="imaj bulunamadi")
+    refs = referenced_by_digest(db, [digest]).get(digest, [])
+    base = select(ImageFinding).where(ImageFinding.image_digest == digest, ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
+    show_all = show == "all"
+    hidden = 0
+    if not show_all:
+        hidden = db.execute(select(func.count()).select_from(base.where(~image_default_view_clause()).subquery())).scalar_one()
+        base = base.where(image_default_view_clause())
+    findings = db.execute(
+        base.order_by(ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.canonical_vulnerability_id).limit(1000)
+    ).scalars().all()
+    cov = image_coverage(db)
+    return render_page(
+        request, "infra_image_detail.html",
+        {"image": image, "refs": refs, "findings": findings, "repo_names": cov["repo_names"], "show_all": show_all,
+         "hidden_count": hidden, "counts": open_counts_by_digest(db).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0})},
+        user=user,
+    )
+
+
+@router.get("/infra/findings")
+def infra_findings(
+    request: Request, status: str = "", show: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
+):
+    query = select(ImageFinding)
+    if status in _FINDING_STATUSES:
+        query = query.where(ImageFinding.lifecycle_status == status)
+    else:
+        status = ""
+        query = query.where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
+    show_all = show == "all"
+    hidden = 0
+    if not show_all:
+        hidden = db.execute(select(func.count()).select_from(query.where(~image_default_view_clause()).subquery())).scalar_one()
+        query = query.where(image_default_view_clause())
+    findings = db.execute(
+        query.order_by(ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.first_seen_at.desc()).limit(500)
+    ).scalars().all()
+    refs = referenced_by_digest(db, list({f.image_digest for f in findings}))
+    cov = image_coverage(db)
+    return render_page(
+        request, "infra_findings.html",
+        {"findings": findings, "refs": refs, "repo_names": cov["repo_names"], "status_filter": status,
+         "statuses": _FINDING_STATUSES, "show_all": show_all, "hidden_count": hidden},
+        user=user,
+    )
+
+
+@router.get("/infra/findings/{finding_id}")
+def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    finding = db.get(ImageFinding, finding_id)
+    if finding is None:
+        raise HTTPException(status_code=404, detail="bulgu bulunamadi")
+    events = db.execute(
+        select(ImageFindingEvent).where(ImageFindingEvent.finding_id == finding_id).order_by(ImageFindingEvent.created_at.desc())
+    ).scalars().all()
+    refs = referenced_by_digest(db, [finding.image_digest]).get(finding.image_digest, [])
+    cov = image_coverage(db)
+    return render_page(
+        request, "infra_finding_detail.html",
+        {"finding": finding, "events": events, "refs": refs, "repo_names": cov["repo_names"]},
+        user=user,
+    )

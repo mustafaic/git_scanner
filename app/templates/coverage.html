@@ -183,6 +183,34 @@
   </table>
 </div>
 
+<div class="card" id="image-coverage">
+  <h3>İmaj kapsamı</h3>
+  <p class="hint">Dockerfile/compose'tan toplanan imaj referansları. Bulgu üretmeyen ama "bir şey kaçmasın" hedefinin kaçabileceği yerler.</p>
+  {% if not img.enabled_seen and not img.image_count and not img.unresolved %}
+  <p>İmaj taraması kapalı ya da henüz çalışmadı.</p>
+  {% else %}
+  <h4>UNRESOLVED_REF — çözülemeyen ARG/değişken — {{ img.unresolved | length }}</h4>
+  <ul class="hint">
+    {% for r in img.unresolved[:20] %}<li>{{ img.repo_names.get(r.repo_id, r.repo_id) }}: <code>{{ r.path }}:{{ r.line_no }}</code> <code>{{ r.raw_ref }}</code> — {{ r.note | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
+  </ul>
+  <h4>Registry'den çözülemeyen / erişilemeyen referanslar — {{ img.unreachable | length }}</h4>
+  <ul class="hint">
+    {% for r in img.unreachable[:20] %}<li>{{ img.repo_names.get(r.repo_id, r.repo_id) }}: <code>{{ r.image_name }}</code> — {{ r.resolve_error | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
+  </ul>
+  <h4>NOT_ASSESSED imajlar — {{ img.not_assessed | length }}</h4>
+  <ul class="hint">
+    {% for i in img.not_assessed[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ (i.not_assessed_reason or i.last_error or i.status) | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
+  </ul>
+  <h4>EOL tabanlı imajlar (sonuçlar güvenilir değil) — {{ img.eosl | length }}</h4>
+  <ul class="hint">
+    {% for i in img.eosl[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ i.os_family }} {{ i.os_name }}</li>{% else %}<li>Yok.</li>{% endfor %}
+  </ul>
+  <h4>Tarama yaşı</h4>
+  <p class="hint">Son imaj taraması: {% if img.scan_age_hours is none %}hiç çalışmadı{% else %}{{ img.scan_age_hours }} saat önce{% if img.scan_overdue %} <span class="badge badge-OPEN">GECİKMİŞ</span>{% endif %}{% endif %}.
+    Trivy DB yayın yaşı: {% if img.trivy_db_age_hours is none %}bilinmiyor{% else %}{{ img.trivy_db_age_hours }} saat{% endif %}. Taranması gecikmiş imaj: {{ img.stale | length }}.</p>
+  {% endif %}
+</div>
+
 <div class="card">
   <h3>Bilinen kör noktalar</h3>
   <ul class="hint">

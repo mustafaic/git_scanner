@@ -125,6 +125,20 @@ services:
       EXTRA_REFS_MAX_PER_REPO: ${EXTRA_REFS_MAX_PER_REPO:-10}
       EXTRA_REFS_CHECK_INTERVAL_MINUTES: ${EXTRA_REFS_CHECK_INTERVAL_MINUTES:-60}
       ADVISORY_MAX_AGE_SECONDS: ${ADVISORY_MAX_AGE_SECONDS:-172800}
+      # V3-2 imaj CVE taramasi (VARSAYILAN KAPALI). Bkz. docs/RUNBOOK.md 12.
+      IMAGE_SCAN_ENABLED: ${IMAGE_SCAN_ENABLED:-false}
+      IMAGE_REGISTRY_ALLOWLIST: ${IMAGE_REGISTRY_ALLOWLIST:-docker.io}
+      IMAGE_REGISTRY_DOCKER_CONFIG_DIR: ${IMAGE_REGISTRY_DOCKER_CONFIG_DIR:-}
+      IMAGE_PLATFORM: ${IMAGE_PLATFORM:-linux/amd64}
+      IMAGE_MAX_COMPRESSED_BYTES: ${IMAGE_MAX_COMPRESSED_BYTES:-1610612736}
+      IMAGE_MAX_LAYERS: ${IMAGE_MAX_LAYERS:-120}
+      IMAGE_MIN_FREE_BYTES: ${IMAGE_MIN_FREE_BYTES:-3221225472}
+      IMAGE_CYCLE_INTERVAL_HOURS: ${IMAGE_CYCLE_INTERVAL_HOURS:-6}
+      IMAGE_RESOLVE_INTERVAL_HOURS: ${IMAGE_RESOLVE_INTERVAL_HOURS:-24}
+      IMAGE_MAX_PULLS_PER_CYCLE: ${IMAGE_MAX_PULLS_PER_CYCLE:-5}
+      TRIVY_DB_REPOSITORY: ${TRIVY_DB_REPOSITORY:-}
+      TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
+      TRIVY_DB_MAX_AGE_SECONDS: ${TRIVY_DB_MAX_AGE_SECONDS:-259200}
       # Teams webhook bildirimleri (docs/THREAT_MODEL.md 9): URL'nin kendisi
       # admin panelden (DB, sifreli) girilir -- burada SADECE sifreleme
       # anahtarinin dosya yolu (bkz. deploy/secrets/README.md).
@@ -140,6 +154,9 @@ services:
       - staging:/staging
       - osv_db_cache:/dbs
       - git_mirrors:/mirrors
+      # V3-2: imaj icerigi YALNIZ gecici (envanterden sonra silinir); Trivy DB mirror'i buraya iner.
+      - image_store:/images
+      - trivy_db:/trivy_db
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -161,11 +178,14 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp
+      # V3-2: Trivy imaj katmanlarini buraya acar; 2 GB sinir = imaj bombasina karsi ikinci savunma.
+      - /tmp:size=2g
     volumes:
       - staging:/staging
       - osv_db_cache:/dbs:ro
       - git_mirrors:/mirrors:ro
+      - image_store:/images:ro
+      - trivy_db:/trivy_db:ro
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
@@ -219,6 +239,8 @@ services:
       MIRROR_SYNC_INTERVAL_HOURS: ${MIRROR_SYNC_INTERVAL_HOURS:-24}
       HAT_B_INTERVAL_HOURS: ${HAT_B_INTERVAL_HOURS:-6}
       CANARY_INTERVAL_HOURS: ${CANARY_INTERVAL_HOURS:-24}
+      TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
+      IMAGE_CYCLE_INTERVAL_HOURS: ${IMAGE_CYCLE_INTERVAL_HOURS:-6}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -267,6 +289,8 @@ volumes:
   staging:
   osv_db_cache:
   git_mirrors:
+  image_store:
+  trivy_db:
   staging-test:
   git_mirrors_test:
   backups:
