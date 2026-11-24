@@ -17,9 +17,11 @@ Dosya duzeni:
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shutil
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -32,6 +34,27 @@ INPUT_DIRNAME = "input"
 OUTPUT_DIRNAME = "output"
 
 STDERR_TAIL_MAX_BYTES = 4096
+
+# V3-2 duzeltmesi (V3-0'da gozden kacmisti, v2'den kalma): staging dizini TEK SLOTLUDUR
+# (bkz. dosya basi). Orchestrator'in birden cok thread'i (claim, Hat B, canary, imaj
+# dongusu...) bunu eszamanli kullanirsa biri digerinin job.json/input/output'unu
+# EZER; kotu senaryoda bir thread baskasinin (bos) ciktisini okuyup kendi girdisinin
+# sonucu sanir ve bulgu KAPATABILIRDI. Tum "isi hazirla -> bekle -> sonucu oku -> temizle"
+# sirasi bu kilitle serilestirilir. Varsayim: orchestrator TEK surec (compose'ta tek
+# replika, uvicorn tek worker) -- cok surecli calistirma icin dosya kilidi gerekir
+# (docs/LIMITATIONS.md).
+STAGING_LOCK = threading.RLock()
+
+
+def serialized_staging(fn):
+    """`fn`'i STAGING_LOCK altinda calistirir (isi hazirla + sonucu bekle + temizle bir bütündür)."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with STAGING_LOCK:
+            return fn(*args, **kwargs)
+
+    return wrapper
 
 
 @dataclass

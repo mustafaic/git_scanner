@@ -59,6 +59,8 @@ from orchestrator.discovery import (
     upsert_single_repository,
 )
 from orchestrator.extraction import extract_repository
+from orchestrator.image_refs import sync_repo_image_refs_from_github
+from orchestrator.images import ImageCfg, run_image_cycle
 from orchestrator.github_auth import GitHubAppAuth, load_private_key, resolve_auth_for_repo
 from orchestrator.jobs import (
     build_idempotency_key,
@@ -74,6 +76,7 @@ from orchestrator.mirror import apply_mirror_result, sync_epss, sync_kev, sync_o
 from orchestrator.refs import list_candidate_refs, mark_ref_scanned, parse_patterns, sync_repo_refs
 from orchestrator.sync import EmptyRepositoryError, sync_repository_head
 from orchestrator.triggers import consume_triggers_and_enqueue, poll_head_shas, record_trigger
+from orchestrator.trivy_db import current_db, sync_trivy_db
 
 LOG = logging.getLogger(__name__)
 
@@ -221,7 +224,8 @@ def _extract_and_match(session: Any, repo: Repository, auth: Any, ref: str, comm
     staging_dir = Path(settings.staging_dir)
     is_baseline = not _repo_has_any_finding(session, repo.github_repo_id, ref)
     scan_run, changed_contents = extract_repository(
-        session, settings.github_api_base_url, auth, staging_dir, repo, ref=ref, commit_sha=commit_sha
+        session, settings.github_api_base_url, auth, staging_dir, repo, ref=ref, commit_sha=commit_sha,
+        collect_image_refs=settings.image_scan_enabled,
     )
     if scan_run.status in ("success", "partial") and changed_contents:
         db_fresh = is_advisory_data_fresh(
@@ -264,10 +268,22 @@ def _process_ref_check_job(job: Job) -> None:
         complete_job(session, job.id)
 
 
+def _process_image_ref_sync_job(job: Job) -> None:
+    """V3-2 D1 geri-doldurma: tam extraction yapmadan yalniz Dockerfile/compose referanslarini toplar."""
+    with session_scope() as session:
+        repo = session.get(Repository, job.repo_id)
+        if repo is None or repo.scan_excluded or not settings.image_scan_enabled:
+            complete_job(session, job.id)
+            return
+        auth = resolve_auth_for_repo(session, repo, _auth, _repo_token_fernet_key())
+        sync_repo_image_refs_from_github(session, settings.github_api_base_url, auth, repo)
+        complete_job(session, job.id)
+
+
 def _claim_loop_tick() -> bool:
     with session_scope() as session:
         consume_triggers_and_enqueue(session, settings.debounce_window_seconds)
-        job = claim_next_job(session, ["repo_check", "ref_check"], settings.job_lock_duration_seconds, locked_by="orchestrator")
+        job = claim_next_job(session, ["repo_check", "ref_check", "image_ref_sync"], settings.job_lock_duration_seconds, locked_by="orchestrator")
 
     processed = job is not None
     if job is not None:
@@ -276,6 +292,8 @@ def _claim_loop_tick() -> bool:
         try:
             if job.job_type == "ref_check":
                 _process_ref_check_job(job)
+            elif job.job_type == "image_ref_sync":
+                _process_image_ref_sync_job(job)
             else:
                 _process_repo_check_job(job)
             JOBS_COMPLETED_TOTAL.labels(job_type=job.job_type, status="done").inc()
@@ -495,6 +513,40 @@ def _run_hat_b_full_match() -> None:
         _write_heartbeat(session, "hat_b")
 
 
+def _recent_trivy_attempt(session: Any, min_gap_seconds: int = 3600) -> bool:
+    """Basarisiz indirmeler 1.8 GB'lik tekrar deneme firtinasi yaratmasin: son deneme (basarili/basarisiz) cok yeniyse atla."""
+    from core.models import AdvisoryMirrorSync
+
+    last = session.execute(select(func.max(AdvisoryMirrorSync.synced_at)).where(AdvisoryMirrorSync.source == "trivy-db")).scalar_one_or_none()
+    return last is not None and (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < min_gap_seconds
+
+
+def _run_trivy_db_sync() -> None:
+    """V3-2 D4: Trivy zafiyet DB'sini surumlu dizine indir (orchestrator); worker salt-okunur kullanir."""
+    with session_scope() as session:
+        if _recent_trivy_attempt(session):
+            return
+    result = sync_trivy_db(settings.trivy_binary, Path(settings.trivy_db_dir), settings.trivy_db_repository)
+    with session_scope() as session:
+        apply_mirror_result(session, result)
+        if result.succeeded:
+            info = current_db(Path(settings.trivy_db_dir))
+            _write_heartbeat(session, "mirror_trivy", {
+                "version": info.version if info else None,
+                "updated_at": info.updated_at.isoformat() if info else None,
+                "skipped": result.checksum == "skipped_up_to_date",
+            })
+        else:
+            LOG.error("Trivy DB senkronu basarisiz: %s", result.error)
+
+
+def _run_image_cycle() -> None:
+    """V3-2 D3-D5: referans cozumu -> cekim/envanter -> eslestirme -> lifecycle."""
+    summary = run_image_cycle(ImageCfg.from_settings(settings), match_interval_hours=settings.image_cycle_interval_hours)
+    with session_scope() as session:
+        _write_heartbeat(session, "image_scan", summary)
+
+
 def _run_daily_digest() -> None:
     with session_scope() as session:
         smtp_settings, notify_recipients = _build_notification_config(session)
@@ -555,6 +607,14 @@ def _ref_check_loop() -> None:
     _interval_loop("Ek ref kontrolu", "ref_check", settings.extra_refs_check_interval_minutes / 60, _enqueue_ref_checks)
 
 
+def _trivy_db_loop() -> None:
+    _interval_loop("Trivy DB mirror", "mirror_trivy", settings.trivy_db_sync_interval_hours, _run_trivy_db_sync)
+
+
+def _image_loop() -> None:
+    _interval_loop("Imaj taramasi", "image_scan", settings.image_cycle_interval_hours, _run_image_cycle, requires_heartbeat="mirror_trivy")
+
+
 def _canary_loop() -> None:
     _interval_loop("Canary", "canary", settings.canary_interval_hours, _run_canary)
 
@@ -575,6 +635,11 @@ async def lifespan(_app: FastAPI):
         threading.Thread(target=_canary_loop, daemon=True, name="canary-loop"),
         threading.Thread(target=_ref_check_loop, daemon=True, name="ref-check-loop"),
     ]
+    if settings.image_scan_enabled:  # V3-2: varsayilan KAPALI
+        threads += [
+            threading.Thread(target=_trivy_db_loop, daemon=True, name="trivy-db-loop"),
+            threading.Thread(target=_image_loop, daemon=True, name="image-loop"),
+        ]
     for t in threads:
         t.start()
     yield

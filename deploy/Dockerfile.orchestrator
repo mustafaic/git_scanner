@@ -2,9 +2,29 @@
 # Asama 1'de "docker compose run orchestrator pytest ..." ile testler ayni
 # imajda calisiyor. Asama 5'te (minimal base imaj, kendi tedarik zincirimiz)
 # prod/test imajlari ayristirilacak.
+# V3-2: imaj hatti ikilileri YALNIZ build sirasinda indirilir (PINLI + SHA256 dogrulamali):
+#  - crane: daemon'suz registry istemcisi (digest cozumu + OCI layout cekimi), docs/VERIFIED_FACTS.md V3-0 #7
+#  - trivy: SADECE `image --download-db-only` (zafiyet DB mirror'i); tarama worker'da yapilir.
+FROM python:3.12-slim AS downloader
+ARG TRIVY_VERSION=0.76.2
+ARG TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+ARG CRANE_VERSION=0.22.1
+ARG CRANE_SHA256=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+WORKDIR /dl
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN curl -sL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+    && echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c - \
+    && tar -xzf trivy.tar.gz trivy && chmod +x trivy
+RUN curl -sL -o crane.tar.gz "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
+    && echo "${CRANE_SHA256}  crane.tar.gz" | sha256sum -c - \
+    && tar -xzf crane.tar.gz crane && chmod +x crane
+
 FROM python:3.12-slim
 
 WORKDIR /srv
+COPY --from=downloader /dl/trivy /usr/local/bin/trivy
+COPY --from=downloader /dl/crane /usr/local/bin/crane
+ENV TRIVY_BINARY=/usr/local/bin/trivy CRANE_BINARY=/usr/local/bin/crane
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 # git: Asama 3 secret taramasi icin kalici bare mirror onbellegi (git

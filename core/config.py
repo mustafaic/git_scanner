@@ -56,6 +56,32 @@ class Settings(BaseSettings):
     # master_prompt.md 3.3/4.6: taze olmayan DB hicbir bulguyu kapatamaz.
     advisory_max_age_seconds: int = 48 * 3600
 
+    # V3-2: imaj CVE taramasi (D1, D3-D6). Varsayilan KAPALI: acilana kadar Dockerfile/
+    # compose referansi toplanmaz, registry'ye/Trivy DB mirror'ina baglanilmaz.
+    image_scan_enabled: bool = False
+    # Baglanilabilecek registry alan adlari (virgullu). Varsayilan YALNIZ Docker Hub; kurumsal
+    # registry'yi OPS ekler (egress allowlist'in uygulama tarafi karsiligi, SSRF korumasi).
+    image_registry_allowlist: str = "docker.io"
+    # `DOCKER_CONFIG` dizini (icinde config.json, PULL-ONLY kimlik). Bos = anonim cekim.
+    image_registry_docker_config_dir: Optional[str] = None
+    image_platform: str = "linux/amd64"
+    image_max_compressed_bytes: int = 1536 * 1024 * 1024  # manifestteki katman toplami; asilirsa CEKILMEZ
+    image_max_layers: int = 120
+    image_min_free_bytes: int = 3 * 1024**3  # image_store'ta bu kadar bos yer yoksa cekim ertelenir
+    image_store_dir: str = "/images"
+    trivy_db_dir: str = "/trivy_db"
+    trivy_db_repository: str = ""  # bos = Trivy varsayilani (mirror.gcr.io -> ghcr.io); ic mirror icin doldurulur
+    trivy_db_max_age_seconds: int = 72 * 3600  # DB'nin YAYIN (UpdatedAt) yasi bundan eskiyse hicbir imaj bulgusu kapanmaz
+    trivy_binary: str = "/usr/local/bin/trivy"
+    image_cycle_interval_hours: float = 6
+    trivy_db_sync_interval_hours: float = 12  # NextUpdate gelmediyse indirme ATLANIR (ucuz); basarisizlikta en az 1 saat ara
+    image_resolve_interval_hours: float = 24  # etiket -> digest yeniden cozum (etiketler hareket eder)
+    image_max_resolutions_per_cycle: int = 300
+    image_max_pulls_per_cycle: int = 5
+    image_pull_timeout_seconds: int = 900
+    image_scan_timeout_seconds: int = 600
+    image_unreferenced_sbom_retention_days: int = 14
+
     log_level: str = "INFO"
 
     # Bos ise devre disi (varsayilan): heartbeat sadece acikca konfigure

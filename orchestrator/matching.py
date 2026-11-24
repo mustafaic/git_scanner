@@ -53,6 +53,7 @@ from core.worker_protocol import (
     clear_staging,
     is_result_ready,
     read_result,
+    serialized_staging,
     stage_input_file,
     write_job,
 )
@@ -65,6 +66,7 @@ WORKER_POLL_INTERVAL_SECONDS = 0.3
 REQUIRED_FRESH_SOURCES = ("kev", "epss")
 
 
+@serialized_staging
 def run_osv_scan_job(
     staging_dir: Path, binary_path: str, db_cache_dir: str, input_filename: str, content: bytes,
     timeout_seconds: int = WORKER_JOB_TIMEOUT_SECONDS, db_profile: Optional[str] = None,

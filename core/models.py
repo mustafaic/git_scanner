@@ -71,6 +71,9 @@ class Repository(Base):
     # master_prompt.md 4.4: secret taramasi icin ayri takip -- `last_scanned_sha..HEAD`
     # araligi (Hat A'nin last_seen_sha'sindan BAGIMSIZ, Asama 3).
     last_scanned_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # V3-2 D1: imaj referanslarinin (Dockerfile/compose) son BASARILI toplanma zamani;
+    # NULL = hic toplanmadi (ozellik yeni acildiysa geri-doldurma isi bunu hedefler).
+    image_refs_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     discovered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

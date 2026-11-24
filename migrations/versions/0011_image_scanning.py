@@ -29,6 +29,7 @@ DEFAULT_REF = "@default"
 
 
 def upgrade() -> None:
+    op.add_column("repositories", sa.Column("image_refs_synced_at", sa.DateTime(timezone=True), nullable=True))
     op.drop_constraint("scan_runs_run_type_check", "scan_runs", type_="check")
     op.create_check_constraint(
         "scan_runs_run_type_check", "scan_runs",
@@ -150,6 +151,7 @@ def downgrade() -> None:
     op.drop_index("ix_repo_image_refs_repo", table_name="repo_image_refs")
     op.drop_table("repo_image_refs")
     op.drop_table("images")
+    op.drop_column("repositories", "image_refs_synced_at")
     op.execute("DELETE FROM scan_runs WHERE run_type = 'image_scan'")
     op.drop_constraint("scan_runs_run_type_check", "scan_runs", type_="check")
     op.create_check_constraint(

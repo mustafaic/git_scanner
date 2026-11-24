@@ -26,6 +26,7 @@ from core.worker_protocol import (
     clear_staging,
     is_result_ready,
     read_result,
+    serialized_staging,
     stage_input_file,
     write_job,
 )
@@ -127,6 +128,7 @@ def get_blob_content(
     return base64.b64decode(data["content"])
 
 
+@serialized_staging
 def run_lockfile_parse_job(
     staging_dir: Path, input_filename: str, lockfile_type: str, content: bytes,
     timeout_seconds: int = WORKER_JOB_TIMEOUT_SECONDS,
@@ -222,6 +224,7 @@ def extract_repository(
     http_client: Optional[httpx.Client] = None,
     ref: str = DEFAULT_REF,
     commit_sha: Optional[str] = None,
+    collect_image_refs: bool = False,
 ) -> Tuple[ScanRun, Dict[str, Tuple[str, bytes]]]:
     """Bir repo icin Hat A'yi calistirir. Donen ScanRun zaten session'a
     eklenmis ve flush edilmistir (id okunabilir); commit cagiran tarafta.
@@ -365,6 +368,17 @@ def extract_repository(
         add_blind_spot_sample(spots, "manifest_spec_unparsed", spec)
     details["blind_spots"] = spots
     scan_run.details = details
+
+    # V3-2 D1: Dockerfile/compose imaj referanslari (yalniz varsayilan dal, ozellik aciksa).
+    if collect_image_refs and ref == DEFAULT_REF:
+        from orchestrator.image_refs import sync_repo_image_refs
+
+        try:
+            details["images"] = sync_repo_image_refs(session, api_base_url, auth, repo, tree_entries, truncated, http_client)
+        except Exception as exc:  # noqa: BLE001 - imaj referansi hatasi lockfile taramasini bozmamali
+            LOG.exception("Imaj referansi senkronu basarisiz: %s", repo.full_name)
+            details["images"] = {"error": str(exc)[:200]}
+        scan_run.details = dict(details)
 
     scan_run.status = "partial" if any_failure else "success"
     scan_run.finished_at = dt.datetime.now(dt.timezone.utc)
