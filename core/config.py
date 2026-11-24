@@ -37,7 +37,16 @@ class Settings(BaseSettings):
     # Asama 2: Hat A/B + worker staging (master_prompt.md 3.2, 3.3).
     staging_dir: str = "/staging"
     db_cache_dir: str = "/dbs"
-    daily_jobs_interval_hours: int = 24
+    # V3 R3: eskiden TEK 24 saatlik dongu mirror + tam eslestirme + ozeti
+    # birlikte calistiriyordu. Simdi uc ayri, config'li periyot:
+    #   - mirror (OSV/KEV/EPSS) senkronu,
+    #   - Hat B tam eslestirme (yeni advisory'yi yakalayan TEK yol; varsayilan 6 saat),
+    #   - gunluk ozet (bildirim; penceresi de bu periyottur).
+    daily_jobs_interval_hours: int = 24  # gunluk ozet periyodu (geriye uyum icin ad korundu)
+    mirror_sync_interval_hours: int = 24
+    hat_b_interval_hours: int = 6
+    # V3 R7: uctan uca canary periyodu (saat).
+    canary_interval_hours: int = 24
     # master_prompt.md 3.3/4.6: taze olmayan DB hicbir bulguyu kapatamaz.
     advisory_max_age_seconds: int = 48 * 3600
 

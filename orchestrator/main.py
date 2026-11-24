@@ -6,7 +6,7 @@ calisan uc dongu (master_prompt.md 3.5, 3.2, 3.3):
    ayni mekanizma: her dongu TUM repolari kapsar).
 2. claim loop: tetikleyicileri debounce edip is kuyruguna ekler, isleri
    claim edip isler (repo_check: Hat A + anlik Hat B).
-3. daily jobs loop: mirror sync (KEV/EPSS/OSV DB) + gunluk tam Hat B.
+3. mirror sync / Hat B tam eslestirme / gunluk ozet: uc ayri periyodik dongu (V3 R3).
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
+from core.enrichment import enrich_findings
 from core.logging_setup import configure_logging
 from core.metrics import (
     GITHUB_RATE_LIMIT_REMAINING,
@@ -64,7 +65,7 @@ from orchestrator.jobs import (
     enqueue_job,
     fail_job,
 )
-from orchestrator.matching import is_advisory_data_fresh, run_daily_match, run_immediate_match
+from orchestrator.matching import current_ecosystems, is_advisory_data_fresh, run_daily_match, run_immediate_match
 from orchestrator.mirror import apply_mirror_result, sync_epss, sync_kev, sync_osv_ecosystem_db
 from orchestrator.sync import EmptyRepositoryError, sync_repository_head
 from orchestrator.triggers import consume_triggers_and_enqueue, poll_head_shas, record_trigger
@@ -209,7 +210,9 @@ def _process_repo_check_job(job: Job) -> None:
         )
 
         if scan_run.status in ("success", "partial") and changed_contents:
-            db_fresh = is_advisory_data_fresh(session, settings.advisory_max_age_seconds)
+            db_fresh = is_advisory_data_fresh(
+                session, settings.advisory_max_age_seconds, current_ecosystems(session, repo.github_repo_id)
+            )
             smtp_settings, notify_recipients = _build_notification_config(session)
             teams_settings = _build_teams_config(session)
             for lockfile_path, (blob_sha, content) in changed_contents.items():
@@ -414,40 +417,76 @@ def _send_daily_digest(
         )
 
 
-def _run_daily_jobs() -> None:
+def _run_mirror_sync() -> None:
+    """V3 R3: mirror (OSV/KEV/EPSS) senkronu ARTIK kendi periyodunda ve
+    kaynak basina AYRI transaction'da (PERF.md 1: eskiden tek ~3 dk'lik
+    transaction). Sonunda KEV/EPSS zenginlestirmesi (V3-0 B1) tum acik
+    bulgulara uygulanir -- yeni KEV eklemeleri/EPSS degisimleri burada yakalanir."""
+    for ecosystem in OSV_ECOSYSTEMS:
+        result = sync_osv_ecosystem_db(Path(settings.db_cache_dir), ecosystem)
+        with session_scope() as session:
+            apply_mirror_result(session, result)
+    for sync_fn in (sync_kev, sync_epss):
+        result = sync_fn()
+        with session_scope() as session:
+            apply_mirror_result(session, result)
+    with session_scope() as session:
+        stats = enrich_findings(session)
+        _write_heartbeat(session, "mirror_sync", stats)
+
+
+def _run_hat_b_full_match() -> None:
+    """V3 R3: tam eslestirme (yeni advisory'yi yakalayan TEK yol) -- varsayilan
+    6 saatte bir (HAT_B_INTERVAL_HOURS)."""
     staging_dir = Path(settings.staging_dir)
     with session_scope() as session:
-        for ecosystem in OSV_ECOSYSTEMS:
-            result = sync_osv_ecosystem_db(Path(settings.db_cache_dir), ecosystem)
-            apply_mirror_result(session, result)
-        apply_mirror_result(session, sync_kev())
-        apply_mirror_result(session, sync_epss())
-
-    with session_scope() as session:
-        db_fresh = is_advisory_data_fresh(session, settings.advisory_max_age_seconds)
+        db_fresh = is_advisory_data_fresh(session, settings.advisory_max_age_seconds, current_ecosystems(session))
         smtp_settings, notify_recipients = _build_notification_config(session)
         teams_settings = _build_teams_config(session)
         run_daily_match(
             session, staging_dir, _osv_binary_path, settings.db_cache_dir, db_is_fresh=db_fresh,
             smtp_settings=smtp_settings, notify_recipients=notify_recipients, teams_settings=teams_settings,
         )
+        _write_heartbeat(session, "hat_b")
+
+
+def _run_daily_digest() -> None:
+    with session_scope() as session:
+        smtp_settings, notify_recipients = _build_notification_config(session)
+        teams_settings = _build_teams_config(session)
         _send_daily_digest(session, smtp_settings, notify_recipients, teams_settings)
-        _write_heartbeat(session, "daily_jobs")
+        _write_heartbeat(session, "daily_digest")
 
 
-def _daily_jobs_loop() -> None:
-    LOG.info("Daily jobs loop basladi (interval=%sh)", settings.daily_jobs_interval_hours)
-    interval_seconds = settings.daily_jobs_interval_hours * 3600
+def _interval_loop(name: str, heartbeat_component: str, interval_hours: float, fn: Any, requires_heartbeat: Optional[str] = None) -> None:
+    """Heartbeat yasina bagli periyodik dongu (yeniden baslatmaya dayanikli).
+    `requires_heartbeat`: o bilesen en az BIR KEZ calismadan baslama (ör. Hat B,
+    mirror'dan once calisirsa DB yok -> anlamsiz 'failed' kaydi)."""
+    LOG.info("%s loop basladi (interval=%sh)", name, interval_hours)
+    interval_seconds = interval_hours * 3600
     while not _stop_event.is_set():
         try:
             with session_scope() as session:
-                age = _get_heartbeat_age_seconds(session, "daily_jobs")
-            if age is None or age >= interval_seconds:
-                LOG.info("Gunluk isler calistiriliyor (mirror sync + daily match)")
-                _run_daily_jobs()
+                age = _get_heartbeat_age_seconds(session, heartbeat_component)
+                prereq_age = _get_heartbeat_age_seconds(session, requires_heartbeat) if requires_heartbeat else 0
+            if prereq_age is not None and (age is None or age >= interval_seconds):
+                LOG.info("%s calistiriliyor", name)
+                fn()
         except Exception:  # noqa: BLE001
-            LOG.exception("Daily jobs loop dongusunde beklenmeyen hata")
-        _stop_event.wait(min(interval_seconds, 3600))
+            LOG.exception("%s loop dongusunde beklenmeyen hata", name)
+        _stop_event.wait(min(interval_seconds, 600))
+
+
+def _mirror_loop() -> None:
+    _interval_loop("Mirror sync", "mirror_sync", settings.mirror_sync_interval_hours, _run_mirror_sync)
+
+
+def _hat_b_loop() -> None:
+    _interval_loop("Hat B tam eslestirme", "hat_b", settings.hat_b_interval_hours, _run_hat_b_full_match, requires_heartbeat="mirror_sync")
+
+
+def _daily_digest_loop() -> None:
+    _interval_loop("Gunluk ozet", "daily_digest", settings.daily_jobs_interval_hours, _run_daily_digest)
 
 
 @asynccontextmanager
@@ -456,7 +495,9 @@ async def lifespan(_app: FastAPI):
     threads = [
         threading.Thread(target=_claim_loop, daemon=True, name="claim-loop"),
         threading.Thread(target=_poll_loop, daemon=True, name="poll-loop"),
-        threading.Thread(target=_daily_jobs_loop, daemon=True, name="daily-jobs-loop"),
+        threading.Thread(target=_mirror_loop, daemon=True, name="mirror-loop"),
+        threading.Thread(target=_hat_b_loop, daemon=True, name="hat-b-loop"),
+        threading.Thread(target=_daily_digest_loop, daemon=True, name="daily-digest-loop"),
     ]
     for t in threads:
         t.start()

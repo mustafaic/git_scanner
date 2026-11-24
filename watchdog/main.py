@@ -30,10 +30,36 @@ def _last_orchestrator_success(session) -> Optional[dt.datetime]:
     return row[0] if row else None
 
 
+def stale_loop_components(session, settings: Settings) -> list:
+    """V3-0 B3/R3: orchestrator canliysa bile mirror/Hat B/canary dongusu
+    sessizce olmus olabilir. Her bilesen icin esik = 2 x periyot + 1 saat
+    (tek kacirilan tur alarm uretmesin). Kaydi hic olmayan bilesen (yeni
+    kurulum) alarm sayilmaz."""
+    thresholds = {
+        "mirror_sync": settings.mirror_sync_interval_hours,
+        "hat_b": settings.hat_b_interval_hours,
+        "canary": settings.canary_interval_hours,
+    }
+    now = dt.datetime.now(dt.timezone.utc)
+    stale = []
+    for component, interval_hours in thresholds.items():
+        row = session.execute(
+            text("SELECT last_success_at FROM system_heartbeats WHERE component = :c"), {"c": component}
+        ).first()
+        if row is None:
+            continue
+        if (now - row[0]).total_seconds() > (2 * interval_hours + 1) * 3600:
+            stale.append(component)
+    return stale
+
+
 def check_and_ping(settings: Settings, http_client: Optional[httpx.Client] = None) -> bool:
     """Bir kontrol dongusu calistirir. Donen deger: saglikli mi (True/False)."""
     with session_scope() as session:
         last_success_at = _last_orchestrator_success(session)
+        stale = stale_loop_components(session, settings)
+    for component in stale:
+        LOG.error("Dongu heartbeat BAYAT: %s (recall riski: yeni advisory/KEV islenmiyor olabilir)", component)
 
     if last_success_at is None:
         LOG.warning("Henuz orchestrator heartbeat kaydi yok (ilk baslatma olabilir)")

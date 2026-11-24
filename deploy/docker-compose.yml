@@ -117,6 +117,8 @@ services:
       DB_CACHE_DIR: /dbs
       GIT_MIRRORS_DIR: /mirrors
       DAILY_JOBS_INTERVAL_HOURS: ${DAILY_JOBS_INTERVAL_HOURS:-24}
+      MIRROR_SYNC_INTERVAL_HOURS: ${MIRROR_SYNC_INTERVAL_HOURS:-24}
+      HAT_B_INTERVAL_HOURS: ${HAT_B_INTERVAL_HOURS:-6}
       ADVISORY_MAX_AGE_SECONDS: ${ADVISORY_MAX_AGE_SECONDS:-172800}
       # Teams webhook bildirimleri (docs/THREAT_MODEL.md 9): URL'nin kendisi
       # admin panelden (DB, sifreli) girilir -- burada SADECE sifreleme
