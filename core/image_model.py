@@ -1,0 +1,207 @@
+"""Imaj bulgusu modeli (V3-2 D5): vendor `Status` -> fix_status esleme, upsert +
+lifecycle (RESOLVED kurallari), KEV/EPSS zenginlestirme. DB'ye yazan fonksiyonlar
+SADECE `session` kullanir; ag/dosya yok.
+
+Lifecycle kurallari (repo `ingest_lockfile_findings` ile AYNI ilke):
+  * Bir digest'in acik bulgusu yalnizca `scan_ok=True` (envanter okundu + eslestirme
+    basarili + advisory DB taze) ise ve son taramada GORUNMUYORSA RESOLVED olur.
+  * Hata/bos/zehirlenmis/bayat durumda HICBIR bulgu kapanmaz.
+  * Digest artik hicbir kaynak (repo referansi; V3-4'te host) tarafindan
+    kullanilmiyorsa bulgular ancak referans toplama BASARILIYSA RESOLVED
+    (`IMAGE_NOT_REFERENCED`; host kaynaginda V3-4'te `IMAGE_NOT_RUNNING`).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from adapters.trivy_image import ParsedVuln
+from core.enrichment import _chunks, compute_enrichment, cve_ids_for
+from core.models import EpssScore, ImageFinding, ImageFindingEvent, KevEntry
+
+FIX_PATCH_AVAILABLE = "PATCH_AVAILABLE"
+FIX_NO_FIX_YET = "NO_FIX_YET"
+FIX_WONT_FIX = "WONT_FIX"
+FIX_UNKNOWN = "FIX_UNKNOWN"
+
+STATUS_OPEN = "OPEN"
+STATUS_REOPENED = "REOPENED"
+STATUS_RESOLVED = "RESOLVED"
+OPEN_LIKE = ("OPEN", "REOPENED", "IN_PROGRESS")
+
+REASON_NOT_PRESENT = "not_present_in_latest_successful_scan"
+REASON_IMAGE_NOT_REFERENCED = "IMAGE_NOT_REFERENCED"
+REASON_IMAGE_NOT_RUNNING = "IMAGE_NOT_RUNNING"
+
+# Trivy `Status` -> bizim fix_status. Dogrulandi: Debian cikti sozlugu
+# {affected, will_not_fix, fixed}; RHEL ek olarak {fix_deferred, under_investigation,
+# end_of_life} (V3-0 spike, UBI 8.4).
+_NO_FIX_STATUSES = {"affected", "fix_deferred", "under_investigation", "end_of_life"}
+
+
+def fix_for(vendor_status: Optional[str], fixed_version: Optional[str]) -> Tuple[str, Optional[str]]:
+    """Dönen: (fix_status, fix_version). `fixed` + surum -> PATCH_AVAILABLE. Vendor 'duzeltme
+    yok/ertelendi/EOL' -> NO_FIX_YET; 'will_not_fix' -> WONT_FIX. Statu bilinmiyorsa YALNIZ
+    FixedVersion varsa PATCH_AVAILABLE, yoksa FIX_UNKNOWN (tahmin yurutulmez)."""
+    if vendor_status == "will_not_fix":
+        return FIX_WONT_FIX, None
+    if vendor_status in _NO_FIX_STATUSES:
+        return FIX_NO_FIX_YET, None
+    if fixed_version:
+        return FIX_PATCH_AVAILABLE, fixed_version
+    return FIX_UNKNOWN, None
+
+
+@dataclass
+class IngestStats:
+    created: int = 0
+    updated: int = 0
+    resolved: int = 0
+    reopened: int = 0
+
+
+def ingest_image_findings(
+    session: Session, digest: str, scan_run_id: int, scan_ok: bool, vulns: List[ParsedVuln], is_baseline: bool
+) -> Tuple[IngestStats, List[ImageFinding]]:
+    now = dt.datetime.now(dt.timezone.utc)
+    stats = IngestStats()
+    created: List[ImageFinding] = []
+    existing_rows = session.execute(select(ImageFinding).where(ImageFinding.image_digest == digest)).scalars().all()
+    by_key: Dict[Tuple[str, str, str], ImageFinding] = {
+        (f.pkg_key, f.version, f.canonical_vulnerability_id): f for f in existing_rows
+    }
+    current: Set[Tuple[str, str, str]] = set()
+
+    for v in vulns:
+        key = (v.pkg_key, v.version, v.vuln_id)
+        current.add(key)
+        fix_status, fix_version = fix_for(v.vendor_status, v.fixed_version)
+        row = by_key.get(key)
+        if row is None:
+            row = ImageFinding(
+                image_digest=digest, pkg_key=v.pkg_key, pkg_class=v.pkg_class, pkg_type=v.pkg_type, package_name=v.package_name,
+                version=v.version, purl=v.purl, canonical_vulnerability_id=v.vuln_id, aliases=v.aliases,
+                severity_label=v.severity_label, severity_cvss_score=v.cvss_score, severity_cvss_vector=v.cvss_vector,
+                severity_source=v.cvss_source, data_source=v.data_source, vendor_status=v.vendor_status,
+                fix_status=fix_status, fix_version=fix_version, lifecycle_status=STATUS_OPEN, baseline=is_baseline,
+                first_seen_at=now, last_seen_at=now, last_scan_run_id=scan_run_id,
+            )
+            session.add(row)
+            session.flush()
+            session.add(ImageFindingEvent(
+                finding_id=row.id, event_type="CREATED", to_status=STATUS_OPEN,
+                reason="baseline" if is_baseline else "new_finding",
+            ))
+            by_key[key] = row
+            stats.created += 1
+            created.append(row)
+            continue
+        row.last_seen_at = now
+        row.last_scan_run_id = scan_run_id
+        row.severity_label, row.severity_cvss_score = v.severity_label, v.cvss_score
+        row.severity_cvss_vector, row.severity_source = v.cvss_vector, v.cvss_source
+        row.data_source, row.vendor_status = v.data_source, v.vendor_status
+        row.aliases = v.aliases
+        row.fix_status, row.fix_version = fix_status, fix_version
+        if row.lifecycle_status == STATUS_RESOLVED:
+            session.add(ImageFindingEvent(
+                finding_id=row.id, event_type="REOPENED", from_status=STATUS_RESOLVED, to_status=STATUS_REOPENED,
+                reason="seen_again",
+            ))
+            row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_REOPENED, None, None
+            stats.reopened += 1
+        else:
+            stats.updated += 1
+
+    if scan_ok:
+        for key, row in by_key.items():
+            if key in current or row.lifecycle_status not in OPEN_LIKE:
+                continue
+            session.add(ImageFindingEvent(
+                finding_id=row.id, event_type="RESOLVED", from_status=row.lifecycle_status, to_status=STATUS_RESOLVED,
+                reason=REASON_NOT_PRESENT,
+            ))
+            row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_RESOLVED, now, REASON_NOT_PRESENT
+            row.last_scan_run_id = scan_run_id
+            stats.resolved += 1
+    return stats, created
+
+
+def resolve_unreferenced(
+    session: Session, referenced_digests: Iterable[str], collection_ok: bool, reason: str = REASON_IMAGE_NOT_REFERENCED
+) -> int:
+    """Hicbir kaynakta kullanilmayan digest'lerin ACIK bulgularini kapatir -- YALNIZ
+    referans toplama basariliysa (`collection_ok`). Donen: kapatilan bulgu sayisi."""
+    if not collection_ok:
+        return 0
+    keep = set(referenced_digests)
+    now = dt.datetime.now(dt.timezone.utc)
+    rows = session.execute(select(ImageFinding).where(ImageFinding.lifecycle_status.in_(OPEN_LIKE))).scalars().all()
+    closed = 0
+    for row in rows:
+        if row.image_digest in keep:
+            continue
+        session.add(ImageFindingEvent(
+            finding_id=row.id, event_type="RESOLVED", from_status=row.lifecycle_status, to_status=STATUS_RESOLVED, reason=reason,
+        ))
+        row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_RESOLVED, now, reason
+        closed += 1
+    return closed
+
+
+def reopen_referenced(session: Session, referenced_digests: Iterable[str]) -> int:
+    """Daha once IMAGE_NOT_REFERENCED ile kapanmis bulgunun digest'i yeniden
+    kullanilmaya baslarsa (ör. tag eski digest'e geri doner) bulgu REOPENED olur."""
+    keep = set(referenced_digests)
+    if not keep:
+        return 0
+    rows = session.execute(
+        select(ImageFinding).where(
+            ImageFinding.lifecycle_status == STATUS_RESOLVED,
+            ImageFinding.resolved_reason.in_([REASON_IMAGE_NOT_REFERENCED, REASON_IMAGE_NOT_RUNNING]),
+            ImageFinding.image_digest.in_(list(keep)),
+        )
+    ).scalars().all()
+    for row in rows:
+        session.add(ImageFindingEvent(
+            finding_id=row.id, event_type="REOPENED", from_status=STATUS_RESOLVED, to_status=STATUS_REOPENED,
+            reason="image_referenced_again",
+        ))
+        row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_REOPENED, None, None
+    return len(rows)
+
+
+def enrich_image_findings(session: Session) -> Dict[str, int]:
+    """KEV/EPSS (core/enrichment ile AYNI mantik, canonical + aliases icindeki CVE'ler)."""
+    findings = session.execute(select(ImageFinding).where(ImageFinding.lifecycle_status != STATUS_RESOLVED)).scalars().all()
+    per: Dict[int, Set[str]] = {f.id: cve_ids_for(f.canonical_vulnerability_id, f.aliases) for f in findings}
+    all_ids = sorted({c for s in per.values() for c in s})
+    kev: Dict[str, Optional[dt.date]] = {}
+    epss: Dict[str, Tuple[float, float]] = {}
+    for chunk in _chunks(all_ids):
+        for cve, added in session.execute(select(KevEntry.cve_id, KevEntry.date_added).where(KevEntry.cve_id.in_(chunk))).all():
+            kev[cve.upper()] = added
+        for cve, score, pct in session.execute(
+            select(EpssScore.cve_id, EpssScore.score, EpssScore.percentile).where(EpssScore.cve_id.in_(chunk))
+        ).all():
+            epss[cve.upper()] = (float(score), float(pct))
+    changed = flipped = 0
+    for f in findings:
+        is_kev, kev_date, score, pct = compute_enrichment(per[f.id], kev, epss)
+        new_epss = None if score is None else round(score, 5)
+        new_pct = None if pct is None else round(pct, 5)
+        cur_epss = None if f.epss_score is None else round(float(f.epss_score), 5)
+        cur_pct = None if f.epss_percentile is None else round(float(f.epss_percentile), 5)
+        if (f.kev, f.kev_added_date, cur_epss, cur_pct) == (is_kev, kev_date, new_epss, new_pct):
+            continue
+        if is_kev and not f.kev:
+            flipped += 1
+            session.add(ImageFindingEvent(finding_id=f.id, event_type="KEV_ADDED", reason="cisa_kev_catalog"))
+        f.kev, f.kev_added_date, f.epss_score, f.epss_percentile = is_kev, kev_date, new_epss, new_pct
+        changed += 1
+    return {"examined": len(findings), "changed": changed, "kev_flipped": flipped}

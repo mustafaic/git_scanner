@@ -17,6 +17,8 @@ from sqlalchemy import (
     Date,
     DateTime,
     Index,
+    Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -152,7 +154,8 @@ class ScanRun(Base):
     __tablename__ = "scan_runs"
     __table_args__ = (
         CheckConstraint(
-            "run_type in ('extraction','immediate_match','daily_match','secret_scan')", name="scan_runs_run_type_check"
+            "run_type in ('extraction','immediate_match','daily_match','secret_scan','image_scan')",
+            name="scan_runs_run_type_check",
         ),
         CheckConstraint(
             "status in ('success','partial','failed','needs_review')", name="scan_runs_status_check"
@@ -696,4 +699,138 @@ class ManifestDependency(Base):
     version_constraint: Mapped[str] = mapped_column(String(200), nullable=False)
     scope: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+# --- V3-2: imaj CVE taramasi (D1, D3-D6) -------------------------------------
+# Tasarim karari (docs/V3_ANALYSIS.md 10): imaj bulgulari `findings`'ten AYRI
+# tablolarda, DIGEST basina TEK KEZ tutulur; hangi repo/host'un o digest'i
+# kullandigi `repo_image_refs` (V3-4'te `image_instances`) ile baglanir.
+
+
+class Image(Base):
+    """Digest ile tanimli bir imaj (icerigi degil, ENVANTERI). Imaj katmanlari
+    taramadan sonra SILINIR; saklanan: CycloneDX envanteri (gzip) + OS meta."""
+
+    __tablename__ = "images"
+    __table_args__ = (
+        CheckConstraint("status in ('pending','ready','not_assessed','failed')", name="images_status_check"),
+    )
+
+    digest: Mapped[str] = mapped_column(String(100), primary_key=True)  # 'sha256:<64 hex>'
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    not_assessed_reason: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    os_family: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    os_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    eosl: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    size_bytes: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    component_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    sbom_gz: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    sbom_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    pull_attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    last_error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    pulled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_matched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_match_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    last_match_db_as_of: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class RepoImageRef(Base):
+    """D1: repodaki Dockerfile*/compose*.yml icindeki FROM/image: referansi.
+    `status='unresolved'` (cozulemeyen ARG/degisken) Coverage'da UNRESOLVED_REF."""
+
+    __tablename__ = "repo_image_refs"
+    __table_args__ = (
+        CheckConstraint("kind in ('dockerfile','compose')", name="repo_image_refs_kind_check"),
+        CheckConstraint("status in ('resolved','unresolved')", name="repo_image_refs_status_check"),
+        Index("ix_repo_image_refs_repo", "repo_id", "ref", "is_current"),
+        Index("ix_repo_image_refs_digest", "digest"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    repo_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False, default=DEFAULT_REF, server_default=DEFAULT_REF)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    blob_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    stage: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)  # Dockerfile asama adi / compose servis adi
+    raw_ref: Mapped[str] = mapped_column(String(500), nullable=False)
+    image_name: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)  # normalize (registry/repo:tag[@digest])
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    digest: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    digest_resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolve_error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class ImageFinding(Base):
+    """Bir imajdaki (digest) paket + advisory bulgusu. Dogal anahtar: digest +
+    paket + surum + canonical advisory ID. Trivy'nin vendor `Status`'u
+    `fix_status`'a eslenir (core/image_model.py)."""
+
+    __tablename__ = "image_findings"
+    __table_args__ = (
+        UniqueConstraint("image_digest", "pkg_key", "version", "canonical_vulnerability_id", name="uq_image_findings_key"),
+        CheckConstraint(
+            "lifecycle_status in ('OPEN','IN_PROGRESS','RESOLVED','REOPENED','FALSE_POSITIVE','NOT_AFFECTED','ACCEPTED_RISK')",
+            name="image_findings_lifecycle_check",
+        ),
+        CheckConstraint(
+            "fix_status in ('PATCH_AVAILABLE','NO_FIX_YET','FIX_UNKNOWN','WONT_FIX')", name="image_findings_fix_check"
+        ),
+        Index("ix_image_findings_digest_status", "image_digest", "lifecycle_status"),
+        Index("ix_image_findings_vuln", "canonical_vulnerability_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    image_digest: Mapped[str] = mapped_column(String(100), nullable=False)
+    pkg_key: Mapped[str] = mapped_column(String(500), nullable=False)  # purl, yoksa 'class:type:ad'
+    pkg_class: Mapped[str] = mapped_column(String(20), nullable=False)  # 'os-pkgs' | 'lang-pkgs'
+    pkg_type: Mapped[str] = mapped_column(String(30), nullable=False)  # debian, alpine, npm, pip ...
+    package_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    version: Mapped[str] = mapped_column(String(200), nullable=False)
+    purl: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    canonical_vulnerability_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    aliases: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    severity_label: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    severity_cvss_score: Mapped[Optional[float]] = mapped_column(Numeric(3, 1), nullable=True)
+    severity_cvss_vector: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    severity_source: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    data_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # Trivy DataSource.ID (debian, nvd, ghsa...)
+    vendor_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)  # Trivy Status (ham)
+    kev: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    kev_added_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    epss_score: Mapped[Optional[float]] = mapped_column(Numeric(6, 5), nullable=True)
+    epss_percentile: Mapped[Optional[float]] = mapped_column(Numeric(6, 5), nullable=True)
+    fix_status: Mapped[str] = mapped_column(String(30), nullable=False, default="FIX_UNKNOWN")
+    fix_version: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    lifecycle_status: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
+    resolved_reason: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    baseline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_scan_run_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ImageFindingEvent(Base):
+    __tablename__ = "image_finding_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    finding_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    from_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    to_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    actor: Mapped[str] = mapped_column(String(100), nullable=False, default="system")
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

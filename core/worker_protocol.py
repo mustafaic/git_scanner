@@ -37,7 +37,8 @@ STDERR_TAIL_MAX_BYTES = 4096
 @dataclass
 class WorkerJob:
     job_id: str
-    # 'osv_scan' (Hat B) | 'lockfile_parse' (Hat A) | 'secret_scan' (Asama 3).
+    # 'osv_scan' (Hat B) | 'lockfile_parse' (Hat A) | 'secret_scan' (Asama 3) |
+    # 'trivy_image_sbom' | 'trivy_sbom_match' (V3-2 imaj hatti).
     job_kind: str
     # job_kind in ('osv_scan','lockfile_parse') icin: staging/input/ altindaki dosya adi.
     input_filename: str = ""
@@ -53,6 +54,11 @@ class WorkerJob:
     # ('canary' -> <db_cache>/canary; bkz. orchestrator/canary.py). Serbest
     # yol DEGIL -- worker yalnizca bilinen degerleri kabul eder.
     db_profile: Optional[str] = None
+    # V3-2: job_kind == 'trivy_image_sbom' icin IMAGE_STORE_DIR (salt-okunur mount)
+    # altindaki OCI layout dizin adi (yalnizca [a-f0-9]; worker dogrular).
+    image_dir: Optional[str] = None
+    # V3-2: job_kind == 'trivy_sbom_match' icin TRIVY_DB_DIR altindaki surumlu DB dizin adi.
+    db_version: Optional[str] = None
 
 
 def write_job(staging_dir: Path, job: WorkerJob) -> None:
@@ -68,6 +74,8 @@ def write_job(staging_dir: Path, job: WorkerJob) -> None:
                 "mirror_subdir": job.mirror_subdir,
                 "log_opts": job.log_opts,
                 "db_profile": job.db_profile,
+                "image_dir": job.image_dir,
+                "db_version": job.db_version,
             }
         ),
         encoding="utf-8",
@@ -84,6 +92,8 @@ def read_job(staging_dir: Path) -> WorkerJob:
         mirror_subdir=data.get("mirror_subdir"),
         log_opts=data.get("log_opts"),
         db_profile=data.get("db_profile"),
+        image_dir=data.get("image_dir"),
+        db_version=data.get("db_version"),
     )
 
 
