@@ -32,7 +32,7 @@ from univers.versions import (
 )
 
 from adapters.osv_scanner import NormalizedPackageMatch, NormalizedVulnerability
-from core.models import Finding, FindingEvent, FindingSource
+from core.models import DEFAULT_REF, Finding, FindingEvent, FindingSource
 from core.lockfile_parser import (
     ECOSYSTEM_CARGO,
     ECOSYSTEM_GO,
@@ -236,6 +236,7 @@ def ingest_lockfile_findings(
     scan_run_status: str,
     built_findings: List["BuiltFinding"],
     is_baseline: bool,
+    ref: str = DEFAULT_REF,
 ) -> Tuple[Dict[str, int], List[Finding]]:
     """Bir lockfile'in TUM bilesenlerinden uretilen BuiltFinding listesini
     upsert eder ve RESOLVED/REOPENED reconciliation'ini yapar.
@@ -261,6 +262,7 @@ def ingest_lockfile_findings(
         existing = session.execute(
             select(Finding).where(
                 Finding.repo_id == repo_id,
+                Finding.ref == ref,
                 Finding.lockfile_path == lockfile_path,
                 Finding.purl == bf.purl,
                 Finding.version == bf.version,
@@ -271,6 +273,7 @@ def ingest_lockfile_findings(
         if existing is None:
             finding = Finding(
                 repo_id=repo_id,
+                ref=ref,
                 lockfile_path=lockfile_path,
                 ecosystem=bf.ecosystem,
                 purl=bf.purl,
@@ -353,6 +356,7 @@ def ingest_lockfile_findings(
         stale_findings = session.execute(
             select(Finding).where(
                 Finding.repo_id == repo_id,
+                Finding.ref == ref,
                 Finding.lockfile_path == lockfile_path,
                 Finding.lifecycle_status.in_(_OPEN_LIKE_STATUSES),
             )

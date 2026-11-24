@@ -32,6 +32,10 @@ class Base(DeclarativeBase):
     pass
 
 
+# V3 R2: varsayilan dalin sentinel ref'i (gercek dal adi degisse bile kararli).
+DEFAULT_REF = "@default"
+
+
 class Repository(Base):
     __tablename__ = "repositories"
     __table_args__ = (
@@ -159,6 +163,7 @@ class ScanRun(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     run_type: Mapped[str] = mapped_column(String(30), nullable=False)
     repo_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False, default=DEFAULT_REF, server_default=DEFAULT_REF)
     commit_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     lockfile_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     lockfile_blob_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
@@ -210,6 +215,8 @@ class ComponentSnapshot(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     repo_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     lockfile_path: Mapped[str] = mapped_column(Text, nullable=False)
+    # V3 R2: (repo, ref) snapshot -- '@default' = varsayilan dal (geriye uyumlu).
+    ref: Mapped[str] = mapped_column(String(255), nullable=False, default=DEFAULT_REF, server_default=DEFAULT_REF)
     lockfile_blob_sha: Mapped[str] = mapped_column(String(64), nullable=False)
     scan_run_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     ecosystem: Mapped[str] = mapped_column(String(30), nullable=False)
@@ -259,7 +266,7 @@ class Finding(Base):
     __tablename__ = "findings"
     __table_args__ = (
         UniqueConstraint(
-            "repo_id", "lockfile_path", "purl", "version", "canonical_vulnerability_id",
+            "repo_id", "ref", "lockfile_path", "purl", "version", "canonical_vulnerability_id",
             name="uq_findings_natural_key",
         ),
         CheckConstraint(
@@ -281,6 +288,7 @@ class Finding(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     repo_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False, default=DEFAULT_REF, server_default=DEFAULT_REF)
     lockfile_path: Mapped[str] = mapped_column(Text, nullable=False)
     ecosystem: Mapped[str] = mapped_column(String(30), nullable=False)
     purl: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -642,3 +650,50 @@ class RepoCredential(Base):
     )
     last_validated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_validation_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+# --- V3-1: ek ref'ler (R2) ve lockfile'siz manifest bagimliliklari (R4) -----
+
+
+class RepoRef(Base):
+    """Repo basina TAKIP EDILEN ek branch/tag (R2). Varsayilan dal burada
+    TUTULMAZ (Repository.default_branch + DEFAULT_REF)."""
+
+    __tablename__ = "repo_refs"
+    __table_args__ = (
+        UniqueConstraint("repo_id", "ref", name="uq_repo_refs_repo_ref"),
+        CheckConstraint("kind in ('branch','tag')", name="repo_refs_kind_check"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    repo_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False)  # 'heads/release/1.2' | 'tags/v1.0.0'
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    last_seen_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ManifestDependency(Base):
+    """Lockfile'i OLMAYAN manifest'in surum KISITI (R4). Cozulmus surum degildir:
+    eslesme aralik kesisimiyle yapilir ve en fazla 'POSSIBLY_AFFECTED' (Needs
+    Review) uretir, asla VERIFIED degil."""
+
+    __tablename__ = "manifest_dependencies"
+    __table_args__ = (Index("ix_manifest_deps_current", "repo_id", "ref", "manifest_path", "is_current"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    repo_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False, default=DEFAULT_REF, server_default=DEFAULT_REF)
+    manifest_path: Mapped[str] = mapped_column(Text, nullable=False)
+    manifest_blob_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    scan_run_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ecosystem: Mapped[str] = mapped_column(String(30), nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    version_constraint: Mapped[str] = mapped_column(String(200), nullable=False)
+    scope: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

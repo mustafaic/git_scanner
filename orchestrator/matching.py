@@ -37,7 +37,7 @@ from core.finding_model import (
 )
 from core.lockfile_parser import ParsedComponent
 from core.enrichment import enrich_findings
-from core.models import AdvisoryMirrorSync, ComponentSnapshot, Finding, ScanRun
+from core.models import DEFAULT_REF, AdvisoryMirrorSync, ComponentSnapshot, Finding, ScanRun
 from core.notifications import (
     CHANNEL_EMAIL,
     EVENT_CRITICAL_SCA_FINDING,
@@ -170,11 +170,12 @@ def run_immediate_match(
     smtp_settings: Optional[SmtpSettings] = None,
     notify_recipients: Optional[List[str]] = None,
     teams_settings: Optional[TeamsSettings] = None,
+    ref: str = DEFAULT_REF,
 ) -> ScanRun:
     """Bir repo'nun TEK bir degisen lockfile'i icin anlik eslestirme
     (master_prompt.md 3.3: "commit sonrasi aninda eslestirme")."""
     scan_run = ScanRun(
-        run_type="immediate_match", repo_id=repo_id, lockfile_path=lockfile_path,
+        run_type="immediate_match", repo_id=repo_id, ref=ref, lockfile_path=lockfile_path,
         lockfile_blob_sha=lockfile_blob_sha, scanner_name="osv-scanner", status="success",
     )
     session.add(scan_run)
@@ -198,8 +199,8 @@ def run_immediate_match(
 
     components = session.execute(
         select(ComponentSnapshot).where(
-            ComponentSnapshot.repo_id == repo_id, ComponentSnapshot.lockfile_path == lockfile_path,
-            ComponentSnapshot.is_current.is_(True),
+            ComponentSnapshot.repo_id == repo_id, ComponentSnapshot.ref == ref,
+            ComponentSnapshot.lockfile_path == lockfile_path, ComponentSnapshot.is_current.is_(True),
         )
     ).scalars().all()
 
@@ -222,7 +223,7 @@ def run_immediate_match(
     # DB bayatsa Hat B basariyla calismis olsa da bulgu KAPATILAMAZ (4.6);
     # ingest_lockfile_findings'e "success" DISINDA bir durum veririz.
     ingest_status = "success" if db_is_fresh else "needs_review"
-    stats, created_findings = ingest_lockfile_findings(session, repo_id, lockfile_path, scan_run.id, ingest_status, built, is_baseline)
+    stats, created_findings = ingest_lockfile_findings(session, repo_id, lockfile_path, scan_run.id, ingest_status, built, is_baseline, ref=ref)
     # B1: KEV/EPSS bildirimden ONCE baglanmali (should_notify_critical_sca finding.kev'e bakar).
     enrich_findings(session, [f.id for f in created_findings])
     _notify_critical_sca_findings(session, created_findings, smtp_settings, notify_recipients, teams_settings)
@@ -280,12 +281,12 @@ def run_daily_match(
     ).scalars().all()
 
     unique_components: Dict[Tuple[str, str, str], Optional[str]] = {}
-    groups: Dict[Tuple[int, str], List[ComponentSnapshot]] = {}
+    groups: Dict[Tuple[int, str, str], List[ComponentSnapshot]] = {}
     for comp in all_current:
         norm_version = normalize_version_for_ecosystem(comp.ecosystem, comp.version)
         key = (comp.ecosystem, comp.name, norm_version)
         unique_components.setdefault(key, comp.purl)
-        groups.setdefault((comp.repo_id, comp.lockfile_path), []).append(comp)
+        groups.setdefault((comp.repo_id, comp.ref, comp.lockfile_path), []).append(comp)
 
     if not unique_components:
         scan_run.details = {"unique_components": 0}
@@ -315,7 +316,7 @@ def run_daily_match(
 
     totals = {"created": 0, "updated": 0, "resolved": 0, "reopened": 0}
     ingest_status = "success" if db_is_fresh else "needs_review"
-    for (repo_id, lockfile_path), comps in groups.items():
+    for (repo_id, comp_ref, lockfile_path), comps in groups.items():
         built: List[BuiltFinding] = []
         for comp in comps:
             key = component_key(comp.ecosystem, comp.name, comp.version)
@@ -326,7 +327,7 @@ def run_daily_match(
             built.extend(build_findings_for_component(repo_id, parsed, match))
         for bf in built:
             bf.lockfile_path = lockfile_path
-        stats, created_findings = ingest_lockfile_findings(session, repo_id, lockfile_path, scan_run.id, ingest_status, built, is_baseline=False)
+        stats, created_findings = ingest_lockfile_findings(session, repo_id, lockfile_path, scan_run.id, ingest_status, built, is_baseline=False, ref=comp_ref)
         enrich_findings(session, [f.id for f in created_findings])
         _notify_critical_sca_findings(session, created_findings, smtp_settings, notify_recipients, teams_settings)
         for key in totals:

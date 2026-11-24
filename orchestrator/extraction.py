@@ -20,7 +20,7 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from core.models import ComponentSnapshot, Repository, ScanRun
+from core.models import DEFAULT_REF, ComponentSnapshot, Repository, ScanRun
 from core.worker_protocol import (
     WorkerJob,
     clear_staging,
@@ -168,13 +168,13 @@ def _file_level_extras(path: str, content: bytes) -> Dict[str, Any]:
     return extras
 
 
-def _previous_file_extras(session: Session, repo_id: int, current_run_id: int) -> Dict[str, Dict[str, Any]]:
+def _previous_file_extras(session: Session, repo_id: int, current_run_id: int, ref: str = DEFAULT_REF) -> Dict[str, Dict[str, Any]]:
     """DEGISMEYEN lockfile'in icerigi bu calistirmada indirilmez; kor nokta
     sinyallerini bir onceki extraction kaydindan tasiriz (aksi halde her
     'unchanged' calistirmada kaybolurdu)."""
     prev = session.execute(
         select(ScanRun.details).where(
-            ScanRun.run_type == "extraction", ScanRun.repo_id == repo_id, ScanRun.id < current_run_id
+            ScanRun.run_type == "extraction", ScanRun.repo_id == repo_id, ScanRun.ref == ref, ScanRun.id < current_run_id
         ).order_by(ScanRun.id.desc()).limit(1)
     ).scalar_one_or_none()
     out: Dict[str, Dict[str, Any]] = {}
@@ -204,9 +204,11 @@ def _latest_cached_components(session: Session, blob_sha: str) -> Optional[List[
     return list(rows) if rows else None
 
 
-def _count_current_components(session: Session, repo_id: int) -> int:
+def _count_current_components(session: Session, repo_id: int, ref: str = DEFAULT_REF) -> int:
     return session.execute(
-        select(ComponentSnapshot).where(ComponentSnapshot.repo_id == repo_id, ComponentSnapshot.is_current.is_(True))
+        select(ComponentSnapshot).where(
+            ComponentSnapshot.repo_id == repo_id, ComponentSnapshot.ref == ref, ComponentSnapshot.is_current.is_(True)
+        )
     ).scalars().all().__len__()
 
 
@@ -217,6 +219,8 @@ def extract_repository(
     staging_dir: Path,
     repo: Repository,
     http_client: Optional[httpx.Client] = None,
+    ref: str = DEFAULT_REF,
+    commit_sha: Optional[str] = None,
 ) -> Tuple[ScanRun, Dict[str, Tuple[str, bytes]]]:
     """Bir repo icin Hat A'yi calistirir. Donen ScanRun zaten session'a
     eklenmis ve flush edilmistir (id okunabilir); commit cagiran tarafta.
@@ -224,15 +228,18 @@ def extract_repository(
     Donen ikinci deger (`changed_contents`): bu calistirmada DEGISEN
     lockfile'larin HAM icerigi (path -> bytes) -- cagiran taraf (main.py)
     bunu Hat B anlik eslestirmeye (S2) dogrudan besler, tekrar indirmez."""
+    # R2: ref == DEFAULT_REF -> varsayilan dal; aksi halde 'heads/<dal>' | 'tags/<etiket>'.
+    git_ref = repo.default_branch if ref == DEFAULT_REF else ref.split("/", 1)[1]
     scan_run = ScanRun(
-        run_type="extraction", repo_id=repo.github_repo_id, commit_sha=repo.last_seen_sha,
+        run_type="extraction", repo_id=repo.github_repo_id, ref=ref,
+        commit_sha=commit_sha or (repo.last_seen_sha if ref == DEFAULT_REF else None),
         status="success", details={},
     )
     session.add(scan_run)
     session.flush()
 
     try:
-        tree_entries, truncated = get_repo_tree(api_base_url, auth, repo.owner, repo.name, repo.default_branch, http_client)
+        tree_entries, truncated = get_repo_tree(api_base_url, auth, repo.owner, repo.name, git_ref, http_client)
     except Exception as exc:  # noqa: BLE001
         scan_run.status = "failed"
         scan_run.error = str(exc)
@@ -240,7 +247,7 @@ def extract_repository(
         return scan_run, {}
 
     lockfiles = find_lockfiles(tree_entries)
-    previous_extras = _previous_file_extras(session, repo.github_repo_id, scan_run.id)
+    previous_extras = _previous_file_extras(session, repo.github_repo_id, scan_run.id, ref)
     file_statuses: List[Dict[str, Any]] = []
     # Pass 1: her lockfile icin YENI bilesen listesini (DB'ye DOKUNMADAN) topla.
     pending_writes: List[Tuple[str, str, List[Dict[str, Any]]]] = []  # (path, blob_sha, components)
@@ -252,6 +259,7 @@ def extract_repository(
         prev_blob_sha = session.execute(
             select(ComponentSnapshot.lockfile_blob_sha).where(
                 ComponentSnapshot.repo_id == repo.github_repo_id,
+                ComponentSnapshot.ref == ref,
                 ComponentSnapshot.lockfile_path == path,
                 ComponentSnapshot.is_current.is_(True),
             ).limit(1)
@@ -296,8 +304,8 @@ def extract_repository(
             any_failure = True
 
     # Sanity gate: toplam bilesen sayisi beklenmedik bicimde cokuyor mu?
-    before_count = _count_current_components(session, repo.github_repo_id)
-    after_count = sum(len(c) for _, _, c in pending_writes) + _sum_unchanged_components(session, repo.github_repo_id, unchanged_paths)
+    before_count = _count_current_components(session, repo.github_repo_id, ref)
+    after_count = sum(len(c) for _, _, c in pending_writes) + _sum_unchanged_components(session, repo.github_repo_id, unchanged_paths, ref)
     collapsed = (
         before_count >= COLLAPSE_MIN_BASELINE_COMPONENTS
         and after_count < before_count * (1 - COLLAPSE_RATIO_THRESHOLD)
@@ -322,6 +330,7 @@ def extract_repository(
             update(ComponentSnapshot)
             .where(
                 ComponentSnapshot.repo_id == repo.github_repo_id,
+                ComponentSnapshot.ref == ref,
                 ComponentSnapshot.lockfile_path == path,
                 ComponentSnapshot.is_current.is_(True),
             )
@@ -330,7 +339,7 @@ def extract_repository(
         for comp in components:
             session.add(
                 ComponentSnapshot(
-                    repo_id=repo.github_repo_id, lockfile_path=path, lockfile_blob_sha=blob_sha,
+                    repo_id=repo.github_repo_id, ref=ref, lockfile_path=path, lockfile_blob_sha=blob_sha,
                     scan_run_id=scan_run.id, ecosystem=comp["ecosystem"], purl=comp.get("purl"),
                     name=comp["name"], version=comp["version"], scope=comp.get("scope", "unknown"),
                     relation=comp.get("relation", "unknown"), is_current=True,
@@ -342,12 +351,13 @@ def extract_repository(
     return scan_run, changed_contents
 
 
-def _sum_unchanged_components(session: Session, repo_id: int, unchanged_paths: List[str]) -> int:
+def _sum_unchanged_components(session: Session, repo_id: int, unchanged_paths: List[str], ref: str = DEFAULT_REF) -> int:
     if not unchanged_paths:
         return 0
     rows = session.execute(
         select(ComponentSnapshot).where(
             ComponentSnapshot.repo_id == repo_id,
+            ComponentSnapshot.ref == ref,
             ComponentSnapshot.lockfile_path.in_(unchanged_paths),
             ComponentSnapshot.is_current.is_(True),
         )

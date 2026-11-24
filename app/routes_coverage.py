@@ -18,7 +18,7 @@ from starlette.requests import Request
 
 from app.deps import get_db, get_repo_names, render_page, require_user
 from core.config import Settings
-from core.models import AdvisoryMirrorSync, Repository, ScanRun, ScanTrigger, User
+from core.models import DEFAULT_REF, AdvisoryMirrorSync, Repository, ScanRun, ScanTrigger, User
 from core.owners import list_unowned_repo_ids
 
 router = APIRouter()
@@ -42,7 +42,7 @@ BLIND_SPOT_LABELS = {
 def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     latest_ids_subq = (
         select(ScanRun.repo_id, func.max(ScanRun.id).label("max_id"))
-        .where(ScanRun.run_type == "extraction", ScanRun.repo_id.is_not(None))
+        .where(ScanRun.run_type == "extraction", ScanRun.repo_id.is_not(None), ScanRun.ref == DEFAULT_REF)
         .group_by(ScanRun.repo_id)
         .subquery()
     )
