@@ -142,3 +142,22 @@ osv-scanner 2.7.0 `9964ed64…6438`, crane v0.22.1 `0e073ea8…8b21`.
 | 27 | **V3-3 S4 (ESM):** `+esmN` sürümlü düzeltmeyi NO_FIX_YET + `fix_requires_esm` yapan kural yalnız **sentetik** girdiyle test edildi; gerçek Ubuntu ESM verisiyle DOĞRULANMADI. | **KISMEN (sentetik)** | |
 | 28 | **V3-3 S5 spike:** `pkg:golang/github.com/docker/docker`, `containerd/containerd`, `opencontainers/runc` bileşenleri, OSV Go DB'siyle offline osv-scanner'da eşleşiyor; sürüm biçimleri `26.1.3` = `v26.1.3` = `v26.1.3+incompatible` AYNI sonucu veriyor (docker 20.10.0: 35, 26.1.3: 12, 28.0.0: 9; containerd 1.4.0: 35, 1.7.13: 16; runc 1.0.0: 21, 1.1.12: 10 advisory). **Hassasiyet DOĞRULANMADI** (gerçek hostta paket sürümü ↔ modül sürümü ilişkisi, `containerd.io` içine gömülü runc sürümü paket meta verisinden bilinemez). Kod EKLENMEDİ (onay bekliyor). | **MEKANİK DOĞRULANDI**, hassasiyet açık | `spike_s5` |
 | 29 | **V3-3 executor sertleştirme:** executor imajı compose'taki koşullarla (`--read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=64m -u 10002`) gerçek sshd'ye SSH ile bağlanıp topladı; yanlış host anahtarı/yetkisiz anahtar/eksik anahtar/kill-switch aynı sonuçları verdi. | **AMPİRİK DOĞRULANDI** | |
+
+## A0 spike'ları (yeni v3 şartnamesi) — 2026-11-30 / 2026-12-01
+
+Ortam: Docker Desktop 29.9.3, Linux konteynerler. Gerçek sunucu kullanılmadı.
+
+| # | İddia | Durum | Kaynak / kanıt |
+|---|---|---|---|
+| A0-1 | Grype 0.122.1 varsayılanda `toolbox-data.anchore.io`'ya bağlanır; `GRYPE_DB_AUTO_UPDATE=false` + `GRYPE_CHECK_FOR_APP_UPDATE=false` ile 0 bağlantı | AMPİRİK | loopback proxy; https://github.com/anchore/grype/releases/tag/v0.122.1 ; `grype config` |
+| A0-2 | Trivy deb kaynak paketini `aquasecurity:trivy:Src*` özelliklerinden, Grype purl `upstream`'den okur; distro yoksa ikisi de exit 0 + 0 bulgu | AMPİRİK | MATCHING_SPIKE A0-3 |
+| A0-3 | `dpkg-query` (Debian 11/12, Ubuntu 20.04/24.04) root ve `nobody` ile `/var/lib/dpkg` dosyalarında boyut/mtime değiştirmedi (Debian 12'de ctime da) | AMPİRİK | konteyner, `--network none` |
+| A0-4 | `rpm -qa` **nobody** ile EL7 (4.11.3, BDB), EL8 (4.14.3, BDB), EL9 (4.16.1.3, sqlite) rpmdb dizininde değişiklik yapmadı. **root** ile: EL7 `__db.001-003` mtime, EL8 `.dbenv.lock`, EL9 `.rpm.lock` damgası değişti. Yalnız rpmdb dizini izlendi (EL7: boyut+mtime; EL8/9: ctime dahil) | AMPİRİK (UBI) | collector hesabı root OLMAMALI |
+| A0-5 | Toplayıcı format dizeleri 7 dağıtım imajında 7 alanlı satır üretti (bozuk 0); UBI 8/9'da 2'şer `gpg-pubkey` satırı | AMPİRİK | |
+| A0-6 | `nice`, `ionice`, `timeout` Debian 11/12, Ubuntu 20.04/24.04, UBI 7/8/9 imajlarında mevcut | AMPİRİK (imaj; minimal host'ta farklı olabilir) | |
+| A0-7 | `docker ps` şablonunda `ImageID` alanı yok; `.Image` referans döndürür (dokümandaki "Image ID" ifadesinin aksine) | AMPİRİK 29.9.3 + doküman | https://docs.docker.com/reference/cli/docker/container/ls/ |
+| A0-8 | Container/image digest alanları runtime'a göre değişir; yerel build `RepoDigests`'i containerd store ve Podman'da doludur | AMPİRİK | IMAGE_SPIKE §1-3 |
+| A0-9 | classic `.Image` = config digest; descriptor = platform manifest; Podman `.ImageDigest` = index | AMPİRİK (crane 0.22.1) | IMAGE_SPIKE §2 |
+| A0-10 | Docker Hub anonim limit dokümanda 100/6 saat; `ratelimitpreview` yanıtında `100;w=3600` gözlendi (çelişki) | DOKÜMAN + GÖZLEM | https://docs.docker.com/docker-hub/usage/pulls/ |
+| A0-11 | Saklanan Trivy SBOM'undan yeniden eşleştirme 7 imajda doğrudan taramayla birebir | AMPİRİK | MATCHING_SPIKE A0-5 |
+| A0-12 | Compose'taki executor konteynerinden dış TCP 443 bağlantısı kurulabiliyor (ağ izolasyonu yok) | AMPİRİK | `example.com:443` |

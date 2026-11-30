@@ -236,3 +236,82 @@ Bu tablo yalnızca **ölçülenleri** içerir; ölçülmeyenler açıkça belirt
 **Precision hakkında dürüst not:** imaj ve sunucu bulguları, Trivy'nin vendor DB'lerine (Debian Security Tracker, Alpine secdb, RHEL OVAL, GHSA…) güvenir;
 bizim tarafımızda sürüm karşılaştırması YOKTUR. "Birebir ground-truth" ifadesi, hattımızın Trivy'nin kendi çıktısını DEĞİŞTİRMEDEN taşıdığını gösterir; Trivy'nin
 kendi precision/recall'ını (ör. EOL OS'te eksik veri, ESM) ölçmez. EOL tabanlı imaj/host'larda sonuçlar eksik olabilir ve arayüzde böyle işaretlenir.
+
+---
+
+# A0 — Host and image matching: Trivy vs Grype (2026-11-30)
+
+## A0-1. Setup
+
+Trivy 0.76.2 (DB `mirror.gcr.io/aquasec/trivy-db:2`, 1.8 GB) ve Grype 0.122.1 (`linux_amd64` tar.gz,
+SHA256 `f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538`, resmi checksum dosyasıyla
+doğrulandı; DB schema v6.1.10, built 2026-11-30T06:29:54Z, 3.5 GB). Tüm taramalar `--network none`.
+Host girdisi: üretim toplayıcısı (`scanner-collect`) herkese açık imajlarda `nobody` olarak çalıştırıldı
+(deb10: repo fixture'ı). Ground truth: **aynı motorun** `docker save` imaj taraması (motorun kendi
+paritesi; "doğruluk" değil). Sayılar OS paketleri için tekil `(binary paket, zafiyet kimliği)` çiftidir.
+SBOM'larda 3. parti filtresi uygulanmadı; çalışan-kernel filtresi etkisiz (imajlarda kernel yok).
+
+## A0-2. Offline and telemetry (loopback proxy ile sayıldı, debian 12 SBOM)
+
+| Çalıştırma | exit | ağ denemesi |
+|---|---|---|
+| Grype varsayılan env | 0 | 1 → `toolbox-data.anchore.io:443` |
+| Grype `GRYPE_DB_AUTO_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false` | 0 | **0** |
+| Trivy offline bayrakları (`--skip-db-update … --disable-telemetry --skip-version-check`) | 0 | **0** |
+
+Yöntem yalnız proxy'ye saygılı istemcileri görür; `--network none` ayrıca tüm taramaların ağsız
+tamamlandığını gösteriyor. Grype varsayılanı `validate-age: true`, `max-allowed-built-age: 120h`: bayat DB
+davranışı ürün kapısıyla ayrıca yönetilmeli. `external-sources.enable: false` (varsayılan).
+
+## A0-3. Qualifier matrix (matcher gerçekten neyi kullanıyor?)
+
+Değerler: ground truth'a göre bulunan / toplam. T = Trivy, G = Grype.
+
+| SBOM varyantı | deb11 T | deb11 G | ubu2404 T | ubu2404 G | ubi9 T | ubi9 G |
+|---|---|---|---|---|---|---|
+| ürün (`aquasecurity:trivy:Src*` özellikleri) | 417/417 | 26/211 | 35/35 | 8/86 | 490/490 | 99/478 |
+| purl `distro`+`arch`+`upstream` (özellik yok) | 36/417 | 211/211 | 5/35 | 86/86 | 490/490 | 478/478 |
+| kaynak bilgisi yok | 36/417 | 26/211 | 5/35 | 8/86 | 490/490 | 99/478 |
+| distro/OS yok | **0** | **0** | **0** | **0** | **0** | **0** |
+
+deb12 aynı deseni verdi. ubu2004: purl varyantında Trivy 0/2. ubi84: Grype 443/1344 → 1344/1344.
+
+- Trivy deb için kaynak paketi **yalnız kendi özelliklerinden** okur; purl `upstream`'i kullanmaz.
+- Grype kaynak eşlemesini **purl `upstream`**'den okur.
+- Her motora kendi lehçesi verilince parite tam (missing=0, extra=0; deb10'da ground truth yok).
+- Distro bilgisi yoksa iki motor da **exit 0 + 0 bulgu**: sanity gate zorunlu.
+- RPM'de Trivy kaynak özelliği olmadan da tam sonuç verdi (UBI'ye özgü olabilir).
+
+## A0-4. Trivy vs Grype (her biri kendi lehçesiyle)
+
+| Envanter | Trivy | Grype | ortak | yalnız Trivy (severity) | yalnız Grype (severity) |
+|---|---|---|---|---|---|
+| debian 10 (EOL) | 67 | 135 | 66 | 1 (1 Critical) | 69 (61 Negligible, 4 Medium, 4 Unknown) |
+| debian 11 (EOL) | 417 | 211 | 208 | 209 (1 Critical, 95 High, 67 Medium, 30 Low, 16 Unknown) | 3 |
+| debian 12 | 254 | 241 | 241 | 13 (1 Critical, 5 Low, 7 Unknown) | 0 |
+| ubuntu 20.04 (EOL) | 2 | 309 | 2 | 0 | 307 (3 High, 246 Medium) |
+| ubuntu 24.04 | 35 | 86 | 35 | 0 | 51 (47 Medium) |
+| UBI 8.4 | 1343 | 1344 | 1322 | 21 (20 Medium) | 22 (10 High, 11 Medium) |
+| UBI 9 | 490 | 478 | 477 | 13 (9 Medium) | 1 |
+
+Gözlemler:
+- Ubuntu'da Grype `wont-fix`/`not-fixed` kayıtlarını raporluyor (20.04: 271 / 36); Trivy raporlamıyor.
+  Şartname S4 bunların `NO_FIX_YET` olarak görünmesini istiyor → yalnız Trivy ile karşılanmıyor.
+- Debian 11'de tersi: Trivy'nin `affected` kayıtlarının 208'i Grype'ta yok.
+- Hiçbir motor diğerinin üst kümesi değil.
+- **Precision ölçülmedi:** tek motorun bulduğu kayıtlar vendor tracker'ıyla doğrulanmadı.
+
+## A0-5. Image SBOM and language packages
+
+- Trivy envanter SBOM'u (ham ve `sanitize_cyclonedx` sonrası) → `trivy sbom`: 7/7 imajda parite.
+- Aynı SBOM → Grype: deb11 26/211, ubi84 443/1344. `aquasecurity:trivy:Src*`'tan purl `upstream`
+  eklenince deb/rpm 6/6 imajda tam parite. Alpine (`apk`) dönüşümü spike'ta yazılmadı: node:18-alpine 39/186.
+- node:18-alpine npm: Trivy 39 (`CVE-`), Grype 39 (`GHSA-`) → tekilleştirme alias gerektirir.
+
+## A0-6. Recommendation (onay bekliyor, K4)
+
+Host ve imaj OS paketlerinde **birleşim** (Trivy ana, Grype ikinci): recall farkı büyük.
+Maliyet: Grype DB 3.5 GB + yeni egress (`grype.anchore.io`; arşivin indiği tüm alan adları proxy ile
+ölçülecek), SBOM lehçe dönüştürücü (apk dahil), alias tekilleştirme, "tek motor" güven etiketi, kapanış
+kuralında iki motorun da başarılı olması şartı. Onaysız eklenmez. Onaylanmazsa LIMITATIONS'a yukarıdaki
+Ubuntu açığı yazılır.

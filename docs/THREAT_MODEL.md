@@ -318,3 +318,18 @@ her hostta yetki **forced command + restrict + sudo'suz hesap** ile "yalnız env
 
 Kalan risk: executor makinesi ele geçirilirse saldırgan, anahtarların erişebildiği hostlarda **yalnız envanter okuyabilir** (shell/yan hareket yok) —
 envanter (paket+sürüm listesi) hassastır; anahtarları ortam başına ayırın, `from=` ile IP'ye bağlayın, düzenli döndürün.
+
+## A0: açık güvenlik boşlukları (2026-12-01, düzeltme A1)
+
+Aşağıdakiler kapanana kadar `HOST_SCAN_ENABLED` ve `IMAGE_SCAN_ENABLED` **kapalı** kalmalı. Ayrıntı ve
+kanıt: [A0_REPORT.md](A0_REPORT.md) §2-3.
+
+| # | Boşluk | Etkilenen iddia |
+|---|---|---|
+| A0-G1 | Paket çöküşü / OS değişimi ikinci taramada sanity gate'i geçer → yanlış RESOLVED | S7-6 tam doğru değil |
+| A0-G2 | NUL içeren host çıktısı executor'da DB hatası → sürekli yeniden SSH | S7-5, S7-7 tam doğru değil |
+| A0-G3 | Executor SSH çıktısını sınırsız belleğe alır (DoS) | S7-5 |
+| A0-G4 | Executor internete çıkabilir; hedef port kısıtı yalnız kurum firewall'ına bırakılmış | S7-10 |
+| A0-G5 | Executor ana DB kullanıcısıyla bağlanır; ele geçirilirse tüm tablolara erişir | S7 genel |
+| A0-G6 | Yerel build imaj adları (compose `build:` + `image:`) Docker Hub'a sorulabilir (veri çıkışı) | D6-10 |
+| A0-G7 | Egress-proxy yok: orchestrator doğrudan internete çıkar | D6-2, D6-10 |

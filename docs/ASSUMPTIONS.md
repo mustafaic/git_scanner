@@ -347,3 +347,21 @@ UBI 8.4 ile (content-set olsun/olmasın) 1335/1335 doğrulandı; ama UBI'ye özg
 
 ## 31. Aynı CVE, aynı host'ta bir kez (V3-3)
 Bulgu anahtarı (host, paket-purl, sürüm, advisory). Aynı paketin birden çok mimarisi (`amd64`+`i386`) ayrı purl olduğundan ayrı bulgu olabilir.
+
+# A0 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 32. #23 güncellemesi: imaj kimliği
+`RepoDigests`'in her zaman registry kimliği taşıdığı varsayımı **yanlış** (containerd store ve Podman'da
+yerel build/retag de kayıt üretir). Yeni kimlik önerisi IMAGE_SPIKE §2; A2'de uygulanacak.
+Docker 27/28 alan davranışı ve rootless Podman denenmedi.
+
+## 33. rpmdb kilit davranışı
+`dnf`/`yum` işlemi sürerken `rpm -qa`'nın bekleme/başarısızlık davranışı ölçülmedi. Varsayım yerine kural:
+`timeout` zorunlu; zaman aşımı = tarama `partial/failed`. Lab'da paralel `dnf` ile denenecek.
+
+## 34. Tek motor bulgularının doğruluğu
+Trivy/Grype farkının ne kadarının gerçek zafiyet olduğu vendor tracker'larıyla doğrulanmadı (K4).
+
+## 35. Konteyner imajı ≈ host
+Toplayıcı ve matcher ölçümleri imajlarda yapıldı: kernel paketleri, 3. parti depolar, Pro/ESM,
+subscription/content-set, hardened izinler görülmedi.
