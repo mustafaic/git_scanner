@@ -59,9 +59,11 @@ class Settings(BaseSettings):
     # V3-2: imaj CVE taramasi (D1, D3-D6). Varsayilan KAPALI: acilana kadar Dockerfile/
     # compose referansi toplanmaz, registry'ye/Trivy DB mirror'ina baglanilmaz.
     image_scan_enabled: bool = False
-    # Baglanilabilecek registry alan adlari (virgullu). Varsayilan YALNIZ Docker Hub; kurumsal
-    # registry'yi OPS ekler (egress allowlist'in uygulama tarafi karsiligi, SSRF korumasi).
-    image_registry_allowlist: str = "docker.io"
+    # Baglanilabilecek registry alan adlari (virgullu; egress allowlist'in uygulama tarafi karsiligi,
+    # SSRF korumasi). BOS = hicbir registry'ye baglanilmaz (varsayilan): imaj adini public bir
+    # registry'ye gondermek ops'un bilincli karari olmali. Kurum ici registry buraya yazilir.
+    # Panelden DEGISTIRILEMEZ.
+    image_registry_allowlist: str = ""
     # `DOCKER_CONFIG` dizini (icinde config.json, PULL-ONLY kimlik). Bos = anonim cekim.
     image_registry_docker_config_dir: Optional[str] = None
     image_platform: str = "linux/amd64"
@@ -86,10 +88,20 @@ class Settings(BaseSettings):
     host_scan_enabled: bool = False
     executor_key_dir: str = "/run/ssh-keys"  # SSH ozel anahtarlari: YALNIZ executor servisinde mount edilir
     executor_max_concurrency: int = 2  # ayni anda en fazla bu kadar SSH oturumu (dusuk varsayilan)
-    executor_poll_seconds: int = 30
+    executor_poll_seconds: int = 15
     executor_ssh_timeout_seconds: int = 90
     executor_retry_delay_seconds: int = 30
-    host_cycle_interval_minutes: int = 10  # orchestrator: toplanan ciktiyi isleme + yeniden eslestirme
+    executor_max_output_bytes: int = 9 * 1024 * 1024  # asilirsa oturum kesilir (bellek siniri)
+    executor_ssh_proxy: str = ""  # 'ssh-gate:3128' (HTTP CONNECT); compose'ta zorunlu, bos = dogrudan
+    executor_db_password_file: str = "/run/executor-db/password"
+    # A1: kuru envanter (VARSAYILAN): yalniz envanter toplanir/ayristirilir; eslestirme, bulgu, imaj cekimi YOK.
+    host_dry_inventory: bool = True
+    host_min_collect_interval_hours: float = 24  # host basina bu surede en fazla 1 toplama
+    host_jitter_seconds: int = 900  # zamanlanmis toplamalar bu araliga rastgele yayilir
+    host_package_min_ratio: float = 0.5  # S6: onceki kabul edilen envantere gore paket sayisi alt/ust siniri
+    host_package_max_ratio: float = 2.0
+    host_image_checks_per_cycle: int = 100  # registry manifest dogrulamasi ust siniri
+    host_cycle_interval_minutes: int = 2  # orchestrator: is zamanlama + toplanan ciktiyi isleme
     host_match_interval_hours: float = 6
     host_sbom_keep_scans: int = 3  # host basina saklanan envanter (SBOM) sayisi
 

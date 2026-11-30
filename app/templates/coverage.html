@@ -225,6 +225,14 @@
   <ul class="hint">{% for h in hcov.collect_failed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {% if h.last_collect_error == 'host_key_mismatch' %}<span class="badge badge-OPEN">HOST ANAHTARI UYUŞMUYOR</span> (olası MITM veya yeniden kurulum){% else %}{{ h.last_collect_error }}{% endif %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
   <h4>PARTIAL tarama (sanity gate; hiçbir bulgu kapatılmadı) — {{ hcov.partial | length }}</h4>
   <ul class="hint">{% for h in hcov.partial %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ (hcov.latest[h.id].details or {}).get('partial_reasons', []) | join(', ') }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>Destek sonu bilinmeyen sürüm (EOL_UNKNOWN) — {{ hcov.eol_unknown | length }}</h4>
+  <ul class="hint">{% for h in hcov.eol_unknown %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_id }} {{ h.os_version_id }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>Eski toplayıcı sürümü — {{ hcov.outdated | length }}</h4>
+  <ul class="hint">{% for h in hcov.outdated %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — şema {{ h.collector_version }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>İmaj envanteri eksik/alınamadı (NOT_ASSESSED) — {{ hcov.no_images | length }}</h4>
+  <ul class="hint">{% for h in hcov.no_images %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.image_inventory_status }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>Kaynağı registry ile doğrulanmamış çalışan container'lar</h4>
+  <ul class="hint">{% for origin, n in hcov.unverified_origins %}<li><code>{{ origin }}</code>: {{ n }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
   <h4>Tarama yaşı</h4>
   <p class="hint">Hiç başarılı taraması olmayan: {{ hcov.never | length }} · 3× sıklıktan eski: {{ hcov.stale | length }} · executor son çalışma: {% if hcov.executor_age_hours is none %}hiç{% else %}{{ hcov.executor_age_hours }} saat önce{% endif %}.</p>
   {% endif %}

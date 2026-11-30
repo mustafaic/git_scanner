@@ -158,3 +158,5 @@ Gerçek host (hepsi konteyner); abonelikli RHEL / content-set / EUS; Ubuntu Pro/
 Docker 27/28 alanları; `dnf` işlemi sürerken `rpm -qa` kilit davranışı; EL10; arm64; Docker Hub kota
 tüketimi (sayaç ölçümde değişmedi); kurum registry'si; tek motorun bulduğu kayıtların doğruluğu
 (precision); host etkisi (load/iowait); skopeo/oras (yeniden değerlendirilmedi, crane korunuyor).
+
+> A0 sonrasi: D1-D6 A1'de duzeltildi; A0'da kacirilan D7 (SSH anahtari paylasimi) icin bkz. [A1_REPORT.md](A1_REPORT.md).

@@ -130,3 +130,14 @@ Telemetri: `trivy --disable-telemetry`; `crane` telemetri göndermez (ağ ölç�
 
 **Worker ağsızlığı:** imaj/host işleri de `network_mode: none` worker'da koşar (V3-2/V3-3 E2E'lerinde ağsız konteynerde çalıştırıldı). Executor yalnız
 `backend` ağındadır (DB + hedef SSH); hedef-port kısıtı Docker ile uygulanamaz (LIMITATIONS #51).
+
+## A1: ağ çıkışının zorlanması (2026-12-01)
+
+| Servis | Çıkış | Zorlama | Ölçüm |
+|---|---|---|---|
+| executor | yalnız hedef SSH | `internal` ağlar + `ssh-gate` izin listesi (her zaman açık) | doğrudan bağlantı engelli; gate: izinli hedef `TCP_TUNNEL/200`, diğerleri `403` |
+| orchestrator | allowlist'li HTTPS | `docker-compose.egress.yml` (isteğe bağlı) | tünel: api.github.com, github.com, raw.githubusercontent.com, epss.empiricalsecurity.com, osv-vulnerabilities.storage.googleapis.com, mirror.gcr.io; ret: example.com, IP-literal, index.docker.io, registry-1.docker.io |
+| worker | yok | `network_mode: none` | değişmedi |
+
+Kuru envanter modunda yeni dış alan adı yoktur; yalnız `IMAGE_REGISTRY_ALLOWLIST`'teki registry'ye manifest
+isteği gider (varsayılan boş). İstek içeriği denetimi (A5) bu ölçümün kapsamında değildir.

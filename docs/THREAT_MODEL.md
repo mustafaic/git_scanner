@@ -333,3 +333,29 @@ kanıt: [A0_REPORT.md](A0_REPORT.md) §2-3.
 | A0-G5 | Executor ana DB kullanıcısıyla bağlanır; ele geçirilirse tüm tablolara erişir | S7 genel |
 | A0-G6 | Yerel build imaj adları (compose `build:` + `image:`) Docker Hub'a sorulabilir (veri çıkışı) | D6-10 |
 | A0-G7 | Egress-proxy yok: orchestrator doğrudan internete çıkar | D6-2, D6-10 |
+
+## A1: executor, toplayıcı, kuru envanter (2026-12-01)
+
+A0-G1…G6 kapatıldı; G7 isteğe bağlı katmanla kapanır. Yeni: **G8** — `app`, `orchestrator`, `backup`,
+`restore` servisleri `./secrets`'ı komple mount ettiği için SSH anahtarlarını görebiliyordu (A0'da
+kaçırıldı); anahtarlar `deploy/executor-secrets/`'a taşındı. Eski konumda anahtar tutulduysa yenilenmeli.
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| executor ↔ DB | Ele geçirilmiş executor veri okur/değiştirir, audit sahteler | `secscan_executor`: job okuma, 4 kolon güncelleme, ham sonuç INSERT; audit aktörü/hedefi fonksiyonda job'dan türetilir; payload ≤10 MiB DB kısıtı | `test_executor_role_*`, `test_database_rejects_oversized_raw_payload_even_from_executor` |
+| executor ağı | SSH anahtarıyla veri sızdırma / yanal hareket | İki `internal` ağ; tek çıkış `ssh-gate` (CONNECT, izinli IP+port, varsayılan boş) | E2E: doğrudan çıkış engelli; izinsiz hedef/port 403 |
+| SSH çıktısı | Devasa/ikili/NUL çıktı ile DoS ya da döngü | Akışlı limit + süreç grubu sonlandırma; ham veri `bytea`; host başına hata izolasyonu | `test_oversized_output_is_cut_off_without_buffering_it`, NUL testi |
+| ProxyCommand | Kabuk enjeksiyonu | Proxy adresi katı regex (yalnız ops config); `%h` doğrulanmış IP, `%p` tamsayı | `test_proxy_command_is_added_only_for_a_valid_proxy` |
+| Toplayıcı | Argüman/ortam enjeksiyonu, dosya yazma | Forced command + `restrict` + `from=`; argüman yok sayılır; sabit PATH | E2E: istenen komut çalışmadı, port yönlendirme ve başka IP reddedildi |
+| Wrapper + sudo | Yetki yükseltme (docker = root) | root:root 0755; sudoers tek yol, `""` (argümansız), `env_reset`; `env -i`; yalnız `ps`/`inspect` sabit şablon; ID regex; `secscanner` docker grubunda değil | E2E: argüman, `-E`, başka komut, doğrudan docker, `DOCKER_HOST` enjeksiyonu başarısız; dockerd debug logunda toplayıcıdan yalnız GET/HEAD |
+| Kurulum betiği | `--from`/anahtar ile `authorized_keys` seçenek enjeksiyonu; kurcalanmış dosya | Karakter beyaz listesi, tek satır, anahtar türü, SHA256SUMS, `visudo -c` | Debian/Ubuntu/UBI 7/9'da ret senaryoları + kaldırma sonrası fark yok |
+| Container envanteri | Zehirli ad/ref/JSON → XSS, ayrıştırıcı çökmesi, yanlış "çalışmıyor" | Alan regex'leri, boyut/sayı limiti, autoescape; bozuk kayıt → `partial`; yalnız tam+gate'ten geçen envanter container'ı durdurur | `test_v2_poisoned_*`, `test_only_a_complete_trusted_inventory_marks_containers_stopped`, UI XSS testi |
+| Registry doğrulama | Host, registry adresi belirler → SSRF / iç ad sızıntısı | Allowlist (varsayılan boş), listede değilse ağ çağrısı yok; yalnız manifest, sınırlı sayıda | `test_no_network_call_for_local_or_disallowed_images` |
+| Panel: taban kabulü | Yetkisiz/CSRF ile gate'i aşıp bulgu kapatma | admin + CSRF + yalnız en son gate'li envanter + audit | `test_admin_accepts_only_the_latest_gated_inventory_with_audit` |
+| Rapor aracı | Host metniyle Markdown/HTML enjeksiyonu; şirket verisinin commit'i | Karakter temizleme; dosya `.gitignore`'da; `--anonymize` | `test_inventory_report_counts_images_and_escapes_untrusted_text` |
+| egress-proxy | Orchestrator'dan serbest çıkış | İsteğe bağlı katman: internetsiz ağ + alan adı allowlist'i, IP-literal reddi, yalnız 443 | E2E: gerçek httpx/git/crane/trivy |
+
+Kalan risk: Docker host'u ele geçiren saldırgan için ağ ayrımları geçerli değildir; executor ele
+geçirilirse anahtarların eriştiği hostlarda envanter okunabilir (shell yok); `app`/`orchestrator` ana DB
+kullanıcısıyla çalışır ve `hosts` kaydını/izinli job içeriğini değiştirebilir (pinli host anahtarı ve
+ssh-gate listesi hedefi sınırlar).

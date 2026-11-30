@@ -146,7 +146,8 @@ def test_compose_only_service_level_image_keys():
     refs = parse_compose(COMPOSE)
     got = {r.stage: (r.status, r.image_name, r.note) for r in refs}
     assert set(got) == {"web", "api", "worker", "db", "cache"}
-    assert got["web"] == ("resolved", "docker.io/library/nginx:1.25", None)
+    # `build:` + `image:` = yerel uretilen imaj adi: registry referansi SAYILMAZ (A1 D6).
+    assert got["web"] == ("unresolved", None, "local_build")
     assert got["api"] == ("resolved", "ghcr.io/acme/api:stable", NOTE_VIA_DEFAULT)
     assert got["worker"][0] == "unresolved" and got["worker"][2].startswith("unset_variable:REGISTRY")
     assert got["db"][1] == "docker.io/library/postgres@sha256:" + "c" * 64
@@ -164,3 +165,21 @@ def test_parse_image_file_dispatch():
     assert parse_image_file("a/Dockerfile", b"FROM alpine:3.19\n")[0].kind == "dockerfile"
     assert parse_image_file("docker-compose.yml", b"services:\n  a:\n    image: alpine:3.19\n")[0].kind == "compose"
     assert parse_image_file("notes.txt", b"FROM alpine:3.19\n") == []
+
+
+@pytest.mark.parametrize(
+    "compose",
+    [
+        b"services:\n  api:\n    build: ./api\n    image: internal-billing-api:dev\n",
+        b"services:\n  api:\n    image: internal-billing-api:dev\n    build:\n      context: .\n",  # build SONRA
+        b"services:\n  api:\n    image: registry.corp.example/team/api:1\n    build: .\n",
+    ],
+)
+def test_local_build_image_names_are_never_resolved_against_a_registry(compose):
+    refs = parse_compose(compose)
+    assert [(r.status, r.image_name, r.note) for r in refs] == [("unresolved", None, "local_build")]
+
+
+def test_build_in_one_service_does_not_hide_other_services():
+    refs = parse_compose(b"services:\n  a:\n    build: .\n    image: mine:1\n  b:\n    image: nginx:1.25\n")
+    assert [(r.stage, r.status) for r in refs] == [("a", "unresolved"), ("b", "resolved")]

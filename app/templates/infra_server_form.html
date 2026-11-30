@@ -4,7 +4,7 @@
 <div class="page-header"><h2>Sunucu ekle</h2><div class="page-actions"><a class="btn" href="/infra/servers">Sunucular</a></div></div>
 {% for e in errors %}<div class="flash flash-error">{{ e }}</div>{% endfor %}
 <div class="card">
-  <p class="hint">Önce hedefe toplayıcıyı kurun (deploy/host-collector/INSTALL.md): sudo'suz özel hesap, <code>authorized_keys</code>'te forced command + <code>restrict</code> + <code>from=</code>. SSH ÖZEL anahtarı panelde girilmez: yalnızca executor'daki dosya adı (<code>credential_ref</code>) girilir. Host anahtarı PİNLENİR; farklı bir anahtarla bağlanılmaz.</p>
+  <p class="hint">Önce hedefe toplayıcıyı kurun (deploy/host-collector/INSTALL.md): sudo'suz özel hesap, <code>install.sh</code> ile <code>secscanner</code> hesabı, <code>authorized_keys</code>'te forced command + <code>restrict</code> + <code>from=</code>. SSH ÖZEL anahtarı panelde girilmez: yalnızca executor'daki dosya adı (<code>credential_ref</code>) girilir. Host anahtarı PİNLENİR; farklı bir anahtarla bağlanılmaz.</p>
   <form method="post" action="/infra/servers" class="stack-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="hostname">Sunucu adı</label>
@@ -29,6 +29,8 @@
     <input type="text" id="owner" name="owner" value="{{ form.get('owner', '') }}" maxlength="255">
     <label for="scan_frequency_hours">Tarama sıklığı (saat, varsayılan 24)</label>
     <input type="text" id="scan_frequency_hours" name="scan_frequency_hours" value="{{ form.get('scan_frequency_hours', '') }}" maxlength="3">
+    <label for="maintenance_window">Bakım penceresi, UTC (isteğe bağlı; boş = her saat; örn. <code>22:00-04:00</code>)</label>
+    <input type="text" id="maintenance_window" name="maintenance_window" value="{{ form.get('maintenance_window', '') }}" maxlength="11" placeholder="22:00-04:00">
     <button type="submit" class="btn btn-primary">Kaydet</button>
   </form>
 </div>

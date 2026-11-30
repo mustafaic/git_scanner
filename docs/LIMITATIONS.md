@@ -212,8 +212,26 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 48. **Kernel:** yalnız çalışan kernel'in paketleri taranır; eski kernel paketleri gürültü olmasın diye atlanır (sayısı taramada gösterilir).
     Canlı yama (livepatch/kpatch) durumu BİLİNMEZ → livepatch'li host'ta kernel bulgusu fazla raporlanabilir.
 49. **Ubuntu ESM kuralı sentetik testli** (VERIFIED_FACTS #27); ESM'ye bağlı düzeltmeler çoğunlukla zaten DB'de görünmez (EOL rozeti şart).
-50. **Sanity gate muhafazakârdır:** paket sayısı 0.5×–2× dışı veya OS ailesi değişimi PARTIAL olur; meşru büyük değişim (toplu kurulum/OS yükseltme)
-    bir tarama boyunca bulgu kapatmayı geciktirir (sonraki tarama kendi kendine düzelir).
-51. **Executor tek makine, tek süreç;** ağ kısıtı (yalnız hedef SSH portları) Docker ile uygulanamaz → kurum güvenlik duvarında yapılmalıdır.
-    DB kullanıcısı executor için ayrı/kısıtlı değildir (aynı kullanıcı).
+50. **Sanity gate muhafazakârdır (A1):** paket sayısı eşik dışı veya OS ailesi değişimi PARTIAL olur ve taban
+    değişmez; meşru büyük değişimde admin "Envanteri taban olarak kabul et" demedikçe o sunucuda bulgu kapanmaz.
+    Eşik içinde kademeli küçülme (her turda <%50) kapıya takılmaz.
+51. **Executor tek makine, tek süreç.** Ağ kısıtı compose'ta `ssh-gate` ile uygulanır (izinli IP/port); Docker host
+    ele geçirilirse geçerli değildir → kurum güvenlik duvarında ikinci kısıt gerekir. Executor ayrı, kısıtlı DB
+    rolü kullanır; `app`, `orchestrator`, `watchdog` hâlâ ana DB kullanıcısıyla bağlanır.
 52. **Bildirim/dışa aktarma/manuel durum yok** sunucu bulgularında da (LIMITATIONS #38 ile aynı).
+
+## A1 ile gelen sınırlar (2026-12-01)
+
+53. **Gerçek sunucuda denenmedi.** SSH, wrapper, sudo, ssh-gate ve kurulum betiği konteyner hedeflerde sınandı.
+54. **Toplayıcı bütünlük aracı değildir:** ele geçirilmiş host temiz envanter döndürebilir. Güncellenmiş ama
+    yeniden başlatılmamış servisin bellekteki eski kütüphanesi görülmez.
+55. **Rootless Podman** container'ları görünmez (wrapper root'un runtime'ını okur) ve ayrıca işaretlenmez.
+    Podman'da rootful desteklenir (konteynerde sınandı).
+56. **Kill-switch** süren SSH oturumunu keser; hostta başlamış paket sorgusu kendi zaman aşımına (≤60 sn),
+    wrapper ≤40 sn'ye kadar sürebilir. Wrapper çıktısı 40 sn / 500 container sınırında `partial` olur.
+57. **EOL tablosu** statiktir (`core/data/eol.json`, as-of 2026-12-01); yenilemek elle (`tools/generate_eol_table.py`).
+    RHEL 6/7 tarihleri resmi emeklilik duyurusundan elle eklenir (lifecycle API'si döndürmüyor).
+58. **EL6** denenemedi (konteyner imajı bu çekirdekte çalışmadı); `/etc/os-release` olmadığı için büyük olasılıkla
+    `os_not_detected` olur.
+59. **Egress katmanı** isteğe bağlıdır; SMTP'yi taşımaz, `app`/`watchdog`'u kapsamaz (RUNBOOK §14).
+60. **RHEL kapısı henüz yok** (A3): RHEL sunucularda tarama moduna geçilmemelidir.

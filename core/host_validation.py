@@ -13,6 +13,8 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
+from core.host_schedule import parse_window
+
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.\-]{0,253}[A-Za-z0-9])?$")
 USER_RE = re.compile(r"^[a-z_][a-z0-9_\-]{0,31}$")
 CREDENTIAL_REF_RE = re.compile(r"^(prod|nonprod)-[a-z0-9][a-z0-9_\-]{0,55}$")
@@ -34,6 +36,7 @@ class HostInput:
     environment: str
     owner: Optional[str]
     scan_frequency_hours: int
+    maintenance_window: Optional[str] = None
 
 
 def host_key_fingerprint(key_type: str, b64: str) -> str:
@@ -63,7 +66,7 @@ def parse_host_key(line: str) -> Tuple[str, str, str]:
 
 def validate_host_input(
     hostname: str, ip: str, ssh_port: str, ssh_user: str, credential_ref: str, host_key: str, environment: str,
-    owner: str = "", scan_frequency_hours: str = "", expected_fingerprint: str = "",
+    owner: str = "", scan_frequency_hours: str = "", expected_fingerprint: str = "", maintenance_window: str = "",
 ) -> Tuple[Optional[HostInput], List[str]]:
     """Donen: (HostInput | None, hata_kodlari). `expected_fingerprint` verilirse (admin'in baska kanaldan
     aldigi) yapistirilan anahtarin parmakiziyle ESLESMELI -- MITM'e karsi onboarding dogrulamasi."""
@@ -107,6 +110,9 @@ def validate_host_input(
         except ValueError:
             errors.append("scan_frequency")
     owner = (owner or "").strip()[:255] or None
+    window = (maintenance_window or "").strip() or None
+    if window and parse_window(window) is None:
+        errors.append("maintenance_window")
     if errors:
         return None, errors
-    return HostInput(hostname, ip_norm, port, ssh_user, credential_ref, key_line, fingerprint, environment, owner, freq), []
+    return HostInput(hostname, ip_norm, port, ssh_user, credential_ref, key_line, fingerprint, environment, owner, freq, window), []

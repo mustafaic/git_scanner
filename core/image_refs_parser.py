@@ -8,7 +8,8 @@ Kurallar:
     (`FROM build`) ve `scratch` HARICI imaj degildir -> atlanir.
   * compose: SATIR TABANLI (YAML kutuphanesi yok: guvenilmeyen girdide YAML
     bombasi/anchor riski olmasin). Yalniz `services.<ad>.image` anahtari okunur;
-    `build:` altindaki, `x-` uzantilari ve baska anahtarlar sayilmaz.
+    `build:` altindaki, `x-` uzantilari ve baska anahtarlar sayilmaz. Servis `build:`
+    tasiyorsa `image` yerel uretilen imajin adidir -> `unresolved` + `local_build`.
     `${VAR:-varsayilan}` / `${VAR-varsayilan}` cozulur; `.env` dosyasi OKUNMAZ.
   * Cikan referans `normalize_image_reference` ile dogrulanir: yalniz beyaz
     listeli karakterler; bu deger sonradan `crane`'e arguman olarak gider, bu
@@ -31,6 +32,7 @@ NOTE_VIA_DEFAULT = "via_default_arg"
 REASON_UNSET_VARIABLE = "unset_variable"
 REASON_INVALID = "invalid_reference"
 REASON_EMPTY = "empty_or_multiline_value"
+REASON_LOCAL_BUILD = "local_build"
 
 _DOCKERFILE_NAMES = re.compile(r"^(?:.+\.)?(?:Dockerfile|Containerfile)(?:\..+)?$|^(?:Dockerfile|Containerfile)(?:\..+)?$", re.IGNORECASE)
 _COMPOSE_NAMES = re.compile(r"^(?:docker-)?compose(?:[.\-].+)?\.ya?ml$", re.IGNORECASE)
@@ -251,6 +253,7 @@ def parse_compose(content: bytes) -> List[ParsedImageRef]:
     text = content.decode("utf-8", errors="replace")
     stack: List[Tuple[int, str]] = []  # (girinti, anahtar)
     refs: List[ParsedImageRef] = []
+    local_services: set = set()  # `build:` tasiyan servisler: `image` degeri YEREL uretilen imajin adidir
     for line_no, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.rstrip()
         if not line.strip() or line.lstrip().startswith("#") or line.lstrip().startswith("-"):
@@ -262,6 +265,8 @@ def parse_compose(content: bytes) -> List[ParsedImageRef]:
         while stack and stack[-1][0] >= indent:
             stack.pop()
         path = [k for _, k in stack]
+        if key == "build" and len(path) == 2 and path[0] == "services":
+            local_services.add(path[1][:100])
         if key == "image" and len(path) == 2 and path[0] == "services":
             value = re.sub(r"\s+#.*$", "", value).strip()
             if not value or value in ("|", ">", "|-", ">-") or value.startswith(("&", "*", "<<")):
@@ -273,6 +278,10 @@ def parse_compose(content: bytes) -> List[ParsedImageRef]:
             if len(refs) >= MAX_REFS_PER_FILE:
                 break
         stack.append((indent, key))
+    for ref in refs:
+        if ref.stage in local_services:
+            # Registry'ye SORULMAZ (yerel imaj adi disari gitmez); Coverage'da LOCAL_BUILD gorunur.
+            ref.status, ref.image_name, ref.note = "unresolved", None, REASON_LOCAL_BUILD
     return refs
 
 

@@ -365,3 +365,21 @@ Trivy/Grype farkının ne kadarının gerçek zafiyet olduğu vendor tracker'lar
 ## 35. Konteyner imajı ≈ host
 Toplayıcı ve matcher ölçümleri imajlarda yapıldı: kernel paketleri, 3. parti depolar, Pro/ESM,
 subscription/content-set, hardened izinler görülmedi.
+
+# A1 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 36. Gerçek sunucu davranışı
+systemd'li gerçek hostta SSH oturumu sonrası süreç kalmadığı, `sudo` politikası olan sertleştirilmiş
+hostlarda (`requiretty`, `secure_path`, SELinux, `AllowGroups`) kurulumun çalıştığı ve toplama yükü
+(load/iowait) ölçülmedi. Pilotta (RUNBOOK 13.2) netleşecek.
+
+## 37. Güvenlik duvarı örneği
+RUNBOOK 13.1'deki `DOCKER-USER` kuralları denenmedi.
+
+## 38. Kurum registry'si
+Alan adı ve kimlik doğrulaması bilinmiyor (kullanıcı sonra verecek). Pull-only `config.json` yolu önceki
+aşamada birim testlidir; gerçek kurum registry'sine karşı denenmedi. 443 dışı port kullanan registry için
+egress katmanında ek port satırı gerekir.
+
+## 39. Saat dilimi
+Bakım penceresi UTC olarak yorumlanır.

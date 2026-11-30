@@ -58,7 +58,7 @@ class ImageCfg:
     staging_dir: Path
     store_dir: Path
     db_root: Path
-    allowlist: List[str] = field(default_factory=lambda: ["docker.io"])
+    allowlist: List[str] = field(default_factory=list)  # bos = hicbir registry'ye baglanilmaz
     docker_config_dir: Optional[str] = None
     platform: str = "linux/amd64"
     max_bytes: int = 1536 * 1024 * 1024

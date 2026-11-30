@@ -33,6 +33,7 @@ _REASON_LABELS = {
     "invalid_reference": "Geçersiz imaj referansı",
     "empty_or_multiline_value": "Değer boş/çok satırlı",
     "via_default_arg": "ARG varsayılanıyla çözüldü (build-arg gerçek değeri değiştirebilir)",
+    "local_build": "LOCAL_BUILD: compose servisi imajı kendisi üretiyor (build:), registry'ye sorulmaz",
 }
 
 

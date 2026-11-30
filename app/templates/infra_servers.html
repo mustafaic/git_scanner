@@ -11,6 +11,7 @@
   </div>
 </div>
 
+{% if enabled and dry %}<div class="flash flash-ok">Kuru envanter modu: yalnız envanter toplanır (eşleştirme ve bulgu yok).</div>{% endif %}
 {% if kill.stopped %}
 <div class="flash flash-error" id="kill-switch-banner"><strong>Tüm sunucu taramaları DURDURULDU</strong> (kill-switch, {{ kill.by }}). Executor hiçbir SSH bağlantısı kurmuyor.</div>
 {% endif %}
@@ -40,7 +41,7 @@
       <td class="col-num">{{ loop.index }}</td>
       <td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a><div class="muted">{{ h.ip }}</div></td>
       <td><span class="badge {% if h.environment == 'prod' %}badge-warning{% else %}badge-neutral{% endif %}">{{ h.environment }}</span></td>
-      <td>{% if h.os_id %}{{ h.os_pretty or h.os_id }}{% if h.eosl %} <span class="badge badge-warning" title="İşletim sistemi destek ömrünü doldurmuş: bu host için sonuçlar güvenilir değil">EOL</span>{% endif %}{% if sc is none and h.last_collect_error == 'collector_output_invalid' %}{% endif %}{% else %}<span class="muted">bilinmiyor</span>{% endif %}</td>
+      <td>{% if h.os_id %}{{ h.os_pretty or h.os_id }}{% if h.eosl or eol.get(h.id) == 'eol' %} <span class="badge badge-warning" title="İşletim sistemi destek ömrünü doldurmuş: bu host için sonuçlar güvenilir değil">EOL</span>{% elif eol.get(h.id) == 'unknown' %} <span class="badge badge-warning">EOL_UNKNOWN</span>{% endif %}{% else %}<span class="muted">bilinmiyor</span>{% endif %}</td>
       <td>{% if h.last_collect_at %}<span class="ts">{{ h.last_collect_at | ts }}</span>{% if h.last_collect_status == 'ok' %} <span class="badge badge-success">ok</span>{% else %} <span class="badge badge-warning" title="{{ h.last_collect_error or '' }}">{{ (h.last_collect_error or 'hata')[:28] }}</span>{% endif %}{% else %}<span class="muted">henüz yok</span>{% endif %}</td>
       <td>{{ c.open if c else 0 }}{% if c and c.kev %} <span class="badge sev-critical">KEV {{ c.kev }}</span>{% endif %}</td>
       <td>{{ c.patch if c else 0 }}</td>

@@ -1,0 +1,88 @@
+#!/bin/sh
+# secscan-docker-list (v1) -- toplayicinin sudo ile calistirdigi TEK komut. root:root 0755,
+# /usr/local/sbin/secscan-docker-list. ARGUMAN ALMAZ (sudoers `""` ile argumanli cagriyi reddeder).
+#
+# Yalniz CALISAN container'lar icin sabit, alan-adi-listeli sablonlarla okur:
+#   C|ad|imaj referansi|imaj ID|manifest digest ipucu
+#   I|imaj ID|RepoDigests(JSON)|olusturulma|os|mimari
+# Env, mount, komut, label, port, ag bilgisi OKUNMAZ. `exec/run/stop/rm/pull/save` HIC cagrilmaz.
+set -u
+
+SELF=/usr/local/sbin/secscan-docker-list
+
+# Ortami temizle: DOCKER_HOST, DOCKER_CONFIG, LD_*, IFS vb. cagirandan GECEMEZ.
+if [ "$#" -ne 1 ] || [ "$1" != "--sanitized" ]; then
+  [ "$#" -eq 0 ] || exit 64
+  exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin LC_ALL=C HOME=/nonexistent \
+    /bin/sh "$SELF" --sanitized
+fi
+
+CMD_TIMEOUT=20
+DEADLINE_SECONDS=40
+MAX_CONTAINERS=500
+status=ok
+
+if ionice -c3 true >/dev/null 2>&1; then IONICE="ionice -c3"; else IONICE=""; fi
+run() { $IONICE nice -n 19 timeout "$CMD_TIMEOUT" "$@" 2>/dev/null; }
+
+if command -v docker >/dev/null 2>&1; then
+  RT=docker
+  case "$(run docker --version)" in
+    *[Pp]odman*) if command -v podman >/dev/null 2>&1; then RT=podman; fi ;;
+  esac
+elif command -v podman >/dev/null 2>&1; then
+  RT=podman
+else
+  echo "status=no_runtime"
+  exit 0
+fi
+
+# 64 onaltilik karakter (istege bagli sha256: oneki). Baska hicbir sey arguman olarak gecemez.
+valid_id() {
+  v=${1#sha256:}
+  [ "${#v}" -eq 64 ] || return 1
+  case "$v" in *[!a-f0-9]*) return 1 ;; esac
+  return 0
+}
+
+started=$(date +%s)
+expired() { [ $(($(date +%s) - started)) -ge "$DEADLINE_SECONDS" ]; }
+
+if ! ids=$(run "$RT" ps --no-trunc --format '{{.ID}}'); then
+  echo "status=error"
+  exit 0
+fi
+
+count=0
+images=""
+for id in $ids; do
+  valid_id "$id" || { status=partial; continue; }
+  count=$((count + 1))
+  if [ "$count" -gt "$MAX_CONTAINERS" ] || expired; then status=partial; break; fi
+  if ! line=$(run "$RT" container inspect --format '{{.Name}}|{{.Config.Image}}|{{.Image}}' "$id"); then
+    status=partial
+    continue
+  fi
+  image_id=${line##*|}
+  valid_id "$image_id" || { status=partial; continue; }
+  # Manifest digest ipucu: ayri cagri; alan yoksa (eski Docker) sablon hata verir -> bos birakilir.
+  if [ "$RT" = docker ]; then
+    hint=$(run docker container inspect --format '{{with .ImageManifestDescriptor}}{{.digest}}{{end}}' "$id") || hint=""
+  else
+    hint=$(run podman container inspect --format '{{.ImageDigest}}' "$id") || hint=""
+  fi
+  valid_id "$hint" || hint=""
+  printf 'C|%s|%s\n' "$line" "$hint"
+  case " $images " in *" $image_id "*) : ;; *) images="$images $image_id" ;; esac
+done
+
+for image_id in $images; do
+  if expired; then status=partial; break; fi
+  if line=$(run "$RT" image inspect --format '{{.Id}}|{{json .RepoDigests}}|{{.Created}}|{{.Os}}|{{.Architecture}}' "$image_id"); then
+    printf 'I|%s\n' "$line"
+  else
+    status=partial
+  fi
+done
+
+echo "status=$status"

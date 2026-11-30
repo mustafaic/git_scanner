@@ -7,6 +7,7 @@
   <div class="page-actions"><a class="btn" href="/infra/servers">Sunucular</a></div>
 </div>
 {% if kill.stopped %}<div class="flash flash-error">Tüm sunucu taramaları kill-switch ile DURDURULDU.</div>{% endif %}
+{% if dry %}<div class="flash flash-ok">Kuru envanter modu: yalnız envanter toplanır. Zafiyet eşleştirmesi, bulgu üretimi ve imaj çekimi YOK.</div>{% endif %}
 
 <div class="card">
   <table>
@@ -16,7 +17,10 @@
       <tr><td>Pinli host anahtarı (parmak izi)</td><td><code>{{ host.host_key_fingerprint }}</code></td></tr>
       <tr><td>Ortam / sahip</td><td>{{ host.environment }} / {{ host.owner or '-' }}</td></tr>
       <tr><td>Tarama sıklığı</td><td>{{ host.scan_frequency_hours }} saat · {% if host.enabled %}aktif{% else %}devre dışı{% endif %}</td></tr>
-      <tr><td>İşletim sistemi / kernel</td><td>{{ host.os_pretty or host.os_id or '-' }}{% if host.eosl %} <span class="badge badge-warning">EOL: bu host için sonuçlar güvenilir değil</span>{% endif %} / {{ host.kernel or '-' }}</td></tr>
+      <tr><td>Bakım penceresi (UTC)</td><td>{{ host.maintenance_window or 'yok (her saat)' }}</td></tr>
+      <tr><td>İşletim sistemi / kernel</td><td>{{ host.os_pretty or host.os_id or '-' }}{% if host.eosl or eol_state == 'eol' %} <span class="badge badge-warning">EOL: bu host için sonuçlar güvenilir değil</span>{% elif eol_state == 'unknown' %} <span class="badge badge-warning">EOL_UNKNOWN</span>{% endif %}{% if eol_date %} <span class="muted">destek sonu {{ eol_date }}</span>{% endif %} / {{ host.kernel or '-' }}</td></tr>
+      <tr><td>Container runtime / imaj envanteri</td><td>{{ host.runtime or '-' }}{% if host.runtime_version %} <span class="muted">{{ host.runtime_version }}</span>{% endif %} / {{ host.image_inventory_status or '-' }}</td></tr>
+      <tr><td>Toplayıcı şeması</td><td>{{ host.collector_version or '-' }}{% if host.collector_version and host.collector_version < current_collector %} <span class="badge badge-warning">eski toplayıcı: güncelleyin</span>{% endif %}</td></tr>
       <tr><td>Son toplama</td><td>{% if host.last_collect_at %}{{ host.last_collect_at | ts }} — {{ host.last_collect_status }}{% if host.last_collect_error %} ({{ host.last_collect_error }}){% endif %}{% else %}-{% endif %}</td></tr>
       <tr><td>Son başarılı tarama</td><td>{% if host.last_success_scan_at %}{{ host.last_success_scan_at | ts }}{% else %}-{% endif %}</td></tr>
     </tbody>
@@ -37,10 +41,34 @@
   <h3>Son tarama ({{ latest.status }})</h3>
   <p class="hint">Paket: {{ latest.package_count }} · yok sayılan eski kernel paketi: {{ latest.ignored_kernel_count }} · 3. parti (NOT_ASSESSED): {{ latest.third_party_count }}
     {% if latest.details and latest.details.get('partial_reasons') %}· <strong>PARTIAL nedeni: {{ latest.details.get('partial_reasons') | join(', ') }}</strong> — hiçbir bulgu kapatılmadı{% endif %}</p>
+  {% if latest.gate_reason and user.role == "admin" %}
+  <p class="hint">Bu envanter sanity gate'e takıldı (<code>{{ latest.gate_reason }}</code>) ve sonraki taramalar için taban sayılmıyor. Değişiklik beklenen bir değişiklikse (temizlik, OS geçişi) kabul edin.</p>
+  {% call confirm_action(id="accept-inventory", action="/infra/servers/" ~ host.id ~ "/accept-inventory", csrf_token=csrf_token, trigger_label="Envanteri taban olarak kabul et",
+       title="Envanter taban olarak kabul edilsin mi?", body="Sonraki taramalar bu envanterle karşılaştırılır; tarama modunda bu envanterde görünmeyen bulgular kapatılabilir. İşlem audit log'a yazılır.",
+       confirm_label="Kabul et") %}<input type="hidden" name="scan_id" value="{{ latest.id }}">{% endcall %}
+  {% endif %}
   {% if latest.third_party_packages %}
   <h4>Vendor veritabanında karşılığı olmayan paketler (taranmadı)</h4>
   <ul class="hint">{% for p in latest.third_party_packages[:30] %}<li><code>{{ p.name }}</code> {{ p.version }} — {{ p.reason }}</li>{% endfor %}</ul>
   {% endif %}
+</div>
+{% endif %}
+
+{% if containers %}
+<div class="card" id="containers">
+  <h3>Çalışan container'lar ({{ containers | length }})</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>Container</th><th>İmaj referansı</th><th>Kaynak</th><th>Boyut (sıkıştırılmış)</th><th>Son görülme</th></tr></thead>
+    <tbody>
+      {% for c in containers %}
+      <tr><td class="col-num">{{ loop.index }}</td><td>{{ c.container_name }}</td><td><code>{{ c.image_ref }}</code><div class="muted">{{ c.image_id[:19] }}…</div></td>
+        <td><span class="badge {% if c.origin == 'registry_verified' %}badge-success{% else %}badge-warning{% endif %}">{{ c.origin }}</span></td>
+        <td>{% if c.size_bytes %}{{ '%.1f' | format(c.size_bytes / 1048576) }} MiB{% else %}-{% endif %}</td><td><span class="ts">{{ c.last_seen_at | ts }}</span></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
 </div>
 {% endif %}
 

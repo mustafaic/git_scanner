@@ -17,13 +17,25 @@ from starlette.requests import Request
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
+from core.config import load_settings
+from core.eol import eol_status
+from core.host_collector import CURRENT_COLLECTOR_VERSION
+from core.host_schedule import limit_remaining
 from core.host_validation import ENVIRONMENTS, validate_host_input
-from core.models import Host, HostFinding, HostFindingEvent, HostScan, User
+from core.models import (
+    CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
+)
 from core.settings_store import HOST_KILL_SWITCH_KEY, get_setting, set_setting
 from core.view_policy import host_default_view_clause
 
 router = APIRouter()
+_settings = load_settings()
 OPEN = ("OPEN", "IN_PROGRESS", "REOPENED")
+_NOTICES = {
+    "queued": "Toplama isteği kaydedildi: sıradaki döngüde (bakım penceresi ve kill-switch kurallarıyla) çalışır.",
+    "limit": "Günlük toplama limiti dolu: bu sunucuda toplayıcı yakın zamanda çalıştı, istek kaydedilmedi.",
+    "accepted": "Envanter taban olarak kabul edildi (audit'lendi).",
+}
 
 _ERROR_LABELS = {
     "hostname": "Sunucu adı geçersiz.", "ip": "IP adresi geçersiz.", "ssh_port": "SSH portu 1-65535 olmalı.",
@@ -35,6 +47,7 @@ _ERROR_LABELS = {
     "host_key_type_mismatch": "Anahtar türü ile içeriği uyuşmuyor.",
     "host_key_fingerprint_mismatch": "Yapıştırılan host anahtarının parmak izi, girdiğiniz beklenen parmak iziyle UYUŞMUYOR.",
     "scan_frequency": "Tarama sıklığı 1-336 saat olmalı.",
+    "maintenance_window": "Bakım penceresi 'SS:DD-SS:DD' (UTC) biçiminde olmalı, örn. 22:00-04:00.",
 }
 
 
@@ -58,7 +71,9 @@ def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depe
         ).scalar_one_or_none()
     return render_page(
         request, "infra_servers.html",
-        {"hosts": hosts, "counts": counts, "latest": latest, "kill": kill_switch_state(db), "now": dt.datetime.now(dt.timezone.utc)},
+        {"hosts": hosts, "counts": counts, "latest": latest, "kill": kill_switch_state(db),
+         "dry": _settings.host_dry_inventory, "enabled": _settings.host_scan_enabled,
+         "eol": {h.id: eol_status(h.os_id, h.os_version_id)[0] for h in hosts if h.os_id}},
         user=user,
     )
 
@@ -72,21 +87,21 @@ def server_new_form(request: Request, user: User = Depends(require_admin)):
 def server_create(
     request: Request, hostname: str = Form(""), ip: str = Form(""), ssh_port: str = Form("22"), ssh_user: str = Form(""),
     credential_ref: str = Form(""), host_key: str = Form(""), expected_fingerprint: str = Form(""), environment: str = Form(""),
-    owner: str = Form(""), scan_frequency_hours: str = Form(""),
+    owner: str = Form(""), scan_frequency_hours: str = Form(""), maintenance_window: str = Form(""),
     db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
 ):
     inp, errors = validate_host_input(hostname, ip, ssh_port, ssh_user, credential_ref, host_key, environment, owner,
-                                      scan_frequency_hours, expected_fingerprint)
+                                      scan_frequency_hours, expected_fingerprint, maintenance_window)
     form = {"hostname": hostname, "ip": ip, "ssh_port": ssh_port, "ssh_user": ssh_user, "credential_ref": credential_ref,
             "host_key": host_key, "expected_fingerprint": expected_fingerprint, "environment": environment, "owner": owner,
-            "scan_frequency_hours": scan_frequency_hours}
+            "scan_frequency_hours": scan_frequency_hours, "maintenance_window": maintenance_window}
     if inp is None:
         return render_page(request, "infra_server_form.html",
                            {"errors": [_ERROR_LABELS.get(e, e) for e in errors], "form": form, "environments": ENVIRONMENTS},
                            user=user, status_code=400)
     host = Host(hostname=inp.hostname, ip=inp.ip, ssh_port=inp.ssh_port, ssh_user=inp.ssh_user, credential_ref=inp.credential_ref,
                 host_key=inp.host_key, host_key_fingerprint=inp.host_key_fingerprint, environment=inp.environment, owner=inp.owner,
-                scan_frequency_hours=inp.scan_frequency_hours)
+                scan_frequency_hours=inp.scan_frequency_hours, maintenance_window=inp.maintenance_window)
     db.add(host)
     try:
         db.flush()
@@ -100,6 +115,11 @@ def server_create(
     return RedirectResponse(f"/infra/servers/{host.id}", status_code=303)
 
 
+def _cancel_pending_jobs(db: DbSession, host_id: int, reason: str) -> None:
+    for job in db.execute(select(CollectionJob).where(CollectionJob.host_id == host_id, CollectionJob.status == "pending")).scalars():
+        job.status, job.error, job.finished_at = "cancelled", reason, dt.datetime.now(dt.timezone.utc)
+
+
 def _host_or_404(db: DbSession, host_id: int) -> Host:
     host = db.get(Host, host_id)
     if host is None:
@@ -108,10 +128,18 @@ def _host_or_404(db: DbSession, host_id: int) -> Host:
 
 
 @router.get("/infra/servers/{host_id}")
-def server_detail(request: Request, host_id: int, show: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+def server_detail(
+    request: Request, host_id: int, show: str = "", notice: str = "", db: DbSession = Depends(get_db),
+    user: User = Depends(require_user),
+):
     host = _host_or_404(db, host_id)
     scans = db.execute(select(HostScan).where(HostScan.host_id == host_id).order_by(HostScan.id.desc()).limit(15)).scalars().all()
-    latest = next((s for s in scans if s.status in ("success", "partial")), None)
+    latest = next((s for s in scans if s.status in ("success", "partial", "inventory")), None)
+    containers = db.execute(
+        select(ImageInstance).where(ImageInstance.host_id == host_id, ImageInstance.running.is_(True))
+        .order_by(ImageInstance.container_name).limit(500)
+    ).scalars().all()
+    eol_state, eol_date = eol_status(host.os_id, host.os_version_id) if host.os_id else (None, None)
     base = select(HostFinding).where(HostFinding.host_id == host_id, HostFinding.lifecycle_status.in_(OPEN))
     show_all = show == "all"
     hidden = 0
@@ -124,7 +152,10 @@ def server_detail(request: Request, host_id: int, show: str = "", db: DbSession 
     return render_page(
         request, "infra_server_detail.html",
         {"host": host, "scans": scans, "latest": latest, "findings": findings, "show_all": show_all, "hidden_count": hidden,
-         "kill": kill_switch_state(db)},
+         "kill": kill_switch_state(db), "containers": containers, "eol_state": eol_state, "eol_date": eol_date,
+         "dry": _settings.host_dry_inventory, "current_collector": CURRENT_COLLECTOR_VERSION,
+         "flash_ok": _NOTICES.get(notice) if notice != "limit" else None,
+         "flash_error": _NOTICES["limit"] if notice == "limit" else None},
         user=user,
     )
 
@@ -133,6 +164,8 @@ def server_detail(request: Request, host_id: int, show: str = "", db: DbSession 
 def server_toggle(host_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf)):
     host = _host_or_404(db, host_id)
     host.enabled = not host.enabled
+    if not host.enabled:
+        _cancel_pending_jobs(db, host.id, "host_disabled")
     record_audit(db, user, "host_enabled_changed", "host", str(host.id), {"hostname": host.hostname, "enabled": host.enabled})
     return RedirectResponse(f"/infra/servers/{host_id}", status_code=303)
 
@@ -140,9 +173,38 @@ def server_toggle(host_id: int, db: DbSession = Depends(get_db), user: User = De
 @router.post("/infra/servers/{host_id}/scan-now")
 def server_scan_now(host_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf)):
     host = _host_or_404(db, host_id)
-    host.last_collect_at = None  # executor siradaki dongude alir (esik/kill-switch kurallari gecerli)
-    record_audit(db, user, "host_scan_requested", "host", str(host.id), {"hostname": host.hostname})
-    return RedirectResponse(f"/infra/servers/{host_id}", status_code=303)
+    now = dt.datetime.now(dt.timezone.utc)
+    limited = limit_remaining(host.last_executed_at, _settings.host_min_collect_interval_hours, now) > dt.timedelta(0)
+    if not limited:
+        host.collect_requested_at = now  # orchestrator zamanlar (pencere/kill-switch kurallari gecerli)
+    record_audit(db, user, "host_scan_requested", "host", str(host.id), {"hostname": host.hostname, "limited": limited})
+    return RedirectResponse(f"/infra/servers/{host_id}?notice={'limit' if limited else 'queued'}", status_code=303)
+
+
+@router.post("/infra/servers/{host_id}/accept-inventory")
+def server_accept_inventory(
+    host_id: int, scan_id: int = Form(...), db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    """S6: sanity gate'e takilan MESRU degisikligi (buyuk temizlik, OS degisimi) admin taban olarak kabul eder.
+    Yalniz EN SON envanter kabul edilebilir (eski bir supheli tarama geri getirilemez)."""
+    host = _host_or_404(db, host_id)
+    latest = db.execute(
+        select(HostScan).where(HostScan.host_id == host_id, HostScan.status.in_(["success", "partial", "inventory"]))
+        .order_by(HostScan.id.desc()).limit(1)
+    ).scalar_one_or_none()
+    if latest is None or latest.id != scan_id or not latest.gate_reason:
+        raise HTTPException(status_code=409, detail="yalniz gate'e takilan EN SON envanter kabul edilebilir")
+    reason = latest.gate_reason
+    latest.gate_reason = None
+    latest.details = {**(latest.details or {}), "partial_reasons": [], "accepted_gate_reason": reason, "accepted_by": user.username}
+    if latest.status == "partial" and latest.last_matched_at is None:
+        latest.status = "inventory"
+    latest.last_matched_at = None  # tarama modunda siradaki dongude yeniden eslestirilir
+    host.last_collect_error = None
+    record_audit(db, user, "host_inventory_accepted", "host", str(host.id),
+                 {"hostname": host.hostname, "scan_id": scan_id, "gate_reason": reason, "package_count": latest.package_count})
+    return RedirectResponse(f"/infra/servers/{host_id}?notice=accepted", status_code=303)
 
 
 @router.post("/infra/servers/{host_id}/delete")
@@ -156,6 +218,11 @@ def server_delete(host_id: int, db: DbSession = Depends(get_db), user: User = De
         db.query(HostFinding).filter(HostFinding.host_id == host_id).delete(synchronize_session=False)
     if scan_ids:
         db.query(HostScan).filter(HostScan.host_id == host_id).delete(synchronize_session=False)
+    job_ids = db.execute(select(CollectionJob.id).where(CollectionJob.host_id == host_id)).scalars().all()
+    if job_ids:
+        db.query(RawCollection).filter(RawCollection.job_id.in_(job_ids)).delete(synchronize_session=False)
+        db.query(CollectionJob).filter(CollectionJob.host_id == host_id).delete(synchronize_session=False)
+    db.query(ImageInstance).filter(ImageInstance.host_id == host_id).delete(synchronize_session=False)
     db.delete(host)
     record_audit(db, user, "host_deleted", "host", str(host_id), detail)
     return RedirectResponse("/infra/servers", status_code=303)

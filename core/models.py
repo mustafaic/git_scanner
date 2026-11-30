@@ -25,6 +25,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy import true as sa_true
 from sqlalchemy.dialects.postgresql import JSONB
@@ -875,6 +876,15 @@ class Host(Base):
     last_collect_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     last_collect_error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     last_success_scan_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A1: zamanlama (gunluk limit, bakim penceresi, elle istek) ve toplayici/runtime meta verisi
+    maintenance_window: Mapped[Optional[str]] = mapped_column(String(11), nullable=True)  # 'HH:MM-HH:MM' UTC
+    collect_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)  # toplayici calismis olabilecek son an
+    collector_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    runtime: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)  # docker | podman | none
+    runtime_version: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    image_inventory_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    image_inventory_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -882,13 +892,14 @@ class Host(Base):
 
 
 class HostScan(Base):
-    """Bir toplama + eslestirme turu. `raw_output` islendikten sonra NULL'lanir; kalici envanter `sbom_gz`
-    (son N tarama) -- yeni CVE cikinca hostlara BAGLANMADAN yeniden eslestirilir."""
+    """Bir toplamanin envanteri (+ eslestirme turu). Ham cikti `raw_collections`'ta tutulur ve islenince
+    silinir; kalici envanter `sbom_gz` (son N tarama) -- yeni CVE cikinca hostlara BAGLANMADAN yeniden
+    eslestirilir. `gate_reason` dolu tarama SONRAKI taramalar icin TABAN OLAMAZ (S6)."""
 
     __tablename__ = "host_scans"
     __table_args__ = (
         CheckConstraint(
-            "status in ('collected','success','partial','failed','collect_failed')", name="host_scans_status_check"
+            "status in ('collected','success','partial','failed','collect_failed','inventory')", name="host_scans_status_check"
         ),
         Index("ix_host_scans_host", "host_id", "id"),
     )
@@ -896,7 +907,7 @@ class HostScan(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     host_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
-    raw_output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    gate_reason: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
     raw_bytes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     package_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -959,6 +970,91 @@ class HostFinding(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class CollectionJob(Base):
+    """A1: orchestrator yazar, executor OKUR (kisitli DB rolu: yalniz durum kolonlarini gunceller).
+    Baglanti bilgisi `hosts`'un KOPYASIdir: executor `hosts` tablosuna erisemez."""
+
+    __tablename__ = "collection_jobs"
+    __table_args__ = (
+        CheckConstraint("status in ('pending','running','done','failed','cancelled')", name="collection_jobs_status_check"),
+        Index("uq_collection_jobs_active_host", "host_id", unique=True, postgresql_where=text("status in ('pending','running')")),
+        Index("ix_collection_jobs_status", "status", "not_before"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    host_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="pending", server_default="pending")
+    reason: Mapped[str] = mapped_column(String(12), nullable=False, default="scheduled", server_default="scheduled")
+    not_before: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    maintenance_window: Mapped[Optional[str]] = mapped_column(String(11), nullable=True)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False)
+    ssh_port: Mapped[int] = mapped_column(Integer, nullable=False)
+    ssh_user: Mapped[str] = mapped_column(String(64), nullable=False)
+    credential_ref: Mapped[str] = mapped_column(String(64), nullable=False)
+    host_key: Mapped[str] = mapped_column(Text, nullable=False)
+    environment: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+
+
+class RawCollection(Base):
+    """A1: executor'in yazdigi ham sonuc (GUVENILMEYEN bayt dizisi). Host kimligi `job_id` uzerinden
+    okunur; executor'in beyan ettigi baska kimlik yoktur. Islenince `payload` NULL'lanir."""
+
+    __tablename__ = "raw_collections"
+    __table_args__ = (
+        CheckConstraint("payload IS NULL OR octet_length(payload) <= 10485760", name="raw_collections_payload_size_check"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(BigInteger, nullable=False, unique=True)
+    outcome: Mapped[str] = mapped_column(String(40), nullable=False)  # 'ok' | hata kodu
+    executed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # toplayici calismis olabilir mi
+    payload: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    payload_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    detail: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ImageInstance(Base):
+    """A1: hostta CALISAN container -> imaj eslesmesi, anahtar (host, container adi). Container env/mount/
+    komut/label/port/ag bilgisi TOPLANMAZ. `origin`: registry manifestiyle dogrulama sonucu
+    (core/image_origin.py); `RepoDigests` tek basina registry kaniti DEGILDIR."""
+
+    __tablename__ = "image_instances"
+    __table_args__ = (
+        UniqueConstraint("host_id", "container_name", name="uq_image_instances_host_container"),
+        Index("ix_image_instances_digest", "platform_digest"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    host_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    container_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    runtime: Mapped[str] = mapped_column(String(10), nullable=False)
+    image_ref: Mapped[str] = mapped_column(String(500), nullable=False)
+    image_id: Mapped[str] = mapped_column(String(80), nullable=False)  # 'sha256:<hex>'
+    digest_hint: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    repo_digests: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    image_created: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    os: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    arch: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    origin: Mapped[str] = mapped_column(String(30), nullable=False, default="pending", server_default="pending")
+    registry_repo: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    index_digest: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    platform_digest: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    config_digest: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    size_bytes: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)  # manifest katman toplami (sikistirilmis)
+    origin_checked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    running: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class HostFindingEvent(Base):

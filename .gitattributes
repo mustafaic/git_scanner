@@ -1,0 +1,5 @@
+# Linux hedeflerine kopyalanan betik ve yapilandirmalar HER ZAMAN LF (CRLF `sh` ve checksum'u bozar).
+*.sh text eol=lf
+deploy/host-collector/** text eol=lf
+deploy/proxy/** text eol=lf
+tests/fixtures/host_collector/** text eol=lf

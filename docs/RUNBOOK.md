@@ -210,7 +210,7 @@ loglarında ilgili döngünün hata satırına bakın.
 **Varsayılan KAPALI.** Açmak için (`deploy/.env`):
 ```
 IMAGE_SCAN_ENABLED=true
-IMAGE_REGISTRY_ALLOWLIST=docker.io,registry.sirket.local   # YALNIZ bağlanılacak registry'ler
+IMAGE_REGISTRY_ALLOWLIST=registry.sirket.local             # YALNIZ bağlanılacak registry'ler; boş = hiçbiri
 IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry     # kurum registry'si için (aşağıya bakın)
 ```
 1. **Yedek al:** `docker compose run --rm backup` (migration 0011 yalnız yeni tablo/sütun ekler; geri alma `alembic downgrade 0010` denendi).
@@ -240,37 +240,90 @@ IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry     # kurum registry'si i
 | Bulgular kapanmıyor | Trivy DB yayın yaşı > 72 sa (Overview "Tarama sağlığı") veya sanity gate (`images.last_error`: `trivy_db_stale`, `empty_results_for_nonempty_inventory`, `os_family_changed`) |
 | `insufficient_disk` | `image_store`/`trivy_db` volume'larında yer aç (`IMAGE_MIN_FREE_BYTES`) |
 | Trivy DB inmiyor | `advisory_mirror_syncs` (source=`trivy-db`) hata alanı; başarısızlıkta en az 1 saat ara ile yeniden denenir |
-## 13. Sunucu OS CVE taraması (V3-3)
+## 13. Sunucu envanteri ve OS CVE taraması (V3-3 + A1)
 
-**Varsayılan KAPALI.** Açmadan ÖNCE (zorunlu): (1) SOC/altyapı ekibine bildirim, (2) scanner (executor) çıkış IP'sinin hedef hostlarda ve ağda allowlist'e
-alınması, (3) YAZILI ONAY. Hedef taraf kurulumu: `deploy/host-collector/INSTALL.md`.
+**Varsayılan KAPALI.** Açmadan ÖNCE (zorunlu): (1) SOC/altyapı ekibine bildirim, (2) executor çıkış IP'sinin
+hedeflerde fail2ban/EDR ve ağ allowlist'ine alınması, (3) YAZILI ONAY. Hedefte yapılan değişikliklerin tam
+listesi ve geri alma: `deploy/host-collector/INSTALL.md`.
 
-1. **Yedek:** `docker compose run --rm backup` (migration 0012 yalnız ek tablo/sütun; `alembic downgrade 0011` denendi).
-2. **Anahtar üret (prod ve nonprod AYRI):**
+İlk açılış **kuru envanter** modundadır (`HOST_DRY_INVENTORY=true`): paket ve çalışan imaj listesi toplanır;
+zafiyet eşleştirmesi, bulgu ve imaj çekimi yoktur.
+
+### 13.1 Scanner tarafı
+
+1. **Yedek:** `docker compose -f deploy/docker-compose.yml run --rm backup`.
+2. **Anahtarlar ve executor DB parolası** (`deploy/executor-secrets/README.md`): prod ve nonprod AYRI anahtar,
+   `db/password` (≥16 karakter), sahip 10002, mod 0400. Eski kurulumda `deploy/secrets/ssh-keys/` altındaki
+   anahtarları taşıyın (o dizini `app`/`orchestrator` de görüyordu → **anahtarları yenileyin**).
+3. **ssh-gate izin listesi:** git dışında bir dizine `targets.txt` (hedef IP/CIDR) ve `ports.txt` yazın,
+   `.env`: `SSH_GATE_ALLOW_DIR=/etc/secscan/ssh-gate`. Boş liste her şeyi reddeder (`target_not_allowed`).
+4. **Güvenlik duvarı (ikinci katman):** Docker host'tan dışarı yalnız hedef IP:SSH portlarına izin verin.
+   `ssh-gate` ağı için örnek (alt ağı `docker network inspect <proje>_ssh-egress` ile alın):
    ```
-   ssh-keygen -t ed25519 -N '' -C scanner@platform -f deploy/secrets/ssh-keys/prod-web
-   ssh-keygen -t ed25519 -N '' -C scanner@platform -f deploy/secrets/ssh-keys/nonprod-web
-   chown 10002 deploy/secrets/ssh-keys/*; chmod 0400 deploy/secrets/ssh-keys/*
+   iptables -I DOCKER-USER -s <ssh-egress-altagi> -j DROP
+   iptables -I DOCKER-USER -s <ssh-egress-altagi> -d <hedef-cidr> -p tcp --dport 22 -j RETURN
    ```
-   Genel anahtarı (`*.pub`) hedeflerin `authorized_keys` satırına koyun (INSTALL.md §3). Özel anahtar YALNIZ bu dizinde, yalnız `executor` servisine mount edilir.
-3. **Güvenlik duvarı:** executor çıkışını yalnız hedef host IP:SSH port'larına izin verecek şekilde kısıtlayın (Docker bunu yapamaz).
-4. `.env`: `HOST_SCAN_ENABLED=true`; `docker compose up -d --build` (executor servisi + orchestrator host döngüsü + Trivy DB mirror başlar).
-5. Panel → *Altyapı → Sunucular → + Sunucu ekle*: ad, IP, port, kullanıcı (root olamaz), ortam, anahtar referansı (`prod-…`/`nonprod-…`), host anahtarı + **beklenen parmak izi**.
-6. *Şimdi tara* → ~1 dk içinde executor toplar; orchestrator ≤10 dk içinde işler (Sunucular listesinde OS/EOL, bulgular).
-7. **Kill-switch:** *Sunucular* sayfası → "Tüm sunucu taramalarını durdur" (anında; yeniden başlatma da oradan). Her SSH eylemi *Audit Log*'da (`host_ssh_collect_*`).
+   Bu kurallar bu çalışmada **denenmedi**; uyguladıktan sonra 13.3'teki testi çalıştırın.
+5. `.env`: `HOST_SCAN_ENABLED=true`; `docker compose -f deploy/docker-compose.yml up -d --build`.
+   `migrate` logunda `secscan_executor rolu hazir (login)` görülmeli.
+6. Panel → *Altyapı → Sunucular → + Sunucu ekle*: ad, IP, SSH portu, kullanıcı (`secscanner`), ortam, anahtar
+   referansı, host anahtarı + beklenen parmak izi, isteğe bağlı bakım penceresi (UTC).
+7. Toplama: orchestrator ≤2 dk içinde zamanlar (zamanlanmış işlerde 0–15 dk jitter; *Şimdi tara* jittersiz),
+   executor toplar. Sunucu başına **24 saatte en fazla 1 toplama** (`HOST_MIN_COLLECT_INTERVAL_HOURS`).
+8. **Rapor:** `docker compose -f deploy/docker-compose.yml run --rm orchestrator python tools/inventory_report.py > docs/INVENTORY_REPORT.md`
+   (git'e eklenmez; paylaşım için `--anonymize`).
+9. **Kill-switch:** *Sunucular* → "Tüm sunucu taramalarını durdur": yeni bağlantı kurulmaz, süren SSH oturumu
+   birkaç saniye içinde kesilir. Hostta başlamış komut kendi zaman aşımına (≤60 sn) kadar sürebilir.
 
-**Lab'da kendi testin için**
-- Debian/Ubuntu/RHEL VM'lerine INSTALL.md ile kur → ekle → bulgular; aynı VM'de Docker imajı çekip (imaj hattı) sonuçları karşılaştır.
-- Yanlış host anahtarı gir → `HOST ANAHTARI UYUŞMUYOR`; farklı ortam anahtarı gir → kayıt reddedilir; kill-switch → yeni SSH yok.
-- Eski kernel paketi olan host: "yok sayılan eski kernel paketi" sayısı taramada görünür. 3. parti repo (docker-ce vb.): Coverage → "3. parti paketler (NOT_ASSESSED)".
-- RHEL VM'de **doğruluk ölçümü** (ASSUMPTIONS #30): bulgu sayısını Vuls/OpenSCAP çıktısıyla karşılaştırıp sonucu bana ilet.
+### 13.2 İlk gerçek sunucu (pilot, düşük riskli tek host)
+
+Toplamadan önce, sırasında ve sonra hostta `uptime` ve `iostat -c 5 3` (varsa) çıktısını kaydedin; panelde
+sunucu detayındaki süre ile birlikte `docs/IMPACT_REPORT.md`'ye yazılacak (A5). Sonra raporu gönderin: kota ve
+kapsam kararı buna göre verilecek.
+
+### 13.3 Doğrulama testleri
+
+```
+docker compose -f deploy/docker-compose.yml exec executor python -c "import socket; socket.create_connection(('example.com',443),5)"
+```
+Beklenen: **hata** (executor'ın internete rotası yok). İzinli listede olmayan bir IP ile sunucu ekleyin →
+`target_not_allowed`. Yanlış host anahtarı → `host_key_mismatch`. Kill-switch açıkken *Şimdi tara* → SSH yok.
+
+### 13.4 Tarama moduna geçiş
+
+`HOST_DRY_INVENTORY=false` → Trivy DB mirror'ı başlar, saklanan envanterler SSH'siz eşleştirilir. RHEL
+doğruluğu gerçek RHEL'de ölçülmedi: RHEL kapısı A3'te eklenecek; **o zamana kadar tarama moduna geçmeyin**.
+
+### 13.5 Sorun giderme
 
 | Belirti | Neden / çözüm |
 |---|---|
-| `credential_missing` | `deploy/secrets/ssh-keys/<credential_ref>` yok / okunamıyor (sahibi 10002, mod 0400) |
-| `auth_failed` | `authorized_keys` satırı yok/`from=` scanner IP'sini kapsamıyor/hesap kilitli; günde 1 yeniden dener ("Şimdi tara" bekletmeyi sıfırlar) |
-| `host_key_mismatch` | Host anahtarı değişti (yeniden kurulum) VEYA MITM: parmak izini sunucu konsolundan doğrula, sonra sil + yeniden ekle |
-| `connect_failed`/`timeout` | Güvenlik duvarı/port/yönlendirme; saatte 1 dener |
-| PARTIAL (`package_count_out_of_range`, `os_family_changed`, `trivy_db_stale`) | Bulgular KAPATILMADI; sonraki normal tarama düzeltir; DB yaşı için Overview |
-| `os_unsupported` | Yalnız Debian/Ubuntu/RHEL desteklenir |
-| Boş envanter | Hardened hostta paket DB okunamıyor olabilir (ASSUMPTIONS #29) |
+| Hiç toplama yok | `HOST_SCAN_ENABLED`; executor logu; `migrate` logunda rol `login` mi; kill-switch; bakım penceresi |
+| `credential_missing` | `deploy/executor-secrets/ssh-keys/<credential_ref>` yok / okunamıyor (sahibi 10002, mod 0400) |
+| `target_not_allowed` | IP/port `SSH_GATE_ALLOW_DIR` listesinde değil (değişiklikten sonra `restart ssh-gate`) |
+| `auth_failed` | `authorized_keys` yok ya da `from=` executor çıkış IP'sini kapsamıyor; otomatik deneme günde 1 |
+| `host_key_mismatch` | Host anahtarı değişti VEYA MITM: parmak izini sunucu konsolundan doğrula, sil + yeniden ekle |
+| `connect_failed` / `timeout` | Güvenlik duvarı/port/yönlendirme; bağlanılamadıysa saatte 1 dener |
+| `remote_command_failed` | Toplayıcı hata kodu döndü; hostta `secscanner` olarak elle çalıştırıp bakın |
+| `package_query_failed:124` | Paket sorgusu zaman aşımı (kilit/yük); hiçbir bulgu kapanmaz, sonraki turda denenir |
+| PARTIAL (`package_count_out_of_range`, `os_family_changed`) | Taban değişmedi. Beklenen değişiklikse sunucu sayfasında "Envanteri taban olarak kabul et" |
+| İmaj envanteri `no_docker_access` | `--with-image-inventory` kurulmadı ya da sudo reddediyor |
+| Container `registry_not_allowed` / `local_build` | `IMAGE_REGISTRY_ALLOWLIST`; yerel üretilen imaj registry'de doğrulanamaz |
+| Kurum registry'si özel CA kullanıyor (`pending`) | Orchestrator'a sistem CA'larını da içeren paketi mount edip `SSL_CERT_FILE` verin |
+| `os_unsupported` | Eşleştirme yalnız Debian/Ubuntu/RHEL; diğerlerinde yalnız envanter |
+
+Restore sonrası `docker compose -f deploy/docker-compose.yml run --rm migrate` çalıştırın (yedek GRANT taşımaz).
+
+## 14. Egress kısıtlaması (önerilen üretim kurulumu)
+
+```
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.egress.yml up -d --build
+```
+- Orchestrator internetsiz ağda kalır; dışarı yalnız `egress-proxy` üzerinden, `deploy/proxy/egress-allow/domains.txt`
+  (ya da `EGRESS_ALLOW_DIR`) listesine :443.
+- Kurum registry'si / GHES / Teams webhook alan adlarını kendi listenize ekleyin (portu 443 olmayan registry için
+  `egress.conf`'ta port satırı gerekir).
+- **SMTP e-posta bu katmanda çalışmaz** (HTTP proxy SMTP taşımaz): e-posta kullanıyorsanız katmanı eklemeden
+  önce Teams'e geçin ya da bu katmanı kullanmayın.
+- Orchestrator 8080 portu host'a yayınlanmaz. `app` ve `watchdog` bu katmanın dışındadır.
+- Engellenen istekler: `docker compose logs egress-proxy | grep TCP_DENIED`.

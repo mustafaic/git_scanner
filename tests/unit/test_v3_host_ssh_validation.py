@@ -1,6 +1,7 @@
 """V3-3 S1/S2/S7: sunucu girdi dogrulamasi + executor SSH katmani (sahte ssh ikilisiyle). Gercek sshd'ye karsi
 E2E: docs/VERIFIED_FACTS.md V3-3 satirlari."""
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -8,12 +9,17 @@ import os
 import stat
 import struct
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
 
 from core.host_validation import host_key_fingerprint, parse_host_key, validate_host_input
 from executor import ssh as ex
+
+
+def _collect(*args, **kwargs):
+    return asyncio.run(ex.collect(*args, **kwargs))
 
 
 def _key(key_type="ssh-ed25519", payload=b"x" * 32):
@@ -113,6 +119,20 @@ def test_stderr_classification(stderr, code):
     assert ex.classify_stderr(stderr) == code
 
 
+def test_proxy_denial_is_classified_as_target_not_allowed():
+    stderr = 'nc: Proxy error: "HTTP/1.1 403 Forbidden"\nConnection closed by UNKNOWN port 65535'
+    assert ex.classify_stderr(stderr) == ex.ERR_TARGET and ex.ERR_TARGET in ex.PERMANENT_ERRORS
+
+
+def test_proxy_command_is_added_only_for_a_valid_proxy():
+    args = ex.build_ssh_args(_target(), "/tmp/k", "/tmp/kh", 90, proxy="ssh-gate:3128")
+    assert "ProxyCommand=nc -X connect -x ssh-gate:3128 %h %p" in args and args[-1] == "scanner@10.1.2.3"
+    assert not any(a.startswith("ProxyCommand") for a in ex.build_ssh_args(_target(), "/tmp/k", "/tmp/kh", 90))
+    for bad in ("ssh-gate:3128; id", "$(id):1", "host", "a b:1", "-oFoo:1"):
+        with pytest.raises(ValueError):
+            ex.build_ssh_args(_target(), "/tmp/k", "/tmp/kh", 90, proxy=bad)
+
+
 @pytest.mark.parametrize(
     "kw,code",
     [
@@ -122,12 +142,12 @@ def test_stderr_classification(stderr, code):
     ],
 )
 def test_executor_refuses_bad_or_mismatched_records_without_touching_keys(tmp_path, kw, code):
-    r = ex.collect(_target(**kw), str(tmp_path), 5, ssh_binary="/nonexistent/ssh")
-    assert not r.ok and r.error == code
+    r = _collect(_target(**kw), str(tmp_path), 5, ssh_binary="/nonexistent/ssh")
+    assert not r.ok and r.error == code and r.executed is False
 
 
 def test_missing_key_file_is_reported(tmp_path):
-    r = ex.collect(_target(), str(tmp_path), 5, ssh_binary="/nonexistent/ssh")
+    r = _collect(_target(), str(tmp_path), 5, ssh_binary="/nonexistent/ssh")
     assert r.error == ex.ERR_NO_KEY
 
 
@@ -157,34 +177,78 @@ def test_collect_success_passes_pinned_known_hosts_and_0600_key_then_wipes(tmp_p
         sys.stdout.write("SCANNER-COLLECT 1\\n[end]\\n")
     """)
     secret_env = os.environ.setdefault("DATABASE_URL", "postgresql://secret")
-    r = ex.collect(_target(), _keydir(tmp_path), 10, ssh_binary=ssh)
-    assert r.ok and r.stdout.startswith(b"SCANNER-COLLECT 1")
+    r = _collect(_target(), _keydir(tmp_path), 10, ssh_binary=ssh)
+    assert r.ok and r.executed and r.stdout.startswith(b"SCANNER-COLLECT 1")
     seen = json.loads(log.read_text())
     assert seen["mode"] == "0o600" and seen["kh"] == f"10.1.2.3 {GOOD_KEY}\n" and seen["key"] == "PRIVATE-KEY-MATERIAL"
     assert not Path(seen["keypath"]).exists()  # gecici dizin temizlendi
     assert "DATABASE_URL" not in seen["env_keys"] and secret_env  # uygulama sirlari ssh'e SIZMAZ
 
 
+def test_nul_bytes_are_returned_verbatim_for_the_orchestrator_to_reject(tmp_path):
+    ssh = _fake_ssh(tmp_path, "import sys; sys.stdout.buffer.write(b'SCANNER-COLLECT 2\\n\\x00\\xff\\n')")
+    r = _collect(_target(), _keydir(tmp_path), 10, ssh_binary=ssh)
+    assert r.ok and r.stdout == b"SCANNER-COLLECT 2\n\x00\xff\n"
+
+
 @pytest.mark.parametrize(
-    "body,code",
+    "body,code,executed",
     [
-        ("import sys; sys.stderr.write('Host key verification failed.'); sys.exit(255)", ex.ERR_HOST_KEY),
-        ("import sys; sys.stderr.write('Permission denied (publickey).'); sys.exit(255)", ex.ERR_AUTH),
-        ("import sys; sys.stderr.write('Connection refused'); sys.exit(255)", ex.ERR_CONNECT),
-        ("import sys; sys.exit(0)", ex.ERR_EMPTY),
-        ("import sys; sys.stdout.write('x' * (10 * 1024 * 1024))", ex.ERR_OVERSIZE),
+        ("import sys; sys.stderr.write('Host key verification failed.'); sys.exit(255)", ex.ERR_HOST_KEY, False),
+        ("import sys; sys.stderr.write('Permission denied (publickey).'); sys.exit(255)", ex.ERR_AUTH, False),
+        ("import sys; sys.stderr.write('Connection refused'); sys.exit(255)", ex.ERR_CONNECT, False),
+        ("import sys; sys.stdout.write('partial'); sys.stderr.write('Connection reset'); sys.exit(255)", ex.ERR_CONNECT, True),
+        ("import sys; sys.exit(3)", ex.ERR_REMOTE, True),
+        ("import sys; sys.exit(0)", ex.ERR_EMPTY, True),
+        ("import sys; sys.stdout.write('x' * (10 * 1024 * 1024))", ex.ERR_OVERSIZE, True),
+        ("import sys; sys.stderr.write('e' * (20 * 1024 * 1024)); sys.exit(255)", ex.ERR_CONNECT, False),
     ],
 )
-def test_collect_failure_modes(tmp_path, body, code):
-    r = ex.collect(_target(), _keydir(tmp_path), 20, ssh_binary=_fake_ssh(tmp_path, body))
-    assert not r.ok and r.error == code
+def test_collect_failure_modes(tmp_path, body, code, executed):
+    r = _collect(_target(), _keydir(tmp_path), 20, ssh_binary=_fake_ssh(tmp_path, body))
+    assert not r.ok and r.error == code and r.executed is executed and r.stdout == b"" and len(r.detail) <= 200
 
 
-def test_collect_timeout(tmp_path):
-    r = ex.collect(_target(), _keydir(tmp_path), 1, ssh_binary=_fake_ssh(tmp_path, "import time; time.sleep(30)"))
-    assert r.error == ex.ERR_TIMEOUT
+def test_oversized_output_is_cut_off_without_buffering_it(tmp_path):
+    """Onceki hata: 300 MB cikti once TAMAMEN bellege aliniyordu (+600 MB RSS)."""
+    import resource
+
+    fake = tmp_path / "ssh"
+    fake.write_text("#!/bin/sh\nhead -c 314572800 /dev/zero\n")
+    fake.chmod(0o755)
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    r = _collect(_target(), _keydir(tmp_path), 60, ssh_binary=str(fake))
+    grown_mb = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) / 1024
+    assert r.error == ex.ERR_OVERSIZE and grown_mb < 80, grown_mb
+
+
+def test_collect_timeout_terminates_ssh_and_its_children(tmp_path):
+    marker = tmp_path / "still-alive"
+    fake = tmp_path / "ssh"
+    fake.write_text(f"#!/bin/sh\n(sleep 4; touch {marker}) &\nsleep 30\n")
+    fake.chmod(0o755)
+    started = time.monotonic()
+    r = _collect(_target(), _keydir(tmp_path), 1, ssh_binary=str(fake))
+    assert r.error == ex.ERR_TIMEOUT and r.executed is True and time.monotonic() - started < 8
+    time.sleep(4.5)
+    assert not marker.exists(), "surec grubu sonlandirilmali (yetim ProxyCommand kalmamali)"
+
+
+def test_kill_switch_event_interrupts_a_running_session(tmp_path):
+    async def scenario():
+        stop = asyncio.Event()
+        task = asyncio.ensure_future(ex.collect(
+            _target(), _keydir(tmp_path), 60, ssh_binary=_fake_ssh(tmp_path, "import time; time.sleep(30)"), stop=stop))
+        await asyncio.sleep(0.5)
+        stop.set()
+        return await asyncio.wait_for(task, 10)
+
+    r = asyncio.run(scenario())
+    assert not r.ok and r.error == ex.ERR_KILLED and r.executed is True
 
 
 def test_permanent_errors_set():
     assert ex.ERR_HOST_KEY in ex.PERMANENT_ERRORS and ex.ERR_AUTH in ex.PERMANENT_ERRORS
     assert ex.ERR_TIMEOUT not in ex.PERMANENT_ERRORS and ex.ERR_CONNECT not in ex.PERMANENT_ERRORS
+
+

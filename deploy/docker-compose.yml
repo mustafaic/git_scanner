@@ -1,9 +1,8 @@
-# Asama 2 iskeleti (+ Asama 1 servisleri). Tam mimari (proxy, egress-proxy,
-# backup, webhook-receiver) Asama 3/5'te eklenecek (master_prompt.md 3.4, 7).
-# Bilinen, belgelenmis sinirlama: orchestrator burada DOGRUDAN internete
-# cikar (egress-proxy henuz yok, bu Asama 3+ kapsami); GitHub App kimligi
-# konfigure edilmezse discovery/sync devre disi kalir ve servis sadece
-# iskelet/healthcheck modunda calisir.
+# Asama 2 iskeleti (+ Asama 1 servisleri). Bu dosyada orchestrator DOGRUDAN
+# internete cikar; cikisi allowlist'li proxy'ye zorlamak icin
+# docker-compose.egress.yml katmanini ekleyin (docs/RUNBOOK.md 14).
+# GitHub App kimligi konfigure edilmezse discovery/sync devre disi kalir ve
+# servis sadece iskelet/healthcheck modunda calisir.
 #
 # worker <-> orchestrator ILETISIMI DOSYA TABANLI (paylasilan `staging`
 # volume'u uzerinden, master_prompt.md 3.4) -- aralarinda hicbir ag baglantisi
@@ -25,15 +24,18 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    networks: [backend]
+    networks: [backend, executor-db]
 
   migrate:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
-    command: ["alembic", "upgrade", "head"]
+    # Sema + executor'in kisitli DB rolu (parola dosyasi yoksa rol NOLOGIN kalir).
+    command: ["sh", "-c", "alembic upgrade head && python tools/provision_db_roles.py"]
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres:5432/${POSTGRES_DB:-scanner}
+    volumes:
+      - ./executor-secrets/db:/run/executor-db:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -127,7 +129,8 @@ services:
       ADVISORY_MAX_AGE_SECONDS: ${ADVISORY_MAX_AGE_SECONDS:-172800}
       # V3-2 imaj CVE taramasi (VARSAYILAN KAPALI). Bkz. docs/RUNBOOK.md 12.
       IMAGE_SCAN_ENABLED: ${IMAGE_SCAN_ENABLED:-false}
-      IMAGE_REGISTRY_ALLOWLIST: ${IMAGE_REGISTRY_ALLOWLIST:-docker.io}
+      # BOS = hicbir registry'ye baglanilmaz. Kurum ici registry alan adini ops yazar.
+      IMAGE_REGISTRY_ALLOWLIST: ${IMAGE_REGISTRY_ALLOWLIST:-}
       IMAGE_REGISTRY_DOCKER_CONFIG_DIR: ${IMAGE_REGISTRY_DOCKER_CONFIG_DIR:-}
       IMAGE_PLATFORM: ${IMAGE_PLATFORM:-linux/amd64}
       IMAGE_MAX_COMPRESSED_BYTES: ${IMAGE_MAX_COMPRESSED_BYTES:-1610612736}
@@ -141,7 +144,15 @@ services:
       TRIVY_DB_MAX_AGE_SECONDS: ${TRIVY_DB_MAX_AGE_SECONDS:-259200}
       # V3-3 sunucu OS CVE taramasi (VARSAYILAN KAPALI). Bkz. docs/RUNBOOK.md 13.
       HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
-      HOST_CYCLE_INTERVAL_MINUTES: ${HOST_CYCLE_INTERVAL_MINUTES:-10}
+      # A1: kuru envanter (VARSAYILAN true): yalniz envanter; eslestirme/bulgu/imaj cekimi yok.
+      HOST_DRY_INVENTORY: ${HOST_DRY_INVENTORY:-true}
+      HOST_MIN_COLLECT_INTERVAL_HOURS: ${HOST_MIN_COLLECT_INTERVAL_HOURS:-24}
+      HOST_JITTER_SECONDS: ${HOST_JITTER_SECONDS:-900}
+      HOST_PACKAGE_MIN_RATIO: ${HOST_PACKAGE_MIN_RATIO:-0.5}
+      HOST_PACKAGE_MAX_RATIO: ${HOST_PACKAGE_MAX_RATIO:-2.0}
+      HOST_IMAGE_CHECKS_PER_CYCLE: ${HOST_IMAGE_CHECKS_PER_CYCLE:-100}
+      EXECUTOR_SSH_TIMEOUT_SECONDS: ${EXECUTOR_SSH_TIMEOUT_SECONDS:-90}
+      HOST_CYCLE_INTERVAL_MINUTES: ${HOST_CYCLE_INTERVAL_MINUTES:-2}
       HOST_MATCH_INTERVAL_HOURS: ${HOST_MATCH_INTERVAL_HOURS:-6}
       HOST_SBOM_KEEP_SCANS: ${HOST_SBOM_KEEP_SCANS:-3}
       # Teams webhook bildirimleri (docs/THREAT_MODEL.md 9): URL'nin kendisi
@@ -195,25 +206,29 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
 
-  # executor (V3-3): SSH ozel anahtarlarinin yasadigi TEK servis. Worker'a is vermez, ciktiyi yorumlamaz;
-  # ham toplayici ciktisini DB'ye yazar. Ag: yalniz `backend` (DB) + hedef host SSH portlari -- hedef port
-  # kisitlamasi docker'la YAPILAMAZ: kurum guvenlik duvarinda executor cikis IP'sinden yalniz hedef
-  # hostlarin SSH portuna izin verin (docs/RUNBOOK.md 13). Anahtarlar salt-okunur mount, rootfs salt-okunur.
+  # executor (V3-3 + A1): SSH ozel anahtarlarinin yasadigi TEK servis. Ciktiyi yorumlamaz.
+  # Ag: YALNIZ internetsiz iki ag -- `executor-db` (Postgres, kisitli `secscan_executor` rolu) ve
+  # `executor-gate` (ssh-gate). Disari tek yol ssh-gate'in izinli IP/port listesidir. Ek olarak kurum
+  # guvenlik duvarinda da kisitlayin (docs/RUNBOOK.md 13). Anahtarlar salt-okunur mount, rootfs salt-okunur.
   executor:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.executor
     environment:
       SERVICE_NAME: executor
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres:5432/${POSTGRES_DB:-scanner}
+      DATABASE_URL: postgresql+psycopg://secscan_executor@postgres:5432/${POSTGRES_DB:-scanner}
+      EXECUTOR_DB_PASSWORD_FILE: /run/executor-db/password
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
       EXECUTOR_KEY_DIR: /run/ssh-keys
+      EXECUTOR_SSH_PROXY: ssh-gate:3128
       EXECUTOR_MAX_CONCURRENCY: ${EXECUTOR_MAX_CONCURRENCY:-2}
-      EXECUTOR_POLL_SECONDS: ${EXECUTOR_POLL_SECONDS:-30}
+      EXECUTOR_POLL_SECONDS: ${EXECUTOR_POLL_SECONDS:-15}
       EXECUTOR_SSH_TIMEOUT_SECONDS: ${EXECUTOR_SSH_TIMEOUT_SECONDS:-90}
+      EXECUTOR_MAX_OUTPUT_BYTES: ${EXECUTOR_MAX_OUTPUT_BYTES:-9437184}
     volumes:
-      - ./secrets/ssh-keys:/run/ssh-keys:ro
+      - ./executor-secrets/ssh-keys:/run/ssh-keys:ro
+      - ./executor-secrets/db:/run/executor-db:ro
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -222,8 +237,28 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      ssh-gate:
+        condition: service_started
     restart: unless-stopped
-    networks: [backend]
+    networks: [executor-db, executor-gate]
+
+  # ssh-gate: yalniz izinli hedef IP/CIDR + porta CONNECT (deploy/proxy/ssh-gate.conf). Varsayilan
+  # liste BOS = her sey reddedilir. Ops: SSH_GATE_ALLOW_DIR=<targets.txt + ports.txt dizini>.
+  ssh-gate:
+    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    entrypoint: ["squid"]
+    command: ["-N", "-f", "/etc/squid/gate.conf"]
+    user: "13:13"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - ./proxy/ssh-gate.conf:/etc/squid/gate.conf:ro
+      - ${SSH_GATE_ALLOW_DIR:-./proxy/ssh-gate-allow}:/etc/squid/gate:ro
+    restart: unless-stopped
+    networks: [executor-gate, ssh-egress]
 
   app:
     build:
@@ -246,6 +281,10 @@ services:
       # bkz. orchestrator servisindeki ayni degiskenin yorumu -- app burada
       # SIFRELER (form submit), orchestrator cozup kullanir.
       REPO_TOKEN_ENCRYPTION_KEY_PATH: ${REPO_TOKEN_ENCRYPTION_KEY_PATH:-/run/secrets/repo_token_encryption_key}
+      # Sunucu sayfalari: mod rozeti ve gunluk toplama limiti mesaji (orchestrator ile AYNI degerler).
+      HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
+      HOST_DRY_INVENTORY: ${HOST_DRY_INVENTORY:-true}
+      HOST_MIN_COLLECT_INTERVAL_HOURS: ${HOST_MIN_COLLECT_INTERVAL_HOURS:-24}
     volumes:
       - ./secrets:/run/secrets:ro
     depends_on:
@@ -332,3 +371,8 @@ volumes:
 
 networks:
   backend:
+  executor-db:
+    internal: true
+  executor-gate:
+    internal: true
+  ssh-egress:

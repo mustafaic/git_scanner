@@ -80,7 +80,8 @@ GOOD_PKG = "[packages-dpkg]\nbash\t5.2-1\tamd64\tbash\t5.2-1\tii \tDebian <a@deb
     [
         (b"", "bad_header"),
         (b"HELLO\n", "bad_header"),
-        (b"SCANNER-COLLECT 2\n[end]\n", "bad_header"),
+        (b"SCANNER-COLLECT 3\n[end]\n", "bad_header"),
+        (b"SCANNER-COLLECT 2\n[end]\n", "missing_section"),
         (_hdr(GOOD_PKG)[:-6], "truncated_no_end"),  # [end] kesilmis
         (_hdr(GOOD_PKG) + b"extra\n", "data_after_end"),
         (_hdr(GOOD_PKG).replace(b"[kernel]", b"[evil]"), "bad_section"),

@@ -26,7 +26,9 @@ if DATABASE_URL:
     from app.main import app
     from core import auth
     from core.host_validation import parse_host_key
-    from core.models import AuditLog, Host, HostFinding, HostScan, Setting, SystemHeartbeat, User
+    from core.models import (
+        AuditLog, CollectionJob, Host, HostFinding, HostScan, ImageInstance, RawCollection, Setting, SystemHeartbeat, User,
+    )
     from core.settings_store import HOST_KILL_SWITCH_KEY
 
 PASSWORD = "Str0ng!Passw0rd#2026"
@@ -49,7 +51,8 @@ def engine():
 @pytest.fixture(autouse=True)
 def _clean(engine):
     with engine.begin() as conn:
-        for t in ("host_finding_events", "host_findings", "host_scans", "hosts", "findings", "image_findings", "api_tokens", "audit_log",
+        for t in ("host_finding_events", "host_findings", "host_scans", "raw_collections", "collection_jobs", "image_instances",
+                  "hosts", "findings", "image_findings", "api_tokens", "audit_log",
                   "sessions", "users", "repositories", "scan_runs", "advisory_mirror_syncs", "repo_owners", "system_heartbeats", "settings"):
             conn.execute(text(f"DELETE FROM {t}"))
     yield
@@ -198,14 +201,114 @@ def test_toggle_scan_now_delete_are_audited_and_delete_cascades(engine):
     S = sessionmaker(bind=engine, future=True)
     with S() as s:
         h = s.get(Host, hid)
-        assert h.enabled is False and h.last_collect_at is None
+        assert h.enabled is False and h.collect_requested_at is not None
+        job = CollectionJob(host_id=hid, hostname=h.hostname, ip=h.ip, ssh_port=22, ssh_user="scanner", credential_ref="prod-web",
+                            host_key=h.host_key, environment="prod", status="done")
+        s.add(job)
+        s.flush()
+        s.add(RawCollection(job_id=job.id, outcome="ok"))
+        s.add(ImageInstance(host_id=hid, container_name="web", runtime="docker", image_ref="nginx", image_id="sha256:" + "a" * 64))
+        s.commit()
     assert _post(c, f"/infra/servers/{hid}/delete").status_code == 303
     with S() as s:
         assert s.get(Host, hid) is None
-        assert s.execute(select(HostFinding)).scalars().all() == [] and s.execute(select(HostScan)).scalars().all() == []
+        for model in (HostFinding, HostScan, CollectionJob, RawCollection, ImageInstance):
+            assert s.execute(select(model)).scalars().all() == [], model.__name__
         actions = [a.action for a in s.execute(select(AuditLog).order_by(AuditLog.id)).scalars()]
         assert {"host_enabled_changed", "host_scan_requested", "host_deleted"} <= set(actions)
     assert c.get(f"/infra/servers/{hid}").status_code == 404
+
+
+def test_scan_now_respects_daily_limit_and_disable_cancels_pending_job(engine):
+    hid = _seed_host(engine)
+    S = sessionmaker(bind=engine, future=True)
+    with S() as s:
+        h = s.get(Host, hid)
+        h.last_executed_at = dt.datetime.now(dt.timezone.utc)
+        s.add(CollectionJob(host_id=hid, hostname=h.hostname, ip=h.ip, ssh_port=22, ssh_user="scanner", credential_ref="prod-web",
+                            host_key=h.host_key, environment="prod"))
+        s.commit()
+    c = _client(engine)
+    r = _post(c, f"/infra/servers/{hid}/scan-now")
+    assert r.headers["location"].endswith("notice=limit") and "Günlük toplama limiti" in c.get(r.headers["location"]).text
+    with S() as s:
+        assert s.get(Host, hid).collect_requested_at is None
+        audit = s.execute(select(AuditLog).where(AuditLog.action == "host_scan_requested")).scalar_one()
+        assert audit.detail["limited"] is True
+    _post(c, f"/infra/servers/{hid}/toggle")
+    with S() as s:
+        assert s.execute(select(CollectionJob.status)).scalar_one() == "cancelled"
+
+
+def _gated_scan(engine, hid):
+    S = sessionmaker(bind=engine, future=True)
+    with S() as s:
+        old = HostScan(host_id=hid, status="partial", package_count=10, gate_reason="package_count_out_of_range", details={})
+        s.add(old)
+        s.flush()
+        new = HostScan(host_id=hid, status="partial", package_count=11, gate_reason="package_count_out_of_range",
+                       details={"partial_reasons": ["package_count_out_of_range"]})
+        s.add(new)
+        s.commit()
+        return old.id, new.id
+
+
+def test_admin_accepts_only_the_latest_gated_inventory_with_audit(engine):
+    hid = _seed_host(engine)
+    old_id, new_id = _gated_scan(engine, hid)
+    c = _client(engine)
+    assert "Envanteri taban olarak kabul et" in c.get(f"/infra/servers/{hid}").text
+    assert _post(c, f"/infra/servers/{hid}/accept-inventory", {"scan_id": str(old_id)}).status_code == 409
+    assert _post(c, f"/infra/servers/{hid}/accept-inventory", {"scan_id": str(new_id)}).status_code == 303
+    assert _post(c, f"/infra/servers/{hid}/accept-inventory", {"scan_id": str(new_id)}).status_code == 409  # tekrar yok
+    S = sessionmaker(bind=engine, future=True)
+    with S() as s:
+        scan = s.get(HostScan, new_id)
+        assert scan.gate_reason is None and scan.status == "inventory" and scan.details["accepted_by"] == "admin1"
+        assert s.get(HostScan, old_id).gate_reason is not None
+        audit = s.execute(select(AuditLog).where(AuditLog.action == "host_inventory_accepted")).scalar_one()
+        assert audit.detail["gate_reason"] == "package_count_out_of_range"
+
+
+def test_viewer_and_missing_csrf_cannot_accept_inventory(engine):
+    hid = _seed_host(engine)
+    _, new_id = _gated_scan(engine, hid)
+    viewer = _client(engine, "viewer")
+    assert _post(viewer, f"/infra/servers/{hid}/accept-inventory", {"scan_id": str(new_id)}).status_code in (302, 303, 401, 403)
+    assert "Envanteri taban olarak kabul et" not in viewer.get(f"/infra/servers/{hid}").text
+    admin = _client(engine)
+    assert admin.post(f"/infra/servers/{hid}/accept-inventory", data={"scan_id": str(new_id)}, follow_redirects=False).status_code in (400, 403)
+    S = sessionmaker(bind=engine, future=True)
+    with S() as s:
+        assert s.get(HostScan, new_id).gate_reason == "package_count_out_of_range"
+
+
+def test_containers_eol_and_new_coverage_classes_are_shown_and_escaped(engine):
+    hid = _seed_host(engine)
+    S = sessionmaker(bind=engine, future=True)
+    with S() as s:
+        h = s.get(Host, hid)
+        h.collector_version, h.runtime, h.image_inventory_status, h.os_version_id = 1, "docker", "no_docker_access", "99.04"
+        s.add(ImageInstance(host_id=hid, container_name=XSS, runtime="docker", image_ref=XSS, image_id="sha256:" + "a" * 64,
+                            origin="registry_not_allowed", size_bytes=2097152))
+        s.commit()
+    c = _client(engine, "viewer")
+    detail = c.get(f"/infra/servers/{hid}").text
+    assert XSS not in detail and "registry_not_allowed" in detail and "2.0 MiB" in detail and "eski toplayıcı" in detail
+    assert "EOL_UNKNOWN" in c.get("/infra/servers").text or "EOL" in c.get("/infra/servers").text
+    cov = c.get("/coverage").text
+    for needle in ("EOL_UNKNOWN", "Eski toplayıcı sürümü — 1", "İmaj envanteri eksik/alınamadı (NOT_ASSESSED) — 1", "registry_not_allowed"):
+        assert needle in cov, needle
+
+
+def test_maintenance_window_is_validated_and_saved(engine):
+    c = _client(engine)
+    r = _post(c, "/infra/servers", _form(maintenance_window="25:00-01:00"))
+    assert r.status_code == 400 and "Bakım penceresi" in r.text
+    assert _post(c, "/infra/servers", _form(maintenance_window="22:00-04:00")).status_code == 303
+    S = sessionmaker(bind=engine, future=True)
+    with S() as s:
+        assert s.execute(select(Host.maintenance_window)).scalar_one() == "22:00-04:00"
 
 
 def test_kill_switch_toggle_banner_and_audit(engine):

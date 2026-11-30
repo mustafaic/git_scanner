@@ -161,3 +161,27 @@ Ortam: Docker Desktop 29.9.3, Linux konteynerler. Gerçek sunucu kullanılmadı.
 | A0-10 | Docker Hub anonim limit dokümanda 100/6 saat; `ratelimitpreview` yanıtında `100;w=3600` gözlendi (çelişki) | DOKÜMAN + GÖZLEM | https://docs.docker.com/docker-hub/usage/pulls/ |
 | A0-11 | Saklanan Trivy SBOM'undan yeniden eşleştirme 7 imajda doğrudan taramayla birebir | AMPİRİK | MATCHING_SPIKE A0-5 |
 | A0-12 | Compose'taki executor konteynerinden dış TCP 443 bağlantısı kurulabiliyor (ağ izolasyonu yok) | AMPİRİK | `example.com:443` |
+
+## A1 doğrulamaları — 2026-12-01
+
+Ortam: Docker Desktop 29.9.3; izole compose projesi (postgres, migrate, executor, ssh-gate, orchestrator),
+SSH hedefleri konteyner (Debian 12 + docker.io 20.10.24; UBI 9), TLS'li yerel `registry:2`.
+**Gerçek sunucu kullanılmadı.**
+
+| # | İddia | Durum | Kanıt |
+|---|---|---|---|
+| A1-1 | Uçtan uca: orchestrator zamanlar → kısıtlı rollü executor → ssh-gate → forced command → sudo wrapper → ham veri → envanter; Debian 129 paket/4 container (411 ms), UBI 194 paket (146 ms) | AMPİRİK | E2E `state`/rapor çıktısı |
+| A1-2 | Executor konteynerinden doğrudan bağlantı (internet ve hedef) kurulamıyor; ssh-gate izinsiz IP/porta 403 | AMPİRİK | ssh-gate `TCP_DENIED` logu |
+| A1-3 | Yanlış host anahtarı → `host_key_mismatch`; izinsiz hedef → `target_not_allowed`; istenen uzak komut çalışmadı; `-W` yönlendirme ve `from=` dışı kaynak reddedildi | AMPİRİK | |
+| A1-4 | Toplama sırasında Docker API: yalnız `GET containers/json`, `GET containers/<id>/json`, `GET images/<id>/json`, `HEAD _ping` (aynı pencerede testin kendi `push` çağrısı hariç) | AMPİRİK | `dockerd --debug` |
+| A1-5 | Toplama sonrası hedefte toplayıcı/wrapper kaynaklı yeni dosya yok. Görülenler: SSH girişinin yazdığı `/run/motd.dynamic` (PAM), dockerd'nin `/run/docker/netns`'i, test mount noktası. Bir `[sshd] <defunct>` kaydı PID 1'i `sleep` olan konteynerde kaldı (init yok); UBI hedefinde süreç kalmadı. Gerçek hostta doğrulanmalı | AMPİRİK (konteyner) | `find -newer`, `ps` |
+| A1-6 | Çıktıda container env/label/komut/mount gizli işaretleri 0 | AMPİRİK | |
+| A1-7 | `sudo` argümanlı çağrı, `-E`, başka komut ve doğrudan `docker` reddedildi; `DOCKER_HOST` enjeksiyonu etkisiz | AMPİRİK | |
+| A1-8 | `install.sh`: Ubuntu 18.04 (sudo 1.8.21), UBI 7 (1.8.23), UBI 9 (1.9.17) üzerinde kurulum + `visudo -c` + kaldırma sonrası `/etc`, `/usr/local` farkı yok; Debian 11'de sudo yokken `--with-image-inventory` reddedildi | AMPİRİK | |
+| A1-9 | Toplayıcı (yetkisiz kullanıcı, ağsız) + ayrıştırıcı: Debian 8/9/10/11/13, Ubuntu 14.04–24.04, UBI 7/8, CentOS 7, Rocky 9, Alma 8; EL6 imajı çalışmadı (exit 139) | AMPİRİK (imaj) | |
+| A1-10 | Wrapper Docker 29.10.1 (containerd store) ve Podman'da `status=ok`; alanlar IMAGE_SPIKE §1 ile aynı | AMPİRİK | |
+| A1-11 | `crane` `registry.e2e.local:5000` için HTTPS zorunlu tutuyor (HTTP registry reddedildi); `SSL_CERT_FILE` ile özel CA kabul edildi; iki container `registry_verified`, boyut 3 630 321 bayt | AMPİRİK | |
+| A1-12 | Egress katmanı: orchestrator'dan doğrudan bağlantı yok; api.github.com, KEV, EPSS, OSV, `git ls-remote`, `crane` (mirror.gcr.io), Trivy DB indirme proxy üzerinden başarılı; example.com, IP-literal, Docker Hub 403 | AMPİRİK | proxy logu |
+| A1-13 | Debian/Ubuntu destek sonu verisi `distro-info-data`; RHEL 8/9/10 Red Hat lifecycle API; RHEL 6/7 emeklilik tarihleri 2020-11-30 / 2024-06-30 | DOKÜMAN | salsa.debian.org/debian/distro-info-data ; access.redhat.com/product-life-cycles/api/v1/products ; RHBA-2020:5274 ; RHBA-2024:4113 |
+| A1-14 | Migration 0013 downgrade→upgrade; downgrade rolü kaldırıyor; `alembic check` farkı yalnız 0013 öncesinden kalan indekslerde | AMPİRİK | |
+| A1-15 | Proxy imajı `ubuntu/squid@sha256:6a097f68…e029` (Squid 6.13) non-root, read-only, cap_drop ALL ile çalışıyor | AMPİRİK | |

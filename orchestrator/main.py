@@ -624,7 +624,11 @@ def _image_loop() -> None:
 
 
 def _host_loop() -> None:
-    _interval_loop("Host taramasi", "host_scan", settings.host_cycle_interval_minutes / 60, _run_host_cycle, requires_heartbeat="mirror_trivy")
+    # Kuru envanter modunda zafiyet DB'si gerekmez (eslestirme yok).
+    _interval_loop(
+        "Host taramasi", "host_scan", settings.host_cycle_interval_minutes / 60, _run_host_cycle,
+        requires_heartbeat=None if settings.host_dry_inventory else "mirror_trivy",
+    )
 
 
 def _canary_loop() -> None:
@@ -647,7 +651,8 @@ async def lifespan(_app: FastAPI):
         threading.Thread(target=_canary_loop, daemon=True, name="canary-loop"),
         threading.Thread(target=_ref_check_loop, daemon=True, name="ref-check-loop"),
     ]
-    if settings.image_scan_enabled or settings.host_scan_enabled:  # V3-2/V3-3: varsayilan KAPALI; DB mirror ortak
+    # V3-2/V3-3: varsayilan KAPALI; DB mirror ortak. Kuru envanter modu DB indirmez.
+    if settings.image_scan_enabled or (settings.host_scan_enabled and not settings.host_dry_inventory):
         threads.append(threading.Thread(target=_trivy_db_loop, daemon=True, name="trivy-db-loop"))
     if settings.image_scan_enabled:
         threads.append(threading.Thread(target=_image_loop, daemon=True, name="image-loop"))

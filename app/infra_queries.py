@@ -10,7 +10,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.deps import get_repo_names
-from core.models import Host, HostFinding, HostScan, Image, ImageFinding, RepoImageRef, SystemHeartbeat
+from core.eol import eol_status
+from core.host_collector import CURRENT_COLLECTOR_VERSION
+from core.models import Host, HostFinding, HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, SystemHeartbeat
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
@@ -91,7 +93,8 @@ def host_coverage(db: DbSession) -> Dict[str, Any]:
         ).scalar_one_or_none()
         if sc is not None:
             latest[h.id] = sc
-    eol = [h for h in hosts if h.eosl]
+    # Trivy `EOSL` (eslestirme yapildiysa) VEYA surumlu EOL tablosu.
+    eol = [h for h in hosts if h.eosl or (h.os_id and eol_status(h.os_id, h.os_version_id)[0] == "eol")]
     unsupported = [h for h in hosts if h.id in latest and latest[h.id].error == "os_unsupported"]
     collect_failed = [h for h in hosts if h.enabled and h.last_collect_status == "failed"]
     key_mismatch = [h for h in collect_failed if h.last_collect_error == "host_key_mismatch"]
@@ -100,9 +103,17 @@ def host_coverage(db: DbSession) -> Dict[str, Any]:
              and (now - h.last_success_scan_at).total_seconds() > 3 * h.scan_frequency_hours * 3600]
     partial = [h for h in hosts if h.id in latest and latest[h.id].status == "partial"]
     third_party = [(h, latest[h.id]) for h in hosts if h.id in latest and (latest[h.id].third_party_count or 0) > 0]
+    eol_unknown = [h for h in hosts if h.os_id and eol_status(h.os_id, h.os_version_id)[0] == "unknown"]
+    outdated = [h for h in hosts if h.collector_version is not None and h.collector_version < CURRENT_COLLECTOR_VERSION]
+    no_images = [h for h in hosts if h.image_inventory_status in ("no_docker_access", "no_runtime", "partial", "error")]
+    origin_rows = db.execute(
+        select(ImageInstance.origin, func.count()).where(ImageInstance.running.is_(True), ImageInstance.origin != "registry_verified")
+        .group_by(ImageInstance.origin).order_by(ImageInstance.origin)
+    ).all()
     return {
         "hosts": hosts, "latest": latest, "eol": eol, "unsupported": unsupported, "collect_failed": collect_failed,
         "key_mismatch": key_mismatch, "never": never, "stale": stale, "partial": partial, "third_party": third_party,
+        "eol_unknown": eol_unknown, "outdated": outdated, "no_images": no_images, "unverified_origins": origin_rows,
         "executor_age_hours": _executor_age(db, now),
     }
 

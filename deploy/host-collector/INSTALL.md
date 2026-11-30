@@ -1,45 +1,68 @@
 # Sunucuya toplayıcı kurulumu (hedef tarafı)
 
-Amaç: scanner'ın SSH ile **yalnızca** salt-okunur paket envanteri almasını sağlamak. sudo yok, agent yok, hostta paket kurulumu yok.
-**Kurmadan önce:** SOC/altyapı ekibine bildirim, scanner (executor) çıkış IP'sinin allowlist'e alınması ve YAZILI ONAY şarttır (docs/RUNBOOK.md §13).
+Amaç: scanner'ın SSH ile **yalnızca** salt-okunur envanter alması. Agent yok, servis yok, paket kurulumu yok.
 
-## 1. Toplayıcı betik (root'a ait, scanner hesabının yazamayacağı)
+**Kurmadan önce (zorunlu):** SOC/altyapı ekibine bildirim, executor çıkış IP'sinin fail2ban/EDR ve ağ
+allowlist'ine alınması, **yazılı onay** (docs/RUNBOOK.md §13).
 
-```sh
-install -o root -g root -m 0755 scanner-collect /usr/local/sbin/scanner-collect
-```
-Betik: `/etc/os-release` (yalnız 5 anahtar), `uname -r`, paket envanteri (dpkg-query VEYA rpm -qa, **sorgu modunda**) yazar; argüman ve `SSH_ORIGINAL_COMMAND` yok sayılır; çıktı 8 MiB ile sınırlı. Başka dosya/komut yok.
+## Hostta yapılan değişiklikler (tamamı bu liste)
 
-## 2. Özel hesap (sudo'suz, root değil)
+| # | Yol / nesne | Sahip, mod | Ne zaman |
+|---|---|---|---|
+| 1 | `secscanner` sistem hesabı + `/var/lib/secscanner` (parola ile giriş yok) | | her zaman |
+| 2 | `/usr/local/sbin/secscan-collect` | root:root 0755 | her zaman |
+| 3 | `/var/lib/secscanner/.ssh/authorized_keys` (forced command + `restrict` + `from=`) | root:root 0644 | her zaman |
+| 4 | `/usr/local/sbin/secscan-docker-list` | root:root 0755 | `--with-image-inventory` |
+| 5 | `/etc/sudoers.d/secscanner` (tek komut, argümansız, `NOPASSWD`) | root:root 0440 | `--with-image-inventory` |
 
-```sh
-useradd -m -s /bin/bash scanner      # sudoers'a EKLEMEYİN; parola girişi yok
-mkdir -p /home/scanner/.ssh && chmod 700 /home/scanner/.ssh
-```
-`/etc/ssh/sshd_config` (genel güvenlik): `PasswordAuthentication no`, `PermitRootLogin no`.
+`secscanner` **`docker` grubuna eklenmez** (root eşdeğeri); kurulum betiği gruptaysa durur.
 
-## 3. authorized_keys (forced command + restrict + from)
+Toplama sırasında işletim sisteminin kendi yazdıkları (toplayıcı değil): SSH giriş kayıtları
+(`auth.log`/journal, `lastlog`, Debian'da PAM `/run/motd.dynamic`) ve `sudo` kaydı.
 
-Scanner'ın **ortama özel** (prod/nonprod AYRI) genel anahtarı `scanner@platform` ile:
+## Kurulum
 
-```
-command="/usr/local/sbin/scanner-collect",from="SCANNER_IP",restrict ssh-ed25519 AAAA... scanner@platform
-```
-- `command=`: oturumda ne istenirse istensin yalnız toplayıcı çalışır (doğrulandı: `id; cat /etc/shadow` istenince yalnız toplayıcı çıktısı döndü).
-- `restrict`: pty, agent/port/X11 yönlendirme, ~/.ssh/rc kapatılır.
-- `from=`: yalnız scanner IP'si (CIDR olabilir).
-
-## 4. Host anahtarını al ve parmak izini DOĞRULA
+`secscan-collect`, `secscan-docker-list`, `install.sh`, `SHA256SUMS` dosyalarını aynı dizine kopyalayın;
+executor'ın **ortama özel** (prod ve nonprod AYRI) genel anahtarını `.pub` dosyası olarak koyun.
 
 ```sh
-ssh-keyscan -t ed25519 HOST            # panelde "Host genel anahtarı" alanına 'ssh-ed25519 AAAA…' kısmı
-ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub   # SUNUCU KONSOLUNDAN: parmak izi → panelde "Beklenen parmak izi"
+sha256sum -c SHA256SUMS                 # betik de kontrol eder
+sh install.sh --from <executor_cikis_IP_veya_CIDR> --pubkey nonprod.pub
+# calisan imaj envanteri istiyorsaniz (sudo gerekir):
+sh install.sh --from <...> --pubkey nonprod.pub --with-image-inventory
 ```
-Panel, yapıştırılan anahtarın parmak izi beklenenle eşleşmezse kaydı reddeder (MITM'e karşı). Anahtar sonradan değişirse (yeniden kurulum) executor bağlanmaz ve `HOST ANAHTARI UYUŞMUYOR` alarmı verir; yeni anahtarı aynı yöntemle doğrulayıp kaydı güncelleyin (sil + yeniden ekle).
 
-## 5. Kaldırma
+Tekrar çalıştırmak güvenlidir. `--with-image-inventory` olmadan çalıştırmak wrapper ve sudoers satırını
+kaldırır. sudo verilmezse imaj envanteri `no_docker_access` olur; paket envanteri etkilenmez.
 
-`authorized_keys` satırını sil, `/usr/local/sbin/scanner-collect` dosyasını sil, `scanner` hesabını sil; panelde sunucuyu sil.
+`sshd_config` değiştirilmez. `AllowUsers`/`AllowGroups` kullanıyorsanız `secscanner`'ı ekleyin.
 
-## Desteklenen işletim sistemleri (doğrulananlar)
-Debian, Ubuntu, RHEL (UBI 8.4 ile doğrulandı; gerçek RHEL abonelikli host lab'da ölçülecek). Diğerleri NOT_ASSESSED (`os_unsupported`).
+## Toplanan veri (başka hiçbir şey)
+
+`/etc/os-release` (5 anahtar), `uname -r`, paket envanteri (`dpkg-query` ya da `rpm -qa`, sorgu modu),
+runtime adı/istemci sürümü; wrapper ile yalnız **çalışan** container'lar için: container adı, imaj referansı,
+imaj ID, manifest digest ipucu, `RepoDigests`, imaj oluşturulma zamanı, OS, mimari. Env, mount, komut,
+label, port, ağ bilgisi **okunmaz**.
+
+## Host anahtarını doğrulama
+
+```sh
+ssh-keyscan -t ed25519 HOST                          # panelde "Host genel anahtarı"
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub     # SUNUCU KONSOLUNDAN -> "Beklenen parmak izi"
+```
+Anahtar sonradan değişirse executor bağlanmaz (`host_key_mismatch`): yeni anahtarı aynı yöntemle
+doğrulayıp kaydı silip yeniden ekleyin.
+
+## Güncelleme ve kaldırma
+
+Güncelleme: yeni dosyalarla `install.sh`'ı aynı parametrelerle çalıştırın.
+Kaldırma: `sh install.sh --uninstall`, ardından panelde sunucuyu silin.
+
+Eski kurulum (şema 1: `scanner` hesabı, `/usr/local/sbin/scanner-collect`) hâlâ okunur ama Coverage'da
+"eski toplayıcı" görünür; yenisini kurup eski hesabı ve betiği elle silin.
+
+## Destek durumu (konteyner imajlarında denendi, gerçek sunucuda değil)
+
+- Envanter alınır ve ayrıştırılır: Debian 8–13, Ubuntu 14.04–24.04, UBI 7/8/9.
+- Envanter alınır, paket eşleştirmesi yapılmaz (`os_unsupported`): CentOS, Rocky, AlmaLinux ve diğerleri.
+- Denenemedi: EL6.

@@ -1,0 +1,4 @@
+# Executor'in SSH acabilecegi hedefler: satir basina IP ya da CIDR. VARSAYILAN BOS = HEPSI REDDEDILIR.
+# Gercek adresleri bu dosyaya degil, git disindaki bir kopyaya yazip SSH_GATE_ALLOW_DIR ile gosterin.
+# Ornek:
+# 10.20.30.0/24

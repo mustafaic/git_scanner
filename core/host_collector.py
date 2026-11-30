@@ -1,5 +1,7 @@
-"""V3-3 S2/S3/S4: sunucu toplayici (deploy/host-collector/scanner-collect) ciktisinin KATI ayristirilmasi,
-kernel gurultu filtresi, 3. parti paket siniflamasi ve Trivy icin CycloneDX SBOM uretimi. SAF fonksiyonlar.
+"""V3-3 S2/S3/S4 + A1: sunucu toplayici (deploy/host-collector/secscan-collect) ciktisinin KATI
+ayristirilmasi, kernel gurultu filtresi, 3. parti paket siniflamasi ve Trivy icin CycloneDX SBOM uretimi.
+SAF fonksiyonlar. Sema 2: paket sorgusu cikis kodu, runtime ve calisan imaj listesi eklendi. Sema 1
+kabul edilir ama toplayici 'eski' sayilir (Coverage).
 
 Girdi (host ciktisi) GUVENILMEYEN metindir: boyut/satir/alan limiti, beyaz liste regex, kontrol karakteri
 reddi. Sema bozuksa (baslik/bolum/[end] eksik, cok sayida gecersiz satir) tum cikti REDDEDILIR
@@ -18,13 +20,22 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-SCHEMA_HEADER = "SCANNER-COLLECT 1"
+SCHEMA_HEADERS = {"SCANNER-COLLECT 1": 1, "SCANNER-COLLECT 2": 2}
+CURRENT_COLLECTOR_VERSION = 2
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 MAX_LINE_BYTES = 2048
+MAX_CONTAINER_LINE_BYTES = 16 * 1024  # cok etiketli imajda RepoDigests listesi uzayabilir
 MAX_PACKAGES = 20_000
 MAX_INVALID_LINES = 25  # bundan fazla gecersiz paket satiri = cikti guvenilmez
+MAX_CONTAINERS = 500
+MAX_REPO_DIGESTS = 50
 
-_SECTIONS = ("os-release", "kernel", "packages-dpkg", "packages-rpm", "end")
+_SECTIONS_V1 = ("os-release", "kernel", "packages-dpkg", "packages-rpm", "end")
+_SECTIONS_V2 = _SECTIONS_V1 + ("status", "runtime", "containers")
+RUNTIMES = ("docker", "podman", "none")
+# Wrapper/toplayici durumlari. 'ok' DISINDAKI hicbiri "container artik calismiyor" sonucu cikaramaz.
+IMAGE_STATUSES = ("ok", "partial", "error", "no_runtime", "no_docker_access", "not_applicable")
+IMAGE_STATUS_NOT_COLLECTED = "not_collected"
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._\-]{0,199}$")
 _VERSION_RE = re.compile(r"^[A-Za-z0-9.+~:_\-]{1,200}$")
@@ -33,6 +44,12 @@ _OS_ID_RE = re.compile(r"^[a-z0-9._\-]{1,40}$")
 _OS_VERSION_RE = re.compile(r"^[0-9A-Za-z._\-]{1,30}$")
 _KERNEL_RE = re.compile(r"^[0-9A-Za-z._+\-~]{1,100}$")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_CONTAINER_NAME_RE = re.compile(r"^/?([A-Za-z0-9][A-Za-z0-9_.\-]{0,254})$")
+_IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9._\-/:@]{1,500}$")
+_DIGEST_RE = re.compile(r"^(?:sha256:)?([a-f0-9]{64})$")
+_REPO_DIGEST_RE = re.compile(r"^[A-Za-z0-9._\-/:]{1,420}@sha256:[a-f0-9]{64}$")
+_CREATED_RE = re.compile(r"^[0-9A-Za-z:+.\- ]{0,80}$")
+_PLATFORM_RE = re.compile(r"^[a-z0-9_]{0,20}$")
 
 # os-release ID -> Trivy OS turu. YALNIZ spike'ta DOGRULANANLAR; digerleri NOT_ASSESSED (os_unsupported).
 SUPPORTED_OS = {"debian": "debian", "ubuntu": "ubuntu", "rhel": "redhat"}
@@ -58,6 +75,18 @@ class HostPackage:
 
 
 @dataclass
+class RunningContainer:
+    name: str
+    image_ref: str
+    image_id: str  # 'sha256:<hex>'
+    digest_hint: Optional[str] = None  # platform/index manifest digest'i (runtime verirse)
+    repo_digests: Optional[List[str]] = None  # None = imaj bilgisi okunamadi
+    image_created: str = ""
+    os: str = ""
+    arch: str = ""
+
+
+@dataclass
 class HostSnapshot:
     os_id: str
     os_version_id: str
@@ -66,6 +95,11 @@ class HostSnapshot:
     pkg_format: str  # 'dpkg' | 'rpm'
     packages: List[HostPackage] = field(default_factory=list)
     invalid_lines: int = 0
+    collector_version: int = 1
+    runtime: Optional[str] = None  # None = toplanmadi (sema 1)
+    runtime_version: str = ""
+    image_status: str = IMAGE_STATUS_NOT_COLLECTED
+    containers: List[RunningContainer] = field(default_factory=list)
 
 
 def _clean_text(value: str, limit: int = 200) -> str:
@@ -91,24 +125,29 @@ def parse_collector_output(raw: bytes) -> HostSnapshot:
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
-    if not lines or lines[0] != SCHEMA_HEADER:
+    if not lines or lines[0] not in SCHEMA_HEADERS:
         raise CollectorError("bad_header")
+    version = SCHEMA_HEADERS[lines[0]]
+    sections = _SECTIONS_V1 if version == 1 else _SECTIONS_V2
 
     section: Optional[str] = None
     seen: List[str] = []
     os_kv: Dict[str, str] = {}
     kernel_lines: List[str] = []
     pkg_lines: List[str] = []
+    status_kv: Dict[str, str] = {}
+    runtime_kv: Dict[str, str] = {}
+    container_lines: List[str] = []
     fmt = ""
     ended = False
     for line in lines[1:]:
         if ended:
             raise CollectorError("data_after_end")
-        if len(line.encode("utf-8")) > MAX_LINE_BYTES:
+        if len(line.encode("utf-8")) > (MAX_CONTAINER_LINE_BYTES if section == "containers" else MAX_LINE_BYTES):
             raise CollectorError("line_too_long")
         if line.startswith("[") and line.endswith("]"):
             name = line[1:-1]
-            if name not in _SECTIONS or name in seen:
+            if name not in sections or name in seen:
                 raise CollectorError(f"bad_section:{name[:30]}")
             seen.append(name)
             section = name
@@ -128,15 +167,29 @@ def parse_collector_output(raw: bytes) -> HostSnapshot:
         elif section in ("packages-dpkg", "packages-rpm"):
             if line.strip():
                 pkg_lines.append(line)
+        elif section in ("status", "runtime"):
+            key, sep, value = line.partition("=")
+            if sep:
+                (status_kv if section == "status" else runtime_kv)[key] = value
+        elif section == "containers":
+            if line.strip():
+                container_lines.append(line)
+                if len(container_lines) > 2 * MAX_CONTAINERS + 1:
+                    raise CollectorError("too_many_containers")
         elif section is None and line.strip():
             raise CollectorError("data_before_section")
     if not ended:
         raise CollectorError("truncated_no_end")
-    for required in ("os-release", "kernel"):
+    required_sections = ("os-release", "kernel") if version == 1 else ("os-release", "kernel", "status", "runtime", "containers")
+    for required in required_sections:
         if required not in seen:
             raise CollectorError(f"missing_section:{required}")
     if not fmt:
         raise CollectorError("no_package_section")
+    if version >= 2 and status_kv.get("packages") != "0":
+        # Zaman asimi/kilit/hata: yarim liste 'paket kaldirilmis' gibi gorunmemeli.
+        code = status_kv.get("packages", "")
+        raise CollectorError(f"package_query_failed:{code if code.isdigit() else 'unknown'}"[:60])
 
     os_id, os_version = os_kv.get("ID", "").lower(), os_kv.get("VERSION_ID", "")
     if not _OS_ID_RE.match(os_id) or not _OS_VERSION_RE.match(os_version):
@@ -147,7 +200,14 @@ def parse_collector_output(raw: bytes) -> HostSnapshot:
         raise CollectorError("too_many_packages")
 
     snap = HostSnapshot(os_id=os_id, os_version_id=os_version, os_pretty=_clean_text(os_kv.get("PRETTY_NAME", ""), 100),
-                        kernel=kernel_lines[0], pkg_format=fmt)
+                        kernel=kernel_lines[0], pkg_format=fmt, collector_version=version)
+    if version >= 2:
+        kind = runtime_kv.get("kind", "")
+        if kind not in RUNTIMES:
+            raise CollectorError("bad_runtime")
+        snap.runtime = kind
+        snap.runtime_version = _clean_text(runtime_kv.get("version", ""), 100)
+        snap.image_status, snap.containers = _parse_containers(container_lines)
     for line in pkg_lines:
         pkg = _parse_dpkg_line(line) if fmt == "dpkg" else _parse_rpm_line(line)
         if pkg is _NOT_INSTALLED:
@@ -164,6 +224,73 @@ def parse_collector_output(raw: bytes) -> HostSnapshot:
 
 
 _NOT_INSTALLED = object()
+
+
+def _digest(value: str) -> Optional[str]:
+    m = _DIGEST_RE.match(value)
+    return f"sha256:{m.group(1)}" if m else None
+
+
+def _parse_image_line(parts: List[str]):
+    """I|imaj ID|RepoDigests(JSON)|olusturulma|os|mimari -> (id, bilgi) | None."""
+    if len(parts) != 6:
+        return None
+    _, raw_id, raw_digests, created, os_name, arch = parts
+    image_id = _digest(raw_id)
+    try:
+        digests = json.loads(raw_digests)
+    except (ValueError, RecursionError):
+        return None
+    digests = [] if digests is None else digests
+    if not (image_id and isinstance(digests, list) and len(digests) <= MAX_REPO_DIGESTS
+            and all(isinstance(d, str) and _REPO_DIGEST_RE.match(d) for d in digests)
+            and _CREATED_RE.match(created) and _PLATFORM_RE.match(os_name) and _PLATFORM_RE.match(arch)):
+        return None
+    return image_id, (digests, created[:40], os_name, arch)
+
+
+def _parse_containers(lines: List[str]) -> Tuple[str, List[RunningContainer]]:
+    """Son satir `status=<durum>`. Gecersiz/eksik herhangi bir kayit 'ok'u 'partial'e dusurur (paket
+    envanteri etkilenmez)."""
+    if not lines or not lines[-1].startswith("status="):
+        return "partial" if lines else "error", []
+    status = lines[-1][len("status="):]
+    if status not in IMAGE_STATUSES:
+        return "error", []
+    containers: Dict[str, RunningContainer] = {}
+    images: Dict[str, tuple] = {}
+    degraded = False
+    for line in lines[:-1]:
+        parts = line.split("|")
+        if parts[0] == "I":
+            parsed = _parse_image_line(parts)
+            if parsed is None:
+                degraded = True
+            else:
+                images[parsed[0]] = parsed[1]
+            continue
+        if parts[0] != "C" or len(parts) != 5:
+            degraded = True
+            continue
+        name = _CONTAINER_NAME_RE.match(parts[1])
+        image_id = _digest(parts[3])
+        hint = _digest(parts[4]) if parts[4] else None
+        if not (name and _IMAGE_REF_RE.match(parts[2]) and image_id and (hint or not parts[4])):
+            degraded = True
+            continue
+        if name.group(1) in containers or len(containers) >= MAX_CONTAINERS:
+            degraded = True
+            continue
+        containers[name.group(1)] = RunningContainer(name=name.group(1), image_ref=parts[2], image_id=image_id, digest_hint=hint)
+    for c in containers.values():
+        info = images.get(c.image_id)
+        if info is None:
+            degraded = True
+            continue
+        c.repo_digests, c.image_created, c.os, c.arch = list(info[0]), info[1], info[2], info[3]
+    if degraded and status == "ok":
+        status = "partial"
+    return status, list(containers.values())
 
 
 def _parse_dpkg_line(line: str):
@@ -184,13 +311,13 @@ def _parse_dpkg_line(line: str):
 _RPM_SRC_RE = re.compile(r"^(.+)-([^-]+)-([^-]+)\.src\.rpm$")
 
 
-def _parse_rpm_line(line: str) -> Optional[HostPackage]:
+def _parse_rpm_line(line: str):
     parts = line.split("\t")
     if len(parts) != 7:
         return None
     name, epoch, version, release, arch, srpm, vendor = parts
     if name == "gpg-pubkey":
-        return None  # sahte paket (anahtar kaydi)
+        return _NOT_INSTALLED  # sahte paket (anahtar kaydi): atlanir, GECERSIZ sayilmaz
     epoch = "" if epoch in ("0", "(none)", "") else epoch
     m = _RPM_SRC_RE.match(srpm)
     src_name, src_version, src_release = m.groups() if m else (name, version, release)

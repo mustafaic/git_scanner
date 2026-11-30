@@ -146,7 +146,8 @@ def resolve_digest(ref: str, allowlist: Sequence[str], docker_config_dir: Option
 class ManifestInfo:
     layer_count: int
     total_bytes: int
-    platform_digest: str
+    platform_digest: str  # '' = referans zaten tek platform manifesti (index degil)
+    config_digest: str = ""
 
 
 def evaluate_manifest(raw_manifest: bytes, fetch_child, platform: str, max_bytes: int, max_layers: int) -> ManifestInfo:
@@ -192,7 +193,12 @@ def evaluate_manifest(raw_manifest: bytes, fetch_child, platform: str, max_bytes
         total += size
     if total > max_bytes:
         raise RegistryError(ERR_TOO_LARGE, str(total))
-    return ManifestInfo(layer_count=len(layers), total_bytes=total, platform_digest=platform_digest)
+    config = doc.get("config")
+    config_digest = str(config.get("digest", "")) if isinstance(config, dict) else ""
+    return ManifestInfo(
+        layer_count=len(layers), total_bytes=total, platform_digest=platform_digest,
+        config_digest=config_digest if _HEX64.match(config_digest) else "",
+    )
 
 
 def check_image_limits(
