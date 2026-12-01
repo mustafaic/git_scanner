@@ -53,6 +53,7 @@ _ERROR_LABELS = {
     "host_key_base64": "Host anahtarı bozuk (base64).", "host_key_short": "Host anahtarı çok kısa.",
     "host_key_type_mismatch": "Anahtar türü ile içeriği uyuşmuyor.",
     "host_key_fingerprint_mismatch": "Yapıştırılan host anahtarının parmak izi, girdiğiniz beklenen parmak iziyle UYUŞMUYOR.",
+    "host_key_confirm": "Host anahtarı değişiyor: sunucu konsolundan alınan beklenen parmak izini girmek ZORUNLU.",
     "scan_frequency": "Tarama sıklığı 1-336 saat olmalı.",
     "maintenance_window": "Bakım penceresi 'SS:DD-SS:DD' (UTC) biçiminde olmalı, örn. 22:00-04:00.",
 }
@@ -166,6 +167,66 @@ def server_detail(
          "flash_error": _NOTICES["limit"] if notice == "limit" else None},
         user=user,
     )
+
+
+_IDENTITY_FIELDS = ("ip", "ssh_port", "ssh_user", "host_key_fingerprint")
+_EDITABLE = ("hostname", "ip", "ssh_port", "ssh_user", "credential_ref", "host_key", "host_key_fingerprint",
+             "environment", "owner", "scan_frequency_hours", "maintenance_window")
+
+
+def _edit_page(request: Request, host: Host, form: dict, errors: list, user: User, status_code: int = 200):
+    return render_page(
+        request, "infra_server_form.html",
+        {"errors": errors, "form": form, "environments": ENVIRONMENTS, "edit_host": host},
+        user=user, status_code=status_code)
+
+
+@router.get("/infra/servers/{host_id}/edit")
+def server_edit_form(request: Request, host_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
+    host = _host_or_404(db, host_id)
+    form = {name: ("" if getattr(host, name) is None else str(getattr(host, name))) for name in _EDITABLE}
+    return _edit_page(request, host, form, [], user)
+
+
+@router.post("/infra/servers/{host_id}/edit")
+def server_edit(
+    request: Request, host_id: int, hostname: str = Form(""), ip: str = Form(""), ssh_port: str = Form("22"),
+    ssh_user: str = Form(""), credential_ref: str = Form(""), host_key: str = Form(""),
+    expected_fingerprint: str = Form(""), environment: str = Form(""), owner: str = Form(""),
+    scan_frequency_hours: str = Form(""), maintenance_window: str = Form(""),
+    db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+):
+    """Kayit duzenlenir (bulgu ve tarama gecmisi korunur). Pinli host anahtari degisiyorsa beklenen parmak
+    izi ZORUNLU: pinli anahtari degistirmek araya girmenin (MITM) yoludur (S7)."""
+    host = _host_or_404(db, host_id)
+    inp, errors = validate_host_input(hostname, ip, ssh_port, ssh_user, credential_ref, host_key, environment, owner,
+                                      scan_frequency_hours, expected_fingerprint, maintenance_window)
+    form = {"hostname": hostname, "ip": ip, "ssh_port": ssh_port, "ssh_user": ssh_user, "credential_ref": credential_ref,
+            "host_key": host_key, "expected_fingerprint": expected_fingerprint, "environment": environment, "owner": owner,
+            "scan_frequency_hours": scan_frequency_hours, "maintenance_window": maintenance_window}
+    if inp is not None and inp.host_key_fingerprint != host.host_key_fingerprint and not expected_fingerprint.strip():
+        inp, errors = None, ["host_key_confirm"]
+    if inp is None:
+        return _edit_page(request, host, form, [_ERROR_LABELS.get(e, e) for e in errors], user, 400)
+    changes = {
+        name: [getattr(host, name), getattr(inp, name)] for name in _EDITABLE
+        if name != "host_key" and getattr(host, name) != getattr(inp, name)
+    }
+    if not changes:
+        return RedirectResponse(f"/infra/servers/{host_id}", status_code=303)
+    try:
+        with db.begin_nested():
+            for name in _EDITABLE:
+                setattr(host, name, getattr(inp, name))
+            db.flush()
+    except IntegrityError:
+        db.refresh(host)
+        return _edit_page(request, host, form, ["Bu sunucu adı zaten kayıtlı."], user, 400)
+    if any(name in changes for name in (*_IDENTITY_FIELDS, "credential_ref", "environment")):
+        _cancel_pending_jobs(db, host.id, "host_edited")  # eski baglanti bilgisiyle is calismasin
+        host.last_collect_error = None
+    record_audit(db, user, "host_updated", "host", str(host.id), {"hostname": host.hostname, "changes": changes})
+    return RedirectResponse(f"/infra/servers/{host_id}", status_code=303)
 
 
 @router.post("/infra/servers/{host_id}/toggle")

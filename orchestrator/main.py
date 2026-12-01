@@ -176,6 +176,9 @@ def _build_teams_config(session: Any) -> Optional[TeamsSettings]:
     return TeamsSettings(webhook_url=webhook_url, events=teams.get("events") or {})
 
 
+_repo_token_key_missing_logged = False
+
+
 def _repo_token_fernet_key() -> Optional[bytes]:
     """Teams webhook anahtari (_build_teams_config) ile AYNI desen: her
     cagrida diskten taze okunur (Docker secret dosyasi degismedikce ucuz,
@@ -184,6 +187,15 @@ def _repo_token_fernet_key() -> Optional[bytes]:
         return None
     try:
         return load_fernet_key(settings.repo_token_encryption_key_path)
+    except FileNotFoundError:
+        # Compose varsayilan yolu her zaman verir; "+ Proje Ekle" kullanilmiyorsa dosya yoktur (dakikada bir
+        # ERROR gercek hatalari gizliyordu). Bir kez uyarilir.
+        global _repo_token_key_missing_logged
+        if not _repo_token_key_missing_logged:
+            LOG.warning("Repo token anahtari yok (%s): panelden token ile eklenen repolar taranamaz",
+                        settings.repo_token_encryption_key_path)
+            _repo_token_key_missing_logged = True
+        return None
     except OSError:
         LOG.error("REPO_TOKEN_ENCRYPTION_KEY_PATH okunamadi: %s", settings.repo_token_encryption_key_path)
         return None
@@ -628,6 +640,7 @@ def _interval_loop(name: str, heartbeat_component: str, interval_hours: float, f
     LOG.info("%s loop basladi (interval=%sh)", name, interval_hours)
     interval_seconds = interval_hours * 3600
     while not _stop_event.is_set():
+        prereq_age: Optional[float] = None
         try:
             with session_scope() as session:
                 age = _get_heartbeat_age_seconds(session, heartbeat_component)
@@ -637,7 +650,8 @@ def _interval_loop(name: str, heartbeat_component: str, interval_hours: float, f
                 fn()
         except Exception:  # noqa: BLE001
             LOG.exception("%s loop dongusunde beklenmeyen hata", name)
-        _stop_event.wait(min(interval_seconds, 600))
+        # On kosul (ornegin ilk DB indirmesi) henuz yoksa 10 dakika degil 1 dakika sonra yeniden bakilir.
+        _stop_event.wait(min(interval_seconds, 600 if prereq_age is not None else 60))
 
 
 def _mirror_loop() -> None:

@@ -243,6 +243,8 @@
   <ul class="hint">{% for h in hcov.rhel_unverified %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></li>{% else %}<li>Yok.</li>{% endfor %}</ul>
   <h4>Değerlendirilemeyen container runtime paketleri — {{ hcov.runtime_unassessed | length }} sunucu</h4>
   <ul class="hint">{% for h, items in hcov.runtime_unassessed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a>: {% for u in items[:6] %}<code>{{ u.package }}</code> ({{ u.reason }}){% if not loop.last %}, {% endif %}{% endfor %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <h4>Listelenemeyen container runtime (NOT_ASSESSED: UNSUPPORTED_RUNTIME) — {{ hcov.unsupported_runtime | length }}</h4>
+  <ul class="hint">{% for h, reason in hcov.unsupported_runtime %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ reason | runtime_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
   <h4>Eski toplayıcı sürümü — {{ hcov.outdated | length }}</h4>
   <ul class="hint">{% for h in hcov.outdated %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — şema {{ h.collector_version }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
   <h4>İmaj envanteri eksik/alınamadı (NOT_ASSESSED) — {{ hcov.no_images | length }}</h4>

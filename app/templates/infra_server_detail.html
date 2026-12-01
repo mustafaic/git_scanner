@@ -8,6 +8,7 @@
 </div>
 {% if rhel_blocked %}<div class="flash flash-error">RHEL kapısı kapalı (<code>RHEL_NOT_VALIDATED</code>): bu prod sunucuda paket zafiyet eşleştirmesi YAPILMIYOR. Gerçek RHEL lab doğrulaması onaylanmadan açılmaz.</div>
 {% elif rhel_unverified %}<div class="flash flash-error">RHEL sonuçları DOĞRULANMADI (lab doğrulaması bekliyor).</div>{% endif %}
+{% if latest and (latest.details or {}).get('unsupported_runtime') %}<div class="flash flash-error">NOT_ASSESSED (UNSUPPORTED_RUNTIME): {{ latest.details.unsupported_runtime | runtime_reason }}.</div>{% endif %}
 {% if kill.stopped %}<div class="flash flash-error">Tüm sunucu taramaları kill-switch ile DURDURULDU.</div>{% endif %}
 {% if dry %}<div class="flash flash-ok">Kuru envanter modu: yalnız envanter toplanır. Zafiyet eşleştirmesi, bulgu üretimi ve imaj çekimi YOK.</div>{% endif %}
 
@@ -31,6 +32,7 @@
   </div>
   {% if user.role == "admin" %}
   <div class="row-actions">
+    <a class="btn" href="/infra/servers/{{ host.id }}/edit">Düzenle</a>
     <form method="post" action="/infra/servers/{{ host.id }}/scan-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">Şimdi tara</button></form>
     <form method="post" action="/infra/servers/{{ host.id }}/toggle"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">{% if host.enabled %}Devre dışı bırak{% else %}Etkinleştir{% endif %}</button></form>
     {{ confirm_action(id="delete-host", action="/infra/servers/" ~ host.id ~ "/delete", csrf_token=csrf_token, trigger_label="Sunucuyu sil",

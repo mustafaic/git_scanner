@@ -407,6 +407,23 @@ def trivy_os_for(snap: HostSnapshot) -> Optional[str]:
     return SUPPORTED_OS.get(snap.os_id)
 
 
+_KUBERNETES_PACKAGES = frozenset({"kubelet", "cri-o", "microk8s", "k3s"})
+_BARE_CONTAINERD_PACKAGES = frozenset({"containerd", "containerd.io", "nerdctl"})
+
+
+def unsupported_runtime_reason(snap: HostSnapshot) -> Optional[str]:
+    """Toplayicinin LISTELEYEMEDIGI container'lar olabilir mi? ('taranamayan != temiz'). Yalniz paket
+    envanterinden cikarilir; paketsiz kurulumlar (ornegin betikle kurulan k3s) gorulmez."""
+    names = {p.name for p in snap.packages}
+    if names & _KUBERNETES_PACKAGES:
+        return "kubernetes_or_cri"
+    if snap.runtime == "podman":
+        return "podman_rootless_invisible"
+    if snap.runtime == "none" and names & _BARE_CONTAINERD_PACKAGES:
+        return "containerd_without_docker"
+    return None
+
+
 def build_host_sbom(snap: HostSnapshot, packages: List[HostPackage]) -> bytes:
     """`packages` = kernel-filtreli, 3. parti HARIC liste. Desteklenmeyen OS -> CollectorError('os_unsupported')."""
     trivy_type = trivy_os_for(snap)

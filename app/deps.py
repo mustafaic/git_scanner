@@ -162,6 +162,13 @@ def age_label(seconds: object) -> str:
 
 templates.env.filters["age"] = age_label
 
+_RUNTIME_REASONS = {
+    "kubernetes_or_cri": "Kubernetes / CRI-O kurulu: bu container'lar listelenmez ve taranmaz",
+    "podman_rootless_invisible": "Podman: rootless container'lar görünmez",
+    "containerd_without_docker": "Docker olmadan containerd: container'lar listelenmez",
+}
+templates.env.filters["runtime_reason"] = lambda code: _RUNTIME_REASONS.get(str(code), str(code))
+
 _settings = load_settings()
 
 

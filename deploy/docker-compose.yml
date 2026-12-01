@@ -50,6 +50,7 @@ services:
   # testleri `DATABASE_URL`'i BU servise isaret edecek sekilde CALISTIRILMALI,
   # asla varsayilan (canli) DATABASE_URL ile degil.
   postgres-test:
+    profiles: ["test"]
     image: postgres:16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-scanner}
@@ -65,6 +66,7 @@ services:
     networks: [backend]
 
   migrate-test:
+    profiles: ["test"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
@@ -81,6 +83,7 @@ services:
   #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env \
   #     run --rm test-runner pytest tests/ -q
   test-runner:
+    profiles: ["test"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
@@ -366,6 +369,7 @@ services:
   # cron/Task Scheduler ile yapilir (bkz. RUNBOOK.md) -- compose icinde
   # otomatik tekrarlanan bir loop YOK (kural 11: basit baslanir).
   backup:
+    profiles: ["tools"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
@@ -384,6 +388,7 @@ services:
   # olmasini HER ZAMAN reddeder (bkz. deploy/docker-compose.yml ustteki
   # 2026-11-08 canli veri kaybi olayi notu, postgres-test servisi).
   restore:
+    profiles: ["tools"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator

@@ -20,6 +20,7 @@ from starlette.requests import Request
 
 from app.deps import get_db, render_page, require_user
 from app.infra_queries import referenced_by_digest, running_by_digest
+from app.inventory_search import search_inventory
 from core.models import Finding, Host, HostFinding, ImageFinding, Repository, User
 from core.owners import get_owners_map
 
@@ -90,9 +91,15 @@ def blast_radius(
             ).order_by(HostFinding.lifecycle_status, HostFinding.host_id).limit(500)
         ).all():
             host_results.append({"finding": f, "host": h})
+    inventory = search_inventory(db, q)
+    inventory_names = {}
+    if inventory and inventory["images"]:
+        digests = list({r["digest"] for r in inventory["images"]})
+        running_inventory = running_by_digest(db, digests)
+        inventory_names = {d: sorted({h.hostname for _, h in running_inventory.get(d, [])}) for d in digests}
     return render_page(
         request, "blast_radius.html",
-        {"q": q, "results": results, "affected_repo_count": affected_repo_count, "host_results": host_results,
+        {"inventory": inventory, "inventory_image_hosts": inventory_names, "q": q, "results": results, "affected_repo_count": affected_repo_count, "host_results": host_results,
          "affected_host_count": len({r["finding"].host_id for r in host_results}),
          "image_results": image_results, "image_repo_names": image_repo_names,
          "image_affected_repo_count": len(image_repo_ids), "image_affected_host_count": len(image_host_ids)},

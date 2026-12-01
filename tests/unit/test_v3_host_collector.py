@@ -4,8 +4,11 @@
 import json
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import pytest
 
+from core.host_collector import unsupported_runtime_reason  # noqa: E402
 from core.host_collector import (
     CollectorError, HostPackage, HostSnapshot, build_host_sbom, classify_third_party, filter_kernel_packages,
     mark_third_party, parse_collector_output,
@@ -181,3 +184,13 @@ def test_rpm_old_kernels_ignored_by_version_release_arch():
 def test_third_party_classification(fmt, name, version, vendor, expected):
     p = HostPackage(name=name, version=version, arch="amd64", src_name=name, src_version=version, vendor=vendor)
     assert classify_third_party(p, fmt) == expected
+
+
+@pytest.mark.parametrize("runtime,packages,expected", [
+    ("docker", ["containerd.io", "docker-ce"], None), ("none", ["bash"], None),
+    ("none", ["containerd"], "containerd_without_docker"), ("docker", ["kubelet", "containerd.io"], "kubernetes_or_cri"),
+    ("none", ["cri-o"], "kubernetes_or_cri"), ("podman", ["podman"], "podman_rootless_invisible"),
+])
+def test_containers_the_collector_cannot_list_are_reported(runtime, packages, expected):
+    snap = SimpleNamespace(runtime=runtime, packages=[SimpleNamespace(name=n) for n in packages])
+    assert unsupported_runtime_reason(snap) == expected

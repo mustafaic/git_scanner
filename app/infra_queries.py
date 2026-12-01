@@ -186,12 +186,17 @@ def host_coverage(db: DbSession, rhel_validated: bool = False) -> Dict[str, Any]
     ).all()
     rhel_gated = [h for h in hosts if rhel_blocked(h.os_id, h.environment, rhel_validated)]
     rhel_open = [h for h in hosts if rhel_unverified(h.os_id, rhel_validated) and h not in rhel_gated]
+    unsupported_runtime = [
+        (h, (latest[h.id].details or {}).get("unsupported_runtime")) for h in hosts
+        if h.id in latest and (latest[h.id].details or {}).get("unsupported_runtime")
+    ]
     runtime_unassessed = [
         (h, (latest[h.id].details or {}).get("runtime_unassessed")) for h in hosts
         if h.id in latest and (latest[h.id].details or {}).get("runtime_unassessed")
     ]
     return {
         "rhel_blocked": rhel_gated, "rhel_unverified": rhel_open, "runtime_unassessed": runtime_unassessed,
+        "unsupported_runtime": unsupported_runtime,
         "grype_db_age_hours": _mirror_age(db, "mirror_grype", now),
         "hosts": hosts, "latest": latest, "eol": eol, "unsupported": unsupported, "collect_failed": collect_failed,
         "key_mismatch": key_mismatch, "never": never, "stale": stale, "partial": partial, "third_party": third_party,

@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from adapters.osv_scanner import parse as parse_osv_output
 from core.db import session_scope
 from core.host_collector import (
+    unsupported_runtime_reason,
     CollectorError, HostSnapshot, build_host_sbom, filter_kernel_packages, mark_third_party, parse_collector_output, trivy_os_for,
 )
 from core.engine_union import group_by_source
@@ -223,6 +224,7 @@ def process_collected(session: Session, scan: HostScan, host: Host, raw: bytes, 
         "collector_version": snap.collector_version, "invalid_lines": snap.invalid_lines,
         "runtime": snap.runtime, "image_status": snap.image_status, "containers": len(snap.containers),
         "raw_sha256": hashlib.sha256(raw).hexdigest(), **(scan.details or {}),
+        "unsupported_runtime": unsupported_runtime_reason(snap),
     }
     now = _now()
     if trivy_os_for(snap) is None:

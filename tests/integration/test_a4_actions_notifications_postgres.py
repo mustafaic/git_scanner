@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import gzip
 import io
+import json
 import os
 import sys
 from pathlib import Path
@@ -43,7 +45,7 @@ def session():
     with eng.begin() as conn:
         for t in ("notification_log", "host_finding_events", "host_findings", "host_scans", "image_instances", "hosts",
                   "image_finding_events", "image_findings", "images", "repo_image_refs", "finding_sources", "finding_events",
-                  "findings", "repositories", "sessions", "api_tokens"):
+                  "findings", "repositories", "sessions", "api_tokens", "collection_jobs"):
             conn.execute(text(f"DELETE FROM {t}"))
         conn.execute(text("DELETE FROM users WHERE username LIKE 'a4-%'"))
         conn.execute(text("DELETE FROM audit_log WHERE action IN ('finding_status_changed', 'settings_teams_updated')"))
@@ -488,3 +490,103 @@ def test_health_page_flags_stale_failed_and_disabled_components(session, monkeyp
     assert 'id="health-banner"' in home and 'id="canary-alert"' in home and "Sistem sağlığı (heartbeat)" not in home
     session.execute(text("DELETE FROM system_heartbeats"))
     session.commit()
+
+
+# --- envanterde paket arama, desteklenmeyen runtime, sunucu duzenleme --------------------------------
+
+
+def _inventory(components):
+    return gzip.compress(json.dumps({"bomFormat": "CycloneDX", "components": [
+        {"type": "library", "name": n, "version": v,
+         "properties": [{"name": "aquasecurity:trivy:SrcName", "value": s}]} for n, v, s in components]}).encode())
+
+
+def test_package_search_lists_installed_hosts_and_images_without_any_finding(session):
+    from core.models import HostScan
+
+    host, empty = _host(session, "web-01"), _host(session, "never-collected")
+    session.add_all([
+        HostScan(host_id=host.id, status="success", sbom_gz=_inventory([("libssl-old", "1.0", "openssl-old")])),
+        HostScan(host_id=host.id, status="success", sbom_gz=_inventory([("libssl3", "3.0.2", "openssl"), ("<b>x</b>openssl", "1", "x")]),
+                 third_party_packages=[{"name": "openssl-vendor", "version": "9", "reason": "r"}]),
+        Image(digest=DIGEST, status="ready", sbom_gz=_inventory([("openssl", "3.0.11", "openssl")])),
+        ImageInstance(host_id=host.id, container_name="web", runtime="docker", image_ref="r/web:1", image_id=DIGEST,
+                      platform_digest=DIGEST, origin="registry_verified", repo_digests=[], running=True),
+    ])
+    session.commit()
+    client = _client(session, "viewer")
+    page = client.get("/blast-radius?q=OpenSSL").text
+    section = page.split('id="inventory-search"')[1].split('id="repo-blast"')[0]
+    assert "libssl3" in section and "3.0.2" in section and "openssl-vendor" in section and "3. parti" in section
+    assert "3.0.11" in section and "never-collected" in section
+    assert "libssl-old" not in section, "yalniz EN SON envanter"
+    assert "<b>x</b>" not in section and "&lt;b&gt;x&lt;/b&gt;" in section
+    for query in ("CVE-2099-1", "o"):
+        assert 'id="inventory-search"' not in client.get(f"/blast-radius?q={query}").text
+    assert empty.id
+
+
+def test_unreadable_inventory_is_reported_not_hidden(session):
+    from app.inventory_search import search_inventory
+    from core.models import HostScan
+
+    host = _host(session)
+    session.add(HostScan(host_id=host.id, status="success", sbom_gz=b"not-gzip"))
+    session.commit()
+    result = search_inventory(session, "bash")
+    assert result["hosts"] == [] and [h.id for h in result["hosts_without_inventory"]] == [host.id]
+
+
+def test_unsupported_runtime_appears_in_coverage_and_on_the_server_page(session):
+    from core.models import HostScan
+
+    host = _host(session, "k8s-01")
+    session.add(HostScan(host_id=host.id, status="success", details={"unsupported_runtime": "kubernetes_or_cri"}))
+    session.commit()
+    client = _client(session, "viewer")
+    for path in ("/coverage", f"/infra/servers/{host.id}"):
+        assert "UNSUPPORTED_RUNTIME" in client.get(path).text, path
+    assert "Kubernetes / CRI-O kurulu" in client.get("/coverage").text
+
+
+HOST_KEY_A = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPXllB7qZAJwN454si83G9jn5SDnYWhQiw12vW2FxP2Q"
+HOST_KEY_B = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF7Bcs2304NfgfUDoONixvhTPGX1sOslahHGM2ZB42af"
+
+
+def test_server_edit_keeps_history_and_requires_confirmation_for_a_new_host_key(session):
+    from core.host_validation import parse_host_key
+    from core.models import CollectionJob
+
+    fingerprint_a, fingerprint_b = parse_host_key(HOST_KEY_A)[2], parse_host_key(HOST_KEY_B)[2]
+    host = _host(session, "edit-01")
+    host.host_key, host.host_key_fingerprint, host.last_collect_error = HOST_KEY_A, fingerprint_a, "timeout"
+    session.add(CollectionJob(host_id=host.id, status="pending", reason="scheduled", hostname=host.hostname, ip=host.ip,
+                              ssh_port=22, ssh_user="secscanner", credential_ref="prod-web", host_key=HOST_KEY_A,
+                              environment="prod"))
+    _host_findings(session, host, [_vuln("CVE-2099-1")])
+    viewer = _client(session, "viewer")
+    assert viewer.get(f"/infra/servers/{host.id}/edit").status_code == 403
+    client = _client(session, "admin")
+    assert 'value="edit-01"' in client.get(f"/infra/servers/{host.id}/edit").text
+    base = {"hostname": "edit-02", "ip": "10.0.0.8", "ssh_port": "22", "ssh_user": "secscanner", "credential_ref": "prod-web",
+            "environment": "prod", "owner": "ekip", "host_key": HOST_KEY_B, "csrf_token": _csrf(client)}
+    denied = client.post(f"/infra/servers/{host.id}/edit", data=base, follow_redirects=False)
+    assert denied.status_code == 400 and "parmak izini girmek ZORUNLU" in denied.text
+    wrong = client.post(f"/infra/servers/{host.id}/edit", data={**base, "expected_fingerprint": fingerprint_a},
+                        follow_redirects=False)
+    assert wrong.status_code == 400
+    ok = client.post(f"/infra/servers/{host.id}/edit", data={**base, "expected_fingerprint": fingerprint_b},
+                     follow_redirects=False)
+    assert ok.status_code == 303, ok.text
+    session.expire_all()
+    updated = session.get(Host, host.id)
+    assert (updated.hostname, updated.ip, updated.host_key_fingerprint, updated.last_collect_error) == (
+        "edit-02", "10.0.0.8", fingerprint_b, None)
+    assert session.execute(select(CollectionJob.status).where(CollectionJob.host_id == host.id)).scalar_one() == "cancelled"
+    assert session.execute(select(func.count()).select_from(HostFinding).where(HostFinding.host_id == host.id)).scalar_one() == 1
+    audit = session.execute(select(AuditLog).where(AuditLog.action == "host_updated")).scalars().all()[-1]
+    assert audit.detail["changes"]["ip"] == ["10.0.0.7", "10.0.0.8"] and "host_key" not in audit.detail["changes"]
+    _host(session, "taken-name")
+    clash = client.post(f"/infra/servers/{host.id}/edit",
+                        data={**base, "hostname": "taken-name", "expected_fingerprint": fingerprint_b}, follow_redirects=False)
+    assert clash.status_code == 400 and "zaten kayıtlı" in clash.text
