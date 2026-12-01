@@ -223,3 +223,12 @@ Ortam: izole compose projesi; hedefler konteyner (Debian 12 + Docker deposundan 
 | A3-9 | E2E imaj birleşimi: debian 11-slim 420 bulgu (208 iki motor, 209 Trivy, 3 Grype); eşleştirme 2 imaj 7 sn, 3 sunucu 11–13 sn | AMPİRİK | |
 | A3-10 | Migration 0015: eski ikili-paket satırları kaynak pakette birleşti, olay geçmişi taşındı (`KEY_MERGED`), downgrade→upgrade çalıştı; `alembic check` farkı yalnız eski indekslerde | AMPİRİK | |
 | A3-11 | Grype sürümü ve arşiv özeti resmi `grype_0.122.1_checksums.txt` ile pinli | DOKÜMAN + checksum | https://github.com/anchore/grype/releases/tag/v0.122.1 |
+
+## A4 doğrulamaları — 2026-12-01
+
+| # | Bulgu | Yöntem | Kaynak |
+|---|---|---|---|
+| A4-1 | **A2 ve A3 commit'lerinde panel imajı açılmıyordu** (`ModuleNotFoundError: adapters`); A1 commit'inde açılıyordu. Düzeltildi, `tests/unit/test_service_images.py` eklendi | AMPİRİK (üç commit'ten imaj derlenip import edildi) | |
+| A4-2 | Varsayılan compose yığını (postgres, migrate, orchestrator, worker, executor, ssh-gate, app, watchdog) izole projede açıldı; app ve orchestrator `/healthz` 200; loglarda traceback yok | AMPİRİK | |
+| A4-3 | Panel (sentetik veri) headless Chromium'da 14 sayfa × açık/koyu/390 px: tümü 200, konsol hatası ve `alert` yok; ilk turda 390 px'te 5 detay sayfası taşıyordu ve 1366 px'te bulgu tablolarının son sütunları kesiliyordu → düzeltildi, ikinci turda yatay taşma 0 | AMPİRİK | Playwright 1.49.0 |
+| A4-4 | Migration 0016 (`all_findings` görünümü) downgrade→upgrade | AMPİRİK | |

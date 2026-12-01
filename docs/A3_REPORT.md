@@ -53,3 +53,5 @@ Bildirim, dışa aktarma, aksiyon metinleri, UI bütünlüğü (A4) · pilot, IM
 - [x] Runtime eşlemesi, RHEL kapısı, panel
 - [x] Çalıştırıp doğrula: test paketi, migration turu, E2E (SSH → üç motor → bulgu)
 - [ ] İnsan: iç registry alan adı; ilk gerçek sunucuda kuru envanter; RHEL lab doğrulaması
+
+> A4 notu: bu surumde panel imaji `adapters` paketi olmadan acilamiyordu; bkz. [A4_REPORT.md](A4_REPORT.md).

@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% from "_macros.html" import infra_nav %}
 {% block title %}İmajlar{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>İmajlar</h2>
-  <div class="page-actions"><a class="btn" href="/infra">Genel bakış</a></div>
 </div>
+{{ infra_nav("/infra/images") }}
 <p class="hint">Aynı digest bir kez taranır; sonuç onu kullanan tüm sunucu ve repolara yansır. <strong>Sunucuda çalışan</strong> = kesin; <strong>repo</strong> = yaklaşık (etiket, üretimde çalışan digest olmayabilir). İmaj içeriği saklanmaz, yalnızca paket envanteri tutulur.</p>
 <div class="table-wrap">
 <table>

@@ -16,6 +16,7 @@ from starlette.requests import Request
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
+from core.finding_actions import MANUAL_ALLOWED_STATUSES
 from core.models import Finding, FindingEvent, FindingSource, ScanRun, User
 from core.view_policy import default_view_clause
 from core.settings_store import SLA_DAYS_KEY, get_setting
@@ -33,9 +34,7 @@ def _sla_info(finding: Finding, sla_days: dict) -> dict:
 
 # master_prompt.md 4.3: RESOLVED sadece eslestirme motorunun (sanity-gate
 # gecmis, taze advisory DB ile) karari -- panelden elle set EDILEMEZ.
-_MANUAL_ALLOWED_STATUSES = {
-    "OPEN", "IN_PROGRESS", "REOPENED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK",
-}
+_MANUAL_ALLOWED_STATUSES = set(MANUAL_ALLOWED_STATUSES)
 
 
 @router.get("/findings")

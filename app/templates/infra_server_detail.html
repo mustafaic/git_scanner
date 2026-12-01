@@ -12,7 +12,8 @@
 {% if dry %}<div class="flash flash-ok">Kuru envanter modu: yalnız envanter toplanır. Zafiyet eşleştirmesi, bulgu üretimi ve imaj çekimi YOK.</div>{% endif %}
 
 <div class="card">
-  <table>
+  <div class="table-wrap">
+  <table class="kv">
     <tbody>
       <tr><td>IP : port</td><td>{{ host.ip }} : {{ host.ssh_port }}</td></tr>
       <tr><td>SSH kullanıcısı / anahtar referansı</td><td>{{ host.ssh_user }} / <code>{{ host.credential_ref }}</code></td></tr>
@@ -27,6 +28,7 @@
       <tr><td>Son başarılı tarama</td><td>{% if host.last_success_scan_at %}{{ host.last_success_scan_at | ts }}{% else %}-{% endif %}</td></tr>
     </tbody>
   </table>
+  </div>
   {% if user.role == "admin" %}
   <div class="row-actions">
     <form method="post" action="/infra/servers/{{ host.id }}/scan-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">Şimdi tara</button></form>
@@ -69,7 +71,7 @@
 <div class="card" id="containers">
   <h3>Çalışan container'lar ({{ containers | length }})</h3>
   <div class="table-wrap">
-  <table>
+  <table class="wrap-cells">
     <thead><tr><th class="col-num">#</th><th>Container</th><th>İmaj referansı</th><th>Kaynak</th><th>Tarama</th><th>Boyut (sıkıştırılmış)</th><th>Son görülme</th></tr></thead>
     <tbody>
       {% for row in containers %}
@@ -91,14 +93,14 @@
   {% if show_all %}<p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/infra/servers/{{ host.id }}">Varsayılan görünüme dön</a></p>
   {% elif hidden_count %}<p class="hint"><strong>{{ hidden_count }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/servers/{{ host.id }}?show=all">Hepsini göster</a></p>{% endif %}
   <div class="table-wrap">
-  <table>
+  <table class="wrap-cells">
     <thead><tr><th class="col-num">#</th><th>Kaynak paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th></tr></thead>
     <tbody>
       {% for f in findings %}
       <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
         <td class="col-num">{{ loop.index }}</td>
         <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ f.package_name }}</a></td>
-        <td>{{ f.version }}</td><td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+        <td>{{ f.version }}</td><td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
         <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{% if f.fix_note == 'fix_requires_esm' %} <span class="badge badge-warning" title="Düzeltme yalnız Ubuntu Pro/ESM deposunda">ESM gerekli</span>{% endif %}</td>
@@ -114,6 +116,7 @@
 
 <div class="card">
   <h3>Tarama geçmişi</h3>
+  <div class="table-wrap">
   <table>
     <thead><tr><th>Zaman</th><th>Durum</th><th>Paket</th><th>Hata</th></tr></thead>
     <tbody>
@@ -121,5 +124,6 @@
       {% else %}<tr><td colspan="4">Henüz tarama yok.</td></tr>{% endfor %}
     </tbody>
   </table>
+  </div>
 </div>
 {% endblock %}

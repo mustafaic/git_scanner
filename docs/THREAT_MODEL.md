@@ -390,3 +390,17 @@ ssh-gate listesi hedefi sınırlar).
 
 Kalan risk: Grype DB'sinin içeriği anchore'un yayın zincirine güvenilerek alınır; ele geçirilmiş bir yayın
 yanlış bulgu ekleyebilir veya (yalnız Grype'ın bildirdiği bulguları) kaldırabilir.
+
+## A4: elle durum, bildirim, dışa aktarma (2026-12-01)
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| Durum değiştirme (imaj/sunucu) | Yetkisiz bastırma, CSRF, sahte RESOLVED, izsiz kabul | admin + CSRF; RESOLVED reddedilir; bastırma için gerekçe zorunlu; olay (kim/ne/neden) + audit log; motorlar bastırılmışı değiştirmez | `test_viewer_and_missing_csrf_*`, `test_status_rules`, `test_engines_never_override_*` |
+| E-posta gövdesi | Sunucu/container/paket adıyla başlık ya da satır enjeksiyonu | Kontrol karakterleri temizlenir, uzunluk sınırı, düz metin; konu yalnız sayı içerir | `test_host_key_mismatch_*` |
+| Teams (dış hizmet) | Şirket verisinin dışarı çıkması | Yalnız sayı + panel bağlantısı; olay başına açma anahtarı | `test_teams_message_never_contains_*` |
+| Bildirim güvenilirliği | Gönderim hatasında sessiz kayıp; tekrar seli | Kayıt+gönderim savepoint'te (hata = yeniden dene); (olay öğesi, kanal, alıcı) tekil; konsolide mesaj; döngü hatadan etkilenmez | `test_failed_delivery_*`, `test_new_critical_findings_*` |
+| CSV dışa aktarma | Elektronik tablo formül enjeksiyonu (tüm dışa aktarmalar; repo CSV'leri de dahil) | `= + - @ TAB CR` ile başlayan hücreye tırnak | `test_csv_exports_neutralise_spreadsheet_formulas` |
+| Yeni API uçları | Yetkisiz toplu okuma (sunucu adları, paketler) | Mevcut salt-okunur token (hash'li, iptal/süre); satır limiti; süzgeçler beyaz liste + parametreli | `test_api_serves_infrastructure_findings_to_tokens_only` |
+
+Kalan risk: API token'ları kapsam (scope) ayrımı yapmaz; repo bulgularını okuyabilen token artık imaj ve
+sunucu bulgularını da (sunucu adları dahil) okur.

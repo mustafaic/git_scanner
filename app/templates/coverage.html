@@ -206,6 +206,10 @@
   <ul class="hint">
     {% for i in img.not_assessed[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ (i.not_assessed_reason or i.last_error or i.status) | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
   </ul>
+  <h4>PARTIAL / başarısız imaj eşleştirmesi (hiçbir bulgu kapatılmadı) — {{ img.partial | length }}</h4>
+  <ul class="hint">
+    {% for i in img.partial[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ i.last_match_status }}: {{ i.last_error or '-' }}</li>{% else %}<li>Yok.</li>{% endfor %}
+  </ul>
   <h4>EOL tabanlı imajlar (sonuçlar güvenilir değil) — {{ img.eosl | length }}</h4>
   <ul class="hint">
     {% for i in img.eosl[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ i.os_family }} {{ i.os_name }}</li>{% else %}<li>Yok.</li>{% endfor %}

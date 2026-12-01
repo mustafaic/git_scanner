@@ -1,15 +1,15 @@
 {% extends "base.html" %}
+{% from "_macros.html" import infra_nav %}
 {% block title %}Altyapı Güvenliği{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>Altyapı Güvenliği: İmajlar</h2>
+  <h2>Altyapı Güvenliği</h2>
   <div class="page-actions">
-    <a class="btn" href="/infra/servers">Sunucular</a>
-    <a class="btn" href="/infra/host-findings">Sunucu bulguları</a>
-    <a class="btn" href="/infra/images">İmajlar</a>
-    <a class="btn" href="/infra/findings">İmaj bulguları</a>
+    <a class="btn" href="/infra/all-findings/export.csv" title="Repo, imaj ve sunucu açık bulguları tek dosyada">Tüm bulgular (CSV)</a>
+    <a class="btn" href="/infra/all-findings/export.json">Tüm bulgular (JSON)</a>
   </div>
 </div>
+{{ infra_nav("/infra") }}
 
 {% if not cov.enabled_seen and not status_counts %}
 <div class="card">

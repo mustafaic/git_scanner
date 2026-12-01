@@ -7,6 +7,8 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY core ./core
+# core.image_model / core.engine_union motor sonuc tiplerini adapters'tan alir (A2'den beri; eksikti).
+COPY adapters ./adapters
 COPY app ./app
 # Sadece bu script (RUNBOOK.md 3: ilk admin bootstrap/parola sifirlama
 # "docker compose exec app python tools/create_admin.py" ile calisir).

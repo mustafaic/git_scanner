@@ -57,3 +57,5 @@ egress otomatik doğrulaması (A5). Onay bekleyenler: K2, K4, K5.
 - [x] `docker save` yolu (kapalı)
 - [x] Çalıştırıp doğrula: test paketi, migration turu, E2E, saldırı girdileri, kurulum/kaldırma
 - [ ] İnsan: iç registry alan adı; ilk gerçek sunucuda kuru envanter (A1'den bekliyor)
+
+> A4 notu: bu surumde panel imaji `adapters` paketi olmadan acilamiyordu; bkz. [A4_REPORT.md](A4_REPORT.md).

@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
 from core.enrichment import enrich_findings
+from core.infra_notifications import infra_digest_counts, notify_infra
 from core.logging_setup import configure_logging
 from core.metrics import (
     GITHUB_RATE_LIMIT_REMAINING,
@@ -457,7 +458,9 @@ def _send_daily_digest(
             select(func.count()).select_from(Finding).where(Finding.kev.is_(True), Finding.first_seen_at >= window_start, Finding.baseline.is_(False))
         ).scalar_one(),
     }
-    digest = build_daily_digest_summary(counts)
+    infra_enabled = settings.image_scan_enabled or settings.host_scan_enabled
+    digest = build_daily_digest_summary(
+        counts, infra=infra_digest_counts(session, window_start) if infra_enabled else None)
     today = dt.datetime.now(dt.timezone.utc).date().isoformat()
     record_and_maybe_send(
         session, event_type=EVENT_DAILY_DIGEST, dedup_key=f"daily_digest:{today}", channel=CHANNEL_EMAIL,
@@ -570,11 +573,23 @@ def _grype_db_loop() -> None:
     _interval_loop("Grype DB mirror", "mirror_grype", settings.trivy_db_sync_interval_hours, _run_grype_db_sync)
 
 
+def _notify_infra() -> None:
+    """A4: kritik imaj/sunucu bulgusu ve host anahtari uyusmazligi. Bildirim hatasi tarama dongusunu bozmaz."""
+    try:
+        with session_scope() as session:
+            smtp_settings, recipients = _build_notification_config(session)
+            teams_settings = _build_teams_config(session)
+            notify_infra(session, smtp_settings, recipients, teams_settings, settings.panel_base_url)
+    except Exception:  # noqa: BLE001
+        LOG.exception("Altyapi bildirimleri islenemedi")
+
+
 def _run_image_cycle() -> None:
     """V3-2 D3-D5: referans cozumu -> cekim/envanter -> eslestirme -> lifecycle."""
     summary = run_image_cycle(ImageCfg.from_settings(settings), match_interval_hours=settings.image_cycle_interval_hours)
     with session_scope() as session:
         _write_heartbeat(session, "image_scan", summary)
+    _notify_infra()
 
 
 def _run_host_cycle() -> None:
@@ -582,6 +597,7 @@ def _run_host_cycle() -> None:
     summary = run_host_cycle(HostCfg.from_settings(settings))
     with session_scope() as session:
         _write_heartbeat(session, "host_scan", summary)
+    _notify_infra()
 
 
 def _run_daily_digest() -> None:

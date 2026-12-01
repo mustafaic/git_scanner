@@ -6,17 +6,23 @@ uzunluk limitleri (adapters/trivy_image.py). Digest URL parametresi katı regex 
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Form, HTTPException
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
-from app.deps import get_db, render_page, require_user, templates
+from app.auth_service import record_audit
+from app.csrf import require_csrf
+from app.deps import get_db, render_page, require_admin, require_user, templates
+from app.finding_export import IMAGE_FIELDS, image_rows, unified_rows, UNIFIED_FIELDS
+from app.routes_export import csv_response, json_response
 from app.infra_queries import (
     DIGEST_RE, OPEN_STATUSES, host_counts, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest,
     running_by_digest,
 )
 from core.config import load_settings
+from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.models import Image, ImageFinding, ImageFindingEvent, User
 from core.view_policy import image_default_view_clause
 
@@ -163,6 +169,30 @@ def infra_findings(
     )
 
 
+@router.get("/infra/findings/export.csv")
+def export_image_findings_csv(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    return csv_response(IMAGE_FIELDS, image_rows(db, status), "image_findings.csv")
+
+
+@router.get("/infra/findings/export.json")
+def export_image_findings_json(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    return json_response(image_rows(db, status), "image_findings.json")
+
+
+@router.get("/infra/all-findings/export.csv")
+def export_all_findings_csv(
+    status: str = "", source_type: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
+):
+    return csv_response(UNIFIED_FIELDS, unified_rows(db, status, source_type), "all_findings.csv")
+
+
+@router.get("/infra/all-findings/export.json")
+def export_all_findings_json(
+    status: str = "", source_type: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
+):
+    return json_response(unified_rows(db, status, source_type), "all_findings.json")
+
+
 @router.get("/infra/findings/{finding_id}")
 def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     finding = db.get(ImageFinding, finding_id)
@@ -176,6 +206,24 @@ def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depe
     return render_page(
         request, "infra_finding_detail.html",
         {"finding": finding, "events": events, "refs": refs, "repo_names": cov["repo_names"],
-         "running": running_by_digest(db, [finding.image_digest]).get(finding.image_digest, [])},
+         "running": running_by_digest(db, [finding.image_digest]).get(finding.image_digest, []),
+         "manual_statuses": sorted(MANUAL_ALLOWED_STATUSES)},
         user=user,
     )
+
+
+@router.post("/infra/findings/{finding_id}/status")
+def update_image_finding_status(
+    finding_id: int, new_status: str = Form(...), reason: str = Form(""), db: DbSession = Depends(get_db),
+    user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+):
+    finding = db.get(ImageFinding, finding_id)
+    if finding is None:
+        raise HTTPException(status_code=404, detail="bulgu bulunamadi")
+    try:
+        old, new, cleaned = apply_manual_status(db, finding, ImageFindingEvent, new_status, user.username, reason)
+    except StatusError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    record_audit(db, user, "finding_status_changed", "image_finding", str(finding.id),
+                 {"from": old, "to": new, "reason": cleaned})
+    return RedirectResponse(f"/infra/findings/{finding_id}", status_code=303)

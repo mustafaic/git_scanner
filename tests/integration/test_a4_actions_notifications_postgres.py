@@ -1,0 +1,405 @@
+"""A4: imaj/sunucu bulgularinda elle durum, bildirim olaylari, disa aktarma/API ve panel entegrasyonu."""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import io
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.orm import sessionmaker
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL ayarli degil (gercek Postgres gerekir)")
+
+from adapters.trivy_image import ParsedVuln  # noqa: E402
+from core import auth, infra_notifications  # noqa: E402
+from core.image_model import host_fix_fn, ingest_host_findings, ingest_image_findings, resolve_unreferenced  # noqa: E402
+from core.infra_notifications import infra_digest_counts, notify_infra  # noqa: E402
+from core.models import (  # noqa: E402
+    ApiToken, AuditLog, Finding, Host, HostFinding, HostFindingEvent, Image, ImageFinding, ImageFindingEvent, ImageInstance,
+    NotificationLog, Repository, User,
+)
+from core.notifications import SmtpSettings, TeamsSettings, build_daily_digest_summary  # noqa: E402
+
+NOW = dt.datetime.now(dt.timezone.utc)
+DIGEST = "sha256:" + "d" * 64
+EVIL = "=cmd|'/c calc'!A1"
+SMTP = SmtpSettings("smtp.corp.example", 25, False, "scanner@corp.example")
+TEAMS = TeamsSettings("https://teams.example/webhook", {"critical_infra_finding": True, "host_key_mismatch": True})
+PASSWORD = "Sifre-123456!"
+
+
+@pytest.fixture()
+def session():
+    eng = create_engine(DATABASE_URL, future=True)
+    with eng.begin() as conn:
+        for t in ("notification_log", "host_finding_events", "host_findings", "host_scans", "image_instances", "hosts",
+                  "image_finding_events", "image_findings", "images", "repo_image_refs", "finding_sources", "finding_events",
+                  "findings", "repositories", "sessions", "api_tokens"):
+            conn.execute(text(f"DELETE FROM {t}"))
+        conn.execute(text("DELETE FROM users WHERE username LIKE 'a4-%'"))
+        conn.execute(text("DELETE FROM audit_log WHERE action IN ('finding_status_changed', 'settings_teams_updated')"))
+    s = sessionmaker(bind=eng, expire_on_commit=False, future=True)()
+    yield s
+    s.close()
+    eng.dispose()
+
+
+def _vuln(vuln_id, score=9.8, name="openssl", engines=("trivy",), source=None):
+    return ParsedVuln("os-pkgs", "debian", name, "3.0.1-1", f"pkg:deb/debian/{name}@3.0.1-1", f"pkg:deb/debian/{name}@3.0.1-1",
+                      vuln_id, [], "HIGH", score, None, None, "debian", "affected", None, engines=engines, source_package=source or name,
+                      binaries=((name, "3.0.1-1"),))
+
+
+def _host(session, name="web-01", **kw):
+    h = Host(hostname=name, ip="10.0.0.7", ssh_port=22, ssh_user="secscanner", credential_ref="prod-web", host_key="k",
+             host_key_fingerprint="SHA256:x", environment="prod", **kw)
+    session.add(h)
+    session.commit()
+    return h
+
+
+def _host_findings(session, host, vulns, baseline=False, ok=True):
+    ingest_host_findings(session, host.id, 1, ok, vulns, baseline, fix_fn=host_fix_fn("debian"), engines_ok={"trivy"})
+    session.commit()
+
+
+def _image_findings(session, vulns, baseline=False, host=None):
+    if session.get(Image, DIGEST) is None:
+        session.add(Image(digest=DIGEST, status="ready"))
+    if host is not None:
+        session.add(ImageInstance(host_id=host.id, container_name="web", runtime="docker", image_ref="r/web:1", image_id=DIGEST,
+                                  platform_digest=DIGEST, origin="registry_verified", repo_digests=[], running=True))
+    ingest_image_findings(session, DIGEST, 1, True, vulns, baseline)
+    session.commit()
+
+
+def _client(session, role="admin"):
+    name = f"a4-{role}"
+    if session.execute(select(User).where(User.username == name)).scalar_one_or_none() is None:
+        session.add(User(username=name, password_hash=auth.hash_password(PASSWORD), role=role, is_active=True))
+        session.commit()
+    from app.main import app
+
+    client = TestClient(app, base_url="https://testserver")
+    client.__enter__()
+    token = client.get("/login").text.split('name="csrf_token" value="')[1].split('"')[0]
+    r = client.post("/login", data={"username": name, "password": PASSWORD, "csrf_token": token}, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    return client
+
+
+def _csrf(client, path="/"):
+    return client.get(path).text.split('name="csrf_token" value="')[1].split('"')[0]
+
+
+# --- elle durum -------------------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["image", "host"])
+def kind(request, session):
+    host = _host(session)
+    if request.param == "image":
+        _image_findings(session, [_vuln("CVE-2099-1")], host=host)
+        return "/infra/findings", ImageFinding, ImageFindingEvent, session.execute(select(ImageFinding)).scalar_one()
+    _host_findings(session, host, [_vuln("CVE-2099-1")])
+    return "/infra/host-findings", HostFinding, HostFindingEvent, session.execute(select(HostFinding)).scalar_one()
+
+
+def _post(client, base, finding_id, **data):
+    if "csrf_token" not in data:
+        data["csrf_token"] = _csrf(client, f"{base}/{finding_id}")
+    return client.post(f"{base}/{finding_id}/status", data=data, follow_redirects=False)
+
+
+def test_admin_changes_status_with_audit_and_actor(session, kind):
+    base, model, event_model, f = kind
+    client = _client(session)
+    r = _post(client, base, f.id, new_status="ACCEPTED_RISK", reason="  telafi edici kontrol\n var ")
+    assert r.status_code == 303
+    session.expire_all()
+    assert session.get(model, f.id).lifecycle_status == "ACCEPTED_RISK"
+    event = session.execute(select(event_model).where(event_model.event_type == "status_changed_manual")).scalar_one()
+    assert (event.actor, event.reason, event.from_status, event.to_status) == (
+        "a4-admin", "telafi edici kontrol var", "OPEN", "ACCEPTED_RISK")
+    audit = session.execute(select(AuditLog).where(AuditLog.action == "finding_status_changed")).scalar_one()
+    assert audit.target_type.endswith("_finding") and audit.detail["to"] == "ACCEPTED_RISK"
+    page = client.get(f"{base}/{f.id}").text
+    assert "a4-admin" in page and "telafi edici kontrol var" in page
+    assert "CVE-2099-1" not in client.get(base + "?show=all").text, "kabul edilen risk acik listede gorunmez"
+
+
+@pytest.mark.parametrize("data,code", [
+    ({"new_status": "RESOLVED", "reason": "x"}, 400), ({"new_status": "SILINDI", "reason": "x"}, 400),
+    ({"new_status": "FALSE_POSITIVE", "reason": "   "}, 400), ({"new_status": "IN_PROGRESS"}, 303),
+])
+def test_status_rules(session, kind, data, code):
+    base, model, _, f = kind
+    assert _post(_client(session), base, f.id, **data).status_code == code
+
+
+def test_viewer_and_missing_csrf_cannot_change_status(session, kind):
+    base, model, _, f = kind
+    viewer = _client(session, "viewer")
+    assert 'id="status-change"' not in viewer.get(f"{base}/{f.id}").text
+    assert _post(viewer, base, f.id, new_status="IN_PROGRESS").status_code == 403
+    admin = _client(session)
+    assert 'id="status-change"' in admin.get(f"{base}/{f.id}").text
+    assert admin.post(f"{base}/{f.id}/status", data={"new_status": "IN_PROGRESS"}, follow_redirects=False).status_code in (400, 403, 422)
+    assert _post(admin, base, 999999, new_status="IN_PROGRESS", csrf_token=_csrf(admin)).status_code == 404
+    session.expire_all()
+    assert session.get(model, f.id).lifecycle_status == "OPEN"
+
+
+def test_engines_never_override_a_suppressed_status(session):
+    host = _host(session)
+    _host_findings(session, host, [_vuln("CVE-2099-1")])
+    _image_findings(session, [_vuln("CVE-2099-1")])
+    for model in (HostFinding, ImageFinding):
+        session.execute(select(model)).scalar_one().lifecycle_status = "FALSE_POSITIVE"
+    session.commit()
+    _host_findings(session, host, [_vuln("CVE-2099-1")])  # yine goruluyor
+    _host_findings(session, host, [])  # kayboldu
+    _image_findings(session, [])
+    resolve_unreferenced(session, [], collection_ok=True)
+    session.commit()
+    session.expire_all()
+    for model in (HostFinding, ImageFinding):
+        assert session.execute(select(model.lifecycle_status)).scalar_one() == "FALSE_POSITIVE"
+
+
+# --- bildirimler ------------------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def outbox(monkeypatch):
+    box = {"email": [], "teams": [], "fail": False}
+
+    def email(smtp, to, subject, body):
+        if box["fail"]:
+            raise OSError("smtp yok")
+        box["email"].append((to, subject, body))
+
+    monkeypatch.setattr(infra_notifications, "send_email", email)
+    monkeypatch.setattr(infra_notifications, "send_teams_message", lambda url, title, body: box["teams"].append((title, body)))
+    return box
+
+
+def _notify(session, smtp=SMTP, teams=TEAMS, recipients=("sec@corp.example",)):
+    out = notify_infra(session, smtp, list(recipients), teams, "https://panel.corp.example")
+    session.commit()
+    return out
+
+
+def test_new_critical_findings_are_consolidated_once(session, outbox):
+    host = _host(session)
+    _host_findings(session, host, [_vuln("CVE-2099-1"), _vuln("CVE-2099-2", score=5.0, name="low")])
+    _host_findings(session, _host(session, "base-01"), [_vuln("CVE-2099-3")], baseline=True)
+    _image_findings(session, [_vuln("CVE-2099-4")], host=host)
+    _notify(session)
+    assert len(outbox["email"]) == 1
+    to, subject, body = outbox["email"][0]
+    assert to == "sec@corp.example" and "2 yeni kritik bulgu" in subject
+    assert "web-01 (prod): CVE-2099-1 openssl" in body and "çalışan: web-01/web" in body and "CVE-2099-4" in body
+    assert "CVE-2099-2" not in body and "CVE-2099-3" not in body, "dusuk skor ve baseline bildirilmez"
+    _notify(session)
+    assert len(outbox["email"]) == 1 and len(outbox["teams"]) == 1, "ayni bulgu bir kez"
+    _host_findings(session, host, [_vuln("CVE-2099-1"), _vuln("CVE-2099-5", score=1.0, name="x")])
+    row = session.execute(select(HostFinding).where(HostFinding.canonical_vulnerability_id == "CVE-2099-5")).scalar_one()
+    _notify(session)
+    assert len(outbox["email"]) == 1
+    row.kev = True  # sonradan KEV'e girdi
+    session.commit()
+    _notify(session)
+    assert len(outbox["email"]) == 2 and "CVE-2099-5" in outbox["email"][1][2] and "KEV" in outbox["email"][1][2]
+
+
+@pytest.mark.parametrize("scans,baseline", [(1, True), (2, False)])
+def test_new_vulnerable_deployment_notifies_but_onboarding_does_not(session, outbox, tmp_path, scans, baseline):
+    """Sunucu ilk eklendiginde gorulen imaj sessizdir; sonradan kurulan zafiyetli imaj bildirilir."""
+    from core.models import HostScan
+    from orchestrator.images import deployed_after_onboarding
+
+    host = _host(session)
+    for hours in range(scans, 0, -1):
+        session.add(HostScan(host_id=host.id, status="inventory", started_at=NOW - dt.timedelta(hours=hours)))
+    _image_findings(session, [], host=host)
+    session.commit()
+    assert deployed_after_onboarding(session, DIGEST) is (not baseline)
+    _image_findings(session, [_vuln("CVE-2099-9")], baseline=not deployed_after_onboarding(session, DIGEST))
+    _notify(session, teams=None)
+    assert len(outbox["email"]) == (0 if baseline else 1)
+
+
+def test_teams_message_never_contains_asset_package_or_cve_names(session, outbox):
+    host = _host(session, "gizli-sunucu")
+    _host_findings(session, host, [_vuln("CVE-2099-1", name="gizli-paket")])
+    _notify(session)
+    title, body = outbox["teams"][0]
+    assert title == "Kritik altyapı bulgusu" and "1 yeni kayıt" in body and "https://panel.corp.example/infra" in body
+    for secret in ("gizli-sunucu", "gizli-paket", "CVE-2099-1", "10.0.0.7"):
+        assert secret not in title + body
+
+
+def test_teams_event_toggle_and_disabled_channels(session, outbox):
+    _host_findings(session, _host(session), [_vuln("CVE-2099-1")])
+    assert _notify(session, smtp=None, teams=None) == {}
+    _notify(session, smtp=None, teams=TeamsSettings("https://t.example/x", {}))
+    assert outbox == {"email": [], "teams": [], "fail": False}
+    assert session.execute(select(func.count()).select_from(NotificationLog)).scalar_one() == 0
+
+
+def test_failed_delivery_is_retried_instead_of_lost(session, outbox):
+    _host_findings(session, _host(session), [_vuln("CVE-2099-1")])
+    outbox["fail"] = True
+    _notify(session, teams=None)
+    assert session.execute(select(func.count()).select_from(NotificationLog)).scalar_one() == 0
+    outbox["fail"] = False
+    _notify(session, teams=None)
+    assert len(outbox["email"]) == 1
+
+
+def test_suppressed_and_resolved_findings_are_not_notified(session, outbox):
+    host = _host(session)
+    _host_findings(session, host, [_vuln("CVE-2099-1"), _vuln("CVE-2099-2", name="b")])
+    rows = session.execute(select(HostFinding).order_by(HostFinding.id)).scalars().all()
+    rows[0].lifecycle_status, rows[1].lifecycle_status = "ACCEPTED_RISK", "RESOLVED"
+    session.commit()
+    _notify(session)
+    assert outbox["email"] == [] and outbox["teams"] == []
+
+
+def test_host_key_mismatch_alerts_once_per_day_and_sanitises_untrusted_text(session, outbox):
+    host = _host(session, "evil\r\nBcc: x@evil.example", last_collect_error="host_key_mismatch", last_collect_at=NOW)
+    _notify(session)
+    _notify(session)
+    assert len(outbox["email"]) == 1
+    subject, body = outbox["email"][0][1:]
+    assert "host anahtarı" in subject and "\nBcc:" not in body and "\r" not in body and "evil Bcc: x@evil.example" in body
+    assert "evil" not in outbox["teams"][0][1]
+    host.last_collect_at = NOW + dt.timedelta(days=1)
+    session.commit()
+    _notify(session)
+    assert len(outbox["email"]) == 2
+
+
+def test_digest_gets_infrastructure_counts_only_when_enabled(session):
+    host = _host(session)
+    _host_findings(session, host, [_vuln("CVE-2099-1")])
+    _host_findings(session, host, [])
+    counts = infra_digest_counts(session, NOW - dt.timedelta(hours=1))
+    assert (counts["new"], counts["resolved"], counts["collect_failed"]) == (1, 1, 0)
+    with_infra = build_daily_digest_summary({"new": 0}, infra=counts)["body"]
+    assert "Altyapı (imaj/sunucu):" in with_infra and "CVE-2099-1" not in with_infra and "web-01" not in with_infra
+    assert "Altyapı" not in build_daily_digest_summary({"new": 0})["body"]
+
+
+def test_orchestrator_notification_failure_does_not_break_the_cycle(session, monkeypatch):
+    from core.db import init_engine
+    from orchestrator import main as orchestrator_main
+
+    init_engine(DATABASE_URL)
+    monkeypatch.setattr(orchestrator_main, "notify_infra", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    orchestrator_main._notify_infra()
+
+
+# --- disa aktarma + API ------------------------------------------------------------------------------
+
+
+def _seed_all(session):
+    host = _host(session, EVIL, owner="+takim")
+    _host_findings(session, host, [_vuln("CVE-2099-1", name="openssl")])
+    _image_findings(session, [_vuln("CVE-2099-2", name="@SUM(1)")], host=host)
+    session.add(Repository(github_repo_id=5, owner="acme", name="web", full_name="acme/web", default_branch="main", visibility="private"))
+    session.add(Finding(repo_id=5, lockfile_path="package-lock.json", ecosystem="npm", package_name="lodash", version="4.17.4",
+                        canonical_vulnerability_id="GHSA-aaaa-bbbb-cccc", aliases=[], verification_status="VERIFIED"))
+    session.commit()
+    return host
+
+
+def _rows(response):
+    return list(csv.DictReader(io.StringIO(response.text)))
+
+
+def test_csv_exports_neutralise_spreadsheet_formulas(session):
+    _seed_all(session)
+    client = _client(session, "viewer")
+    host = _rows(client.get("/infra/host-findings/export.csv"))
+    assert host[0]["host"] == "'" + EVIL and host[0]["owner"] == "'+takim" and host[0]["binary_packages"] == "openssl@3.0.1-1"
+    image = _rows(client.get("/infra/findings/export.csv"))
+    assert image[0]["package_name"] == "'@SUM(1)" and image[0]["running_on"] == "'" + EVIL + "/web"
+    unified = _rows(client.get("/infra/all-findings/export.csv"))
+    assert {r["source_type"] for r in unified} == {"repo", "image", "host"}
+    assert all(not v.startswith(("=", "+", "@")) for r in unified + host + image for v in r.values())
+
+
+def test_json_exports_and_status_filter(session):
+    _seed_all(session)
+    client = _client(session, "viewer")
+    r = client.get("/infra/host-findings/export.json")
+    assert "attachment" in r.headers["content-disposition"]
+    row = r.json()[0]
+    assert row["source_type"] == "host" and row["host"] == EVIL and row["severity_cvss_score"] == 9.8 and row["engines"] == ["trivy"]
+    assert client.get("/infra/host-findings/export.json?status=RESOLVED").json() == []
+    assert len(client.get("/infra/findings/export.json?status=%27%3B--").json()) == 1, "gecersiz suzgec varsayilana duser"
+    only = client.get("/infra/all-findings/export.json?source_type=image").json()
+    assert [x["source_type"] for x in only] == ["image"] and only[0]["asset"] == DIGEST
+    assert len(client.get("/infra/all-findings/export.json?source_type=x'%20OR%201=1").json()) == 3
+
+
+def test_exports_require_login(session):
+    from app.main import app
+
+    client = TestClient(app)
+    for path in ("/infra/host-findings/export.csv", "/infra/findings/export.json", "/infra/all-findings/export.csv"):
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code in (302, 303, 401, 403), path
+
+
+def test_api_serves_infrastructure_findings_to_tokens_only(session):
+    _seed_all(session)
+    client = _client(session)
+    raw, hashed = auth.generate_api_token()
+    user = session.execute(select(User).where(User.username == "a4-admin")).scalar_one()
+    session.add(ApiToken(user_id=user.id, name="a4", token_hash=hashed))
+    session.commit()
+    from app.main import app
+
+    anonymous = TestClient(app)
+    headers = {"Authorization": f"Bearer {raw}"}
+    for path, count in (("/api/host-findings", 1), ("/api/image-findings", 1), ("/api/all-findings", 3),
+                        ("/api/all-findings?source_type=repo", 1)):
+        assert anonymous.get(path).status_code == 401, path
+        assert len(anonymous.get(path, headers=headers).json()) == count, path
+
+
+# --- panel entegrasyonu ------------------------------------------------------------------------------
+
+
+def test_dashboard_card_subnav_coverage_and_settings(session):
+    client = _client(session)
+    assert 'id="infra-summary"' not in client.get("/").text, "altyapi yoksa kart yok"
+    host = _seed_all(session)
+    image = session.get(Image, DIGEST)
+    image.last_match_status, image.last_error = "partial", "grype_db_missing"
+    session.commit()
+    home = client.get("/").text
+    assert 'id="infra-summary"' in home and "Açık sunucu bulgusu" in home
+    for path in ("/infra", "/infra/servers", "/infra/host-findings", "/infra/images", "/infra/findings"):
+        page = client.get(path).text
+        assert 'class="subnav"' in page and f'href="{path}" class="active"' in page, path
+    coverage = client.get("/coverage").text
+    assert "PARTIAL / başarısız imaj eşleştirmesi" in coverage and "grype_db_missing" in coverage
+    token = _csrf(client, "/settings")
+    r = client.post("/settings/teams", data={"csrf_token": token, "event_critical_infra": "true", "event_host_key": "true"})
+    assert r.status_code == 200
+    events = session.execute(text("SELECT value -> 'events' FROM settings WHERE key = 'notifications_teams' OR key LIKE '%teams%'")).scalar()
+    assert events["critical_infra_finding"] is True and events["host_key_mismatch"] is True

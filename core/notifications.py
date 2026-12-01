@@ -231,7 +231,9 @@ def record_and_maybe_send(
     return sent_count
 
 
-def build_daily_digest_summary(counts: Dict[str, int], as_of: Optional[dt.date] = None) -> Dict[str, Any]:
+def build_daily_digest_summary(
+    counts: Dict[str, int], as_of: Optional[dt.date] = None, infra: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
     """Saf metin uretimi -- sayilari DB'den CAGIRAN taraf toplar (bkz.
     orchestrator/main.py), bu fonksiyon sadece konsolide ozet metnini
     kurar (master_prompt.md 6: 'Bulgu basina mesaj yok, konsolide')."""
@@ -244,4 +246,14 @@ def build_daily_digest_summary(counts: Dict[str, int], as_of: Optional[dt.date] 
         f"Başarısız tarama: {counts.get('failed_scans', 0)}",
         f"KEV'e yeni giren: {counts.get('new_kev', 0)}",
     ]
+    if infra is not None:  # imaj + sunucu hatti acik (yalniz sayilar)
+        lines += [
+            "Altyapı (imaj/sunucu):",
+            f"  Yeni bulgu: {infra.get('new', 0)}",
+            f"  Kapanan: {infra.get('resolved', 0)}",
+            f"  Yeniden açılan: {infra.get('reopened', 0)}",
+            f"  KEV'e yeni giren: {infra.get('new_kev', 0)}",
+            f"  Başarısız sunucu toplaması: {infra.get('collect_failed', 0)}",
+            f"  Değerlendirilemeyen çalışan container: {infra.get('not_assessed_containers', 0)}",
+        ]
     return {"subject": subject, "body": "\n".join(lines)}

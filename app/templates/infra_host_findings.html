@@ -1,11 +1,15 @@
 {% extends "base.html" %}
-{% from "_macros.html" import engine_badges %}
+{% from "_macros.html" import engine_badges, infra_nav %}
 {% block title %}Sunucu Bulguları{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>Sunucu Bulguları</h2>
-  <div class="page-actions"><a class="btn" href="/infra/servers">Sunucular</a></div>
+  <div class="page-actions">
+    <a class="btn" href="/infra/host-findings/export.csv?status={{ status_filter }}">CSV indir</a>
+    <a class="btn" href="/infra/host-findings/export.json?status={{ status_filter }}">JSON indir</a>
+  </div>
 </div>
+{{ infra_nav("/infra/host-findings") }}
 <form method="get" action="/infra/host-findings" class="filter-bar">
   <label for="status">Durum filtresi</label>
   <select name="status" id="status" class="auto-submit">
@@ -21,17 +25,16 @@
 {% endif %}
 <p class="hint">Aynı CVE farklı sunucularda ayrı bulgudur.</p>
 <div class="table-wrap">
-<table>
-  <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Ortam</th><th>Kaynak paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th><th>Durum</th></tr></thead>
+<table class="wrap-cells">
+  <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Kaynak paket ve sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th><th>Durum</th></tr></thead>
   <tbody>
     {% for f in findings %}
     {% set h = hosts.get(f.host_id) %}
     <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
       <td class="col-num">{{ loop.index }}</td>
-      <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ h.hostname if h else f.host_id }}</a></td>
-      <td>{{ h.environment if h else '-' }}</td>
-      <td>{{ f.package_name }}{% if f.binary_packages | length > 1 %} <span class="muted" title="{{ f.binary_packages | map(attribute='name') | join(', ') }}">({{ f.binary_packages | length }} paket)</span>{% endif %}</td><td>{{ f.version }}</td>
-      <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+      <td><div class="cell-stack"><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ h.hostname if h else f.host_id }}</a><span class="muted">{{ h.environment if h else '-' }}</span></div></td>
+      <td><div class="cell-stack"><span>{{ f.package_name }}{% if f.binary_packages | length > 1 %} <span class="muted" title="{{ f.binary_packages | map(attribute='name') | join(', ') }}">({{ f.binary_packages | length }} paket)</span>{% endif %}</span><span class="muted">{{ f.version }}</span></div></td>
+      <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
       <td>{{ f.severity_cvss_score | severity_badge }}</td>
       <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
       <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{% if f.fix_note == 'fix_requires_esm' %} <span class="badge badge-warning">ESM gerekli</span>{% endif %}</td>
@@ -39,7 +42,7 @@
       <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
     </tr>
     {% else %}
-    <tr><td colspan="11">Bu filtreye uyan sunucu bulgusu yok.</td></tr>
+    <tr><td colspan="9">Bu filtreye uyan sunucu bulgusu yok.</td></tr>
     {% endfor %}
   </tbody>
 </table>

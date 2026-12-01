@@ -14,7 +14,7 @@ from core.eol import eol_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.image_usage import digests_in_use, repo_digest_expr
 from core.rhel_gate import rhel_blocked, rhel_unverified
-from core.models import Host, HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, SystemHeartbeat
+from core.models import Host, HostFinding, HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, SystemHeartbeat
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
@@ -139,6 +139,7 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False) -> Dict[str, 
     updated_at = db_detail.get("updated_at")
     containers = container_assessments(db, host_scan_enabled)
     return {
+        "partial": [i for i in images if i.last_match_status in ("partial", "failed")],
         "containers_total": len(containers),
         "containers_not_assessed": [c for c in containers if c["reason"]],
         "running_by_digest": running_by_digest(db, list(refd)),
@@ -152,6 +153,32 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False) -> Dict[str, 
         "grype_db_age_hours": _mirror_age(db, "mirror_grype", now),
         "image_count": len(images),
     }
+
+
+def infra_summary(db: DbSession) -> Optional[Dict[str, int]]:
+    """"Bugun" sayfasindaki altyapi karti; hic sunucu/imaj yoksa None (kart gosterilmez)."""
+    hosts = db.execute(select(func.count()).select_from(Host)).scalar_one()
+    images = db.execute(select(func.count()).select_from(Image)).scalar_one()
+    if not hosts and not images:
+        return None
+    out = {"hosts": hosts, "images": images, "image_open": 0, "host_open": 0, "kev": 0, "critical": 0}
+    for key, model in (("image_open", ImageFinding), ("host_open", HostFinding)):
+        total, kev, critical = db.execute(
+            select(func.count(), func.count().filter(model.kev.is_(True)),
+                   func.count().filter(model.severity_cvss_score >= 9.0))
+            .where(model.lifecycle_status.in_(OPEN_STATUSES))
+        ).one()
+        out[key] = total
+        out["kev"] += kev
+        out["critical"] += critical
+    out["collect_failed"] = db.execute(
+        select(func.count()).select_from(Host).where(Host.enabled.is_(True), Host.last_collect_status == "failed")
+    ).scalar_one()
+    out["not_assessed_containers"] = db.execute(
+        select(func.count()).select_from(ImageInstance)
+        .where(ImageInstance.running.is_(True), ImageInstance.platform_digest.is_(None))
+    ).scalar_one()
+    return out
 
 
 def host_coverage(db: DbSession, rhel_validated: bool = False) -> Dict[str, Any]:

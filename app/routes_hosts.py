@@ -17,9 +17,12 @@ from starlette.requests import Request
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
+from app.finding_export import HOST_FIELDS, host_rows
+from app.routes_export import csv_response, json_response
 from app.infra_queries import container_assessments, open_counts_by_digest
 from core.config import load_settings
 from core.eol import eol_status
+from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.host_schedule import limit_remaining
 from core.host_validation import ENVIRONMENTS, validate_host_input
@@ -281,6 +284,33 @@ def host_findings(
     )
 
 
+@router.get("/infra/host-findings/export.csv")
+def export_host_findings_csv(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    return csv_response(HOST_FIELDS, host_rows(db, status), "host_findings.csv")
+
+
+@router.get("/infra/host-findings/export.json")
+def export_host_findings_json(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    return json_response(host_rows(db, status), "host_findings.json")
+
+
+@router.post("/infra/host-findings/{finding_id}/status")
+def update_host_finding_status(
+    finding_id: int, new_status: str = Form(...), reason: str = Form(""), db: DbSession = Depends(get_db),
+    user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+):
+    finding = db.get(HostFinding, finding_id)
+    if finding is None:
+        raise HTTPException(status_code=404, detail="bulgu bulunamadi")
+    try:
+        old, new, cleaned = apply_manual_status(db, finding, HostFindingEvent, new_status, user.username, reason)
+    except StatusError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    record_audit(db, user, "finding_status_changed", "host_finding", str(finding.id),
+                 {"from": old, "to": new, "reason": cleaned})
+    return RedirectResponse(f"/infra/host-findings/{finding_id}", status_code=303)
+
+
 @router.get("/infra/host-findings/{finding_id}")
 def host_finding_detail(request: Request, finding_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     finding = db.get(HostFinding, finding_id)
@@ -291,4 +321,5 @@ def host_finding_detail(request: Request, finding_id: int, db: DbSession = Depen
         select(HostFindingEvent).where(HostFindingEvent.finding_id == finding_id).order_by(HostFindingEvent.created_at.desc())
     ).scalars().all()
     return render_page(request, "infra_host_finding_detail.html", {"finding": finding, "host": host, "events": events,
-                        "rhel_validated": _settings.rhel_validated}, user=user)
+                        "rhel_validated": _settings.rhel_validated,
+                        "manual_statuses": sorted(MANUAL_ALLOWED_STATUSES)}, user=user)

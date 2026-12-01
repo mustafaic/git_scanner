@@ -54,6 +54,8 @@
       <label class="checkbox-row"><input type="checkbox" name="event_critical_sca" value="true" {% if teams.events.critical_sca_finding %}checked{% endif %}> Kritik SCA bulgusu (KEV veya CVSS ≥ 9)</label>
       <label class="checkbox-row"><input type="checkbox" name="event_new_secret" value="true" {% if teams.events.new_secret_finding %}checked{% endif %}> Yeni secret bulgusu</label>
       <label class="checkbox-row"><input type="checkbox" name="event_daily_digest" value="true" {% if teams.events.daily_digest %}checked{% endif %}> Günlük özet</label>
+      <label class="checkbox-row"><input type="checkbox" name="event_critical_infra" value="true" {% if teams.events.critical_infra_finding %}checked{% endif %}> Kritik imaj/sunucu bulgusu (KEV veya CVSS ≥ 9)</label>
+      <label class="checkbox-row"><input type="checkbox" name="event_host_key" value="true" {% if teams.events.host_key_mismatch %}checked{% endif %}> Sunucu host anahtarı uyuşmazlığı</label>
     </div>
     <p><button class="btn btn-primary" type="submit">Teams ayarlarını kaydet</button></p>
   </form>

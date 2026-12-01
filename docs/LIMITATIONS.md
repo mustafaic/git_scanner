@@ -185,8 +185,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     (`registry_not_allowed`). Bu bir SSRF savunmasıdır; kurumsal registry'yi ops ekler.
     **Gizlilik notu:** çözülen imajın adı (`acme/app:1.2`) o registry'ye gider — Docker Hub izinli ise
     Docker Hub'a özel namespace adları da gider. Özel imajlar için yalnız kurum içi registry'yi listeleyin.
-38. **Bildirim yok:** imaj bulguları için e-posta/Teams (kritik/KEV/özet) YOK; dışa aktarma (CSV/JSON/API)
-    imaj bulgularını KAPSAMAZ; panelden imaj bulgusunun durumu değiştirilemez (salt-okunur).
+38. **Bildirim ve dışa aktarma** imaj bulguları için A4'te eklendi (sınırları #79–84).
 39. **A1 "aksiyon grupları" sayfası 2026-11-11'de kullanıcı kararıyla kaldırılmıştı** (THREAT_MODEL madde 1:
     komut ipucu üretimi yok). V3 brief'indeki "base imaj X→Y N bulguyu kapatır" bu yüzden YAPILMADI;
     onun yerine imaj başına "yeniden build ile kapanabilir (yama mevcut)" ve "düzeltme yok" sayıları
@@ -218,7 +217,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 51. **Executor tek makine, tek süreç.** Ağ kısıtı compose'ta `ssh-gate` ile uygulanır (izinli IP/port); Docker host
     ele geçirilirse geçerli değildir → kurum güvenlik duvarında ikinci kısıt gerekir. Executor ayrı, kısıtlı DB
     rolü kullanır; `app`, `orchestrator`, `watchdog` hâlâ ana DB kullanıcısıyla bağlanır.
-52. **Bildirim/dışa aktarma/manuel durum yok** sunucu bulgularında da (LIMITATIONS #38 ile aynı).
+52. **Bildirim, dışa aktarma, elle durum** sunucu bulguları için A4'te eklendi (sınırları #79–84).
 
 ## A1 ile gelen sınırlar (2026-12-01)
 
@@ -251,7 +250,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     imaj ID'sine karşı hash'lenmez (yalnız config/manifest zinciri) — ele geçirilmiş host yanlış içerik
     gönderebilir; executor sunucu bazında onayı denetlemez (kapı: hosta ayrı kurulum + ayrı anahtar + global
     bayrak; onay içe aktarmada). Aynı imaj ID'si başka sunucuda çalışıyorsa envanter ona da uygulanır.
-69. İmaj bulguları için bildirim ve dışa aktarma hâlâ yok (A4); "taban imaj X→Y" önerisi yok (K2 onaysız).
+69. "Taban imaj X→Y" önerisi yok (K2 onaysız).
 
 ## A3 ile gelen sınırlar (2026-12-01)
 
@@ -273,3 +272,17 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     ve taramalar `partial` olur; elle kapatma yok.
 77. **Disk/egress:** Grype DB ~3.5 GB × 2 sürüm; yeni dış alan adı `grype.anchore.io`.
 78. Eski ikili-paket bazlı sunucu bulguları migration 0015 ile birleştirilir; geri alınamaz (yedek).
+
+## A4 ile gelen sınırlar (2026-12-01)
+
+79. **Anlık bildirim yalnız** baseline olmayan, CVSS ≥ 9 ya da KEV imaj/sunucu bulguları ve host anahtarı
+    uyuşmazlığı içindir; diğerleri günlük özette sayı olarak yer alır. Pencere 48 saattir: kanal daha geç
+    açılırsa eski bulgular bildirilmez.
+80. **Baseline:** sunucunun ve imajın ilk eklenişi sessizdir. Daha önce envanteri alınmış bir sunucuya
+    kurulan yeni imaj bildirilir. Repo referansından gelen yeni digest (etiket değişimi) bildirilmez.
+81. Bir mesajda en çok 50 satır listelenir; kalanı "panelde" olarak sayılır ve tekrar gönderilmez.
+82. **Elle durum** tek tek bulgu içindir (toplu işlem yok); `ACCEPTED_RISK` süresizdir. İmaj bulgusunda durum
+    digest'e bağlıdır: yeni imaj aynı zafiyeti taşıyorsa yeni, açık bulgu oluşur.
+83. İmaj/sunucu bulgularında **SLA tarihi ve sahip bazlı yönlendirme yok** (yalnız repo bulgularında).
+84. Dışa aktarma 20 000, API 1 000 satırla sınırlıdır (sayfalama yok).
+85. Aksiyon grupları ("X→Y N bulguyu kapatır") eklenmedi (K2 onaysız).

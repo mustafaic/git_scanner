@@ -35,16 +35,37 @@ _SECRET_FIELDS = [
 _AUDIT_FIELDS = ["id", "created_at", "actor_username", "action", "target_type", "target_id", "detail"]
 
 
-def _csv_response(fieldnames: list[str], rows: Iterable[dict[str, Any]], filename: str) -> Response:
+# Elektronik tablo programlari bu karakterlerle baslayan hucreyi FORMUL sayar. Paket adi, dosya yolu,
+# sunucu/container adi ve gerekce metinleri GUVENILMEYEN oldugundan basa tek tirnak eklenir.
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_cell(value: Any) -> Any:
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        value = "; ".join(str(v) for v in value)
+    elif isinstance(value, dict):
+        value = str(value)
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def csv_response(fieldnames: list[str], rows: Iterable[dict[str, Any]], filename: str) -> Response:
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=fieldnames)
     writer.writeheader()
     for row in rows:
-        writer.writerow({k: ("" if v is None else v) for k, v in row.items()})
+        writer.writerow({k: csv_cell(v) for k, v in row.items()})
     return Response(
-        buf.getvalue(), media_type="text/csv",
+        buf.getvalue(), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def json_response(rows: list[dict[str, Any]], filename: str) -> JSONResponse:
+    return JSONResponse(rows, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 def _finding_row(f: Finding, repo_names: dict[int, str]) -> dict[str, Any]:
@@ -98,7 +119,7 @@ def export_findings_csv(status: str = "", db: DbSession = Depends(get_db), user:
     findings = db.execute(_findings_query(status)).scalars().all()
     repo_names = get_repo_names(db, [f.repo_id for f in findings])
     rows = [_finding_row(f, repo_names) for f in findings]
-    return _csv_response(_FINDING_FIELDS, rows, "findings.csv")
+    return csv_response(_FINDING_FIELDS, rows, "findings.csv")
 
 
 @router.get("/findings/export.json")
@@ -114,7 +135,7 @@ def export_secrets_csv(status: str = "", db: DbSession = Depends(get_db), user: 
     secrets_list = db.execute(_secrets_query(status)).scalars().all()
     repo_names = get_repo_names(db, [s.repo_id for s in secrets_list])
     rows = [_secret_row(s, repo_names) for s in secrets_list]
-    return _csv_response(_SECRET_FIELDS, rows, "secret_findings.csv")
+    return csv_response(_SECRET_FIELDS, rows, "secret_findings.csv")
 
 
 @router.get("/secrets/export.json")
@@ -129,4 +150,4 @@ def export_secrets_json(status: str = "", db: DbSession = Depends(get_db), user:
 def export_audit_log_csv(db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
     entries = db.execute(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(5000)).scalars().all()
     rows = [_audit_row(a) for a in entries]
-    return _csv_response(_AUDIT_FIELDS, rows, "audit_log.csv")
+    return csv_response(_AUDIT_FIELDS, rows, "audit_log.csv")

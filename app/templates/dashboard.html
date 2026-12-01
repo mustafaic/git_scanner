@@ -33,6 +33,20 @@
 </div>
 {% endif %}
 
+{% if infra %}
+<div class="card" id="infra-summary">
+  <h3>Altyapı (imaj ve sunucu)</h3>
+  <div class="stat-grid compact">
+    <div class="stat"><div class="n">{{ infra.host_open }}</div><div class="l"><a href="/infra/host-findings">Açık sunucu bulgusu</a></div></div>
+    <div class="stat"><div class="n">{{ infra.image_open }}</div><div class="l"><a href="/infra/findings">Açık imaj bulgusu</a></div></div>
+    <div class="stat {% if infra.critical %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ infra.critical }}</div><div class="l">Kritik (CVSS ≥ 9)</div></div>
+    <div class="stat {% if infra.kev %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ infra.kev }}</div><div class="l">KEV</div></div>
+    <div class="stat {% if infra.collect_failed %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ infra.collect_failed }}</div><div class="l"><a href="/coverage#host-coverage">Toplanamayan sunucu</a></div></div>
+    <div class="stat {% if infra.not_assessed_containers %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ infra.not_assessed_containers }}</div><div class="l"><a href="/coverage#image-coverage">Taranamayan container</a></div></div>
+  </div>
+</div>
+{% endif %}
+
 <div class="card">
   <h3>Bugün yapılacaklar</h3>
   <form method="get" action="/" class="filter-bar">

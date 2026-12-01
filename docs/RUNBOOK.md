@@ -388,3 +388,18 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.egress.yml 
   önce Teams'e geçin ya da bu katmanı kullanmayın.
 - Orchestrator 8080 portu host'a yayınlanmaz. `app` ve `watchdog` bu katmanın dışındadır.
 - Engellenen istekler: `docker compose logs egress-proxy | grep TCP_DENIED`.
+
+## 15. Altyapı bildirimleri, dışa aktarma, durum yönetimi (A4)
+
+**Güncelleme:** yedek alın, `docker compose -f deploy/docker-compose.yml up -d --build` (migration 0016 yalnız
+salt-okunur görünüm ekler). A2/A3 kurulduysa panel açılmıyordu; bu sürüm düzeltir.
+
+- **Bildirim:** *Ayarlar*'da e-posta/Teams açık olmalı. Teams için "Kritik imaj/sunucu bulgusu" ve "host
+  anahtarı uyuşmazlığı" kutularını ayrıca işaretleyin (varsayılan kapalı). E-posta bulgu ve sunucu adlarını
+  taşır: yalnız kurum içi SMTP kullanın. Egress katmanı açıkken SMTP çalışmaz (§14).
+- **Host anahtarı uyarısı geldiğinde:** parmak izini sunucu konsolundan doğrulayın; eşleşmiyorsa olay
+  müdahalesi başlatın; yeniden kurulumsa kaydı silip yeni anahtarla ekleyin.
+- **Dışa aktarma:** bulgu sayfalarındaki CSV/JSON düğmeleri; *Altyapı → Tüm bulgular* repo+imaj+sunucu.
+- **API:** `GET /api/image-findings`, `/api/host-findings`, `/api/all-findings?source_type=repo|image|host&status=`
+  (`Authorization: Bearer <token>`).
+- **Durum:** bulgu detayında (yalnız admin). RESOLVED elle verilemez.

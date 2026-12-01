@@ -194,6 +194,8 @@ def update_teams(
     event_critical_sca: bool = Form(False),
     event_new_secret: bool = Form(False),
     event_daily_digest: bool = Form(False),
+    event_critical_infra: bool = Form(False),
+    event_host_key: bool = Form(False),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
@@ -216,6 +218,8 @@ def update_teams(
         "critical_sca_finding": event_critical_sca,
         "new_secret_finding": event_new_secret,
         "daily_digest": event_daily_digest,
+        "critical_infra_finding": event_critical_infra,
+        "host_key_mismatch": event_host_key,
     }
     value = {"enabled": enabled, "webhook_url_encrypted": webhook_url_encrypted, "events": events}
     set_setting(db, TEAMS_KEY, value, updated_by_user_id=user.id)

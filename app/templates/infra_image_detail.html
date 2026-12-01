@@ -8,7 +8,8 @@
 </div>
 
 <div class="card">
-  <table>
+  <div class="table-wrap">
+  <table class="kv">
     <tbody>
       <tr><td>Digest</td><td><code>{{ image.digest }}</code></td></tr>
       <tr><td>Durum</td><td>{{ image.status }}{% if image.not_assessed_reason %}: {{ image.not_assessed_reason | image_reason }}{% endif %}</td></tr>
@@ -20,6 +21,7 @@
       {% if image.last_error %}<tr><td>Son hata</td><td>{{ image.last_error }}</td></tr>{% endif %}
     </tbody>
   </table>
+  </div>
 </div>
 
 <div class="card" id="running">

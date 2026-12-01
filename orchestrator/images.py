@@ -35,7 +35,7 @@ from core.image_model import (
 )
 from core.db import session_scope
 from core.image_usage import digests_in_use, repo_digest_expr, repo_digests, running_digests
-from core.models import Image, ImageFinding, ImageInstance, RepoImageRef, Repository, ScanRun
+from core.models import HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, Repository, ScanRun
 from core.worker_protocol import WorkerJob
 from orchestrator import registry as registry_mod
 from orchestrator.engines import EngineSettings, match_inventory
@@ -324,6 +324,25 @@ def sanity_check(img: Image, report: ParsedImageReport) -> Optional[str]:
     return None
 
 
+def deployed_after_onboarding(session: Session, digest: str) -> bool:
+    """Imaj, envanteri DAHA ONCE alinmis bir sunucuya sonradan mi kuruldu? Oyleyse ilk eslestirmesi
+    'baslangic' DEGILDIR: yeni zafiyetli bir dagitim bildirim uretmelidir. Sunucu ya da repo ilk kez
+    eklenirken gorulen imajlar baslangic sayilir (bildirim seli olmaz)."""
+    rows = session.execute(
+        select(ImageInstance.host_id, ImageInstance.first_seen_at).where(
+            ImageInstance.platform_digest == digest, ImageInstance.running.is_(True))
+    ).all()
+    for host_id, first_seen in rows:
+        earlier = session.execute(
+            select(func.count()).select_from(HostScan).where(
+                HostScan.host_id == host_id, HostScan.status.in_(("success", "partial", "inventory")),
+                HostScan.started_at <= first_seen)
+        ).scalar_one()
+        if earlier >= 2:  # biri bu imaji getiren toplama, en az biri daha onceki
+            return True
+    return False
+
+
 def match_image(session: Session, cfg: ImageCfg, img: Image, db: DbInfo, run_job: Any = run_worker_job) -> MatchOutcome:
     run = ScanRun(
         run_type="image_scan", repo_id=None, status="failed", scanner_name="trivy", advisory_db_as_of=db.updated_at,
@@ -347,7 +366,7 @@ def match_image(session: Session, cfg: ImageCfg, img: Image, db: DbInfo, run_job
     reasons = [r for r in [sanity_check(img, report)] if r] + matched.reasons
     reason = ";".join(reasons)[:300] or None
     scan_ok = reason is None
-    is_baseline = img.last_matched_at is None
+    is_baseline = img.last_matched_at is None and not deployed_after_onboarding(session, img.digest)
     stats, _created = ingest_image_findings(
         session, img.digest, run.id, scan_ok, matched.vulns, is_baseline,
         fix_fn=host_fix_fn(report.os_family), engines_ok=matched.engines_ok)

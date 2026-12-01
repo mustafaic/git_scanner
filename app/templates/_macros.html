@@ -65,3 +65,32 @@
 {%- if f.engine_conflict %} <span class="badge badge-warning" title="Gösterilen değer birincil motorun. İkinci motor: {{ f.engine_conflict }}">motorlar farklı</span>{% endif -%}
 {%- if f.fix_note == 'range_unbounded' %} <span class="badge badge-warning" title="Advisory kaydında üst sürüm sınırı yok: düzeltilmiş sürümlerde de eşleşebilir. Elle doğrulayın.">üst sınır yok: doğrulayın</span>{% endif -%}
 {%- endmacro %}
+
+{# A4: Altyapi bolumunun sayfalari arasinda gezinme. `current` = etkin sayfanin yolu. #}
+{% macro infra_nav(current) -%}
+<nav class="subnav" aria-label="Altyapı sayfaları">
+  {% for href, label in [("/infra", "Genel bakış"), ("/infra/servers", "Sunucular"), ("/infra/host-findings", "Sunucu bulguları"),
+                         ("/infra/images", "İmajlar"), ("/infra/findings", "İmaj bulguları")] %}
+  <a href="{{ href }}" {% if current == href %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{# A4: bulgu durumunu elle degistirme (yalniz admin). RESOLVED secenek degildir. #}
+{% macro status_form(action, statuses, current, csrf_token) -%}
+<div class="card" id="status-change">
+  <h3>Durumu değiştir</h3>
+  <form method="post" action="{{ action }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="new_status">Yeni durum</label>
+    <select name="new_status" id="new_status">
+      {% for s in statuses %}<option value="{{ s }}" {% if s == current %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+    <label for="reason">Gerekçe (audit log'a yazılır; FALSE_POSITIVE, NOT_AFFECTED ve ACCEPTED_RISK için zorunlu)</label>
+    <input type="text" id="reason" name="reason" maxlength="500" placeholder="örn. bileşen kullanılmıyor, vendor değerlendirmesi">
+    <p><button class="btn btn-primary" type="submit">Kaydet</button></p>
+  </form>
+  <p class="hint">RESOLVED panelden ayarlanamaz: yalnız eşleştirme motorları (taze veritabanı ile) kapatır.</p>
+</div>
+{%- endmacro %}
+

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.deps import get_db, get_repo_names, render_page, require_user
+from app.infra_queries import infra_summary
 from core.models import AdvisoryMirrorSync, Repository, RepoOwner, SecretFinding, SystemHeartbeat, User, Finding
 from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.sla import compute_due_date, is_overdue, merged_sla_days
@@ -116,6 +117,7 @@ def dashboard(
     all_owners = db.execute(select(RepoOwner.owner_identifier).distinct().order_by(RepoOwner.owner_identifier)).scalars().all()
 
     user.last_dashboard_visit_at = now
+    infra = infra_summary(db)
 
     return render_page(
         request, "dashboard.html",
@@ -126,7 +128,7 @@ def dashboard(
             "severity_buckets": severity_buckets, "severity_pct": severity_pct,
             "heartbeat_rows": heartbeat_rows, "mirror_sync_rows": mirror_sync_rows,
             "action_findings": action_findings, "action_repo_names": action_repo_names, "new_ids": new_ids,
-            "all_owners": all_owners, "owner_filter": owner,
+            "all_owners": all_owners, "owner_filter": owner, "infra": infra,
         },
         user=user,
     )

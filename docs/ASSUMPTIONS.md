@@ -415,3 +415,11 @@ ayrı bulgu olur (kayıp değil, tekrar).
 
 ## 47. Büyük filo
 20–30 sunucu + imajlarda döngü süresi ve DB boyutu ölçülmedi (tek tarama ~2–4 sn/motor).
+
+# A4 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 48. Gerçek bildirim kanalları
+E-posta ve Teams gönderimi testlerde taklit edildi; gerçek SMTP sunucusu ve Teams webhook'u denenmedi.
+
+## 49. Büyük veri
+Binlerce bulguda bildirim sorgusu, dışa aktarma ve liste sayfalarının süresi ölçülmedi.
