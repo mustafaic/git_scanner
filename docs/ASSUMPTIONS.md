@@ -437,3 +437,17 @@ edildi; yalnız yerel Grype DB'de ilgili kaydın olmadığı doğrulandı, Trivy
 ## 52. Ubuntu OVAL kriter metni
 "has been fixed" / "might be affected" ayrımı Canonical OVAL yorum metnine dayanır (2026-12-01
 dosyalarında görülen biçim); biçim değişirse ölçüm aracı güncellenmeli.
+
+# Lab pilotu varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 53. Ev dizini değişikliği diğer dağıtımlarda
+root'a ait ev dizini yalnız Ubuntu 26.04 ve Debian 13 VM'lerinde denendi. RHEL ailesi / SELinux, eski
+`useradd` / `userdel` sürümleri denenmedi.
+
+## 54. `Identity` alanı
+Docker Engine API 1.53'te eklenen `Identity` alanının yerel build'i güvenle ayırdığı varsayımı yalnız web
+aramasına (resmî sürüm geçmişi tek satır + üçüncü taraf anlatımlar) dayanır; lab'daki API 1.52'de alan yok.
+Kaynak: https://docs.docker.com/reference/api/engine/version-history/
+
+## 55. Ubuntu 26.04 `containerd-app` / `docker.io-app` bulguları
+OVAL'de karşılığı yok; doğru ya da yanlış olduğu belirlenmedi.

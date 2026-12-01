@@ -25,6 +25,14 @@ def test_command_flags_are_offline_and_vuln_only():
     assert "--image-config-scanners" not in IMAGE_SBOM_FLAGS + SBOM_MATCH_FLAGS
 
 
+def test_java_archives_are_skipped_so_one_jar_cannot_fail_the_whole_image_inventory():
+    patterns = IMAGE_SBOM_FLAGS[IMAGE_SBOM_FLAGS.index("--skip-files") + 1].split(",")
+    assert patterns == ["**/*.[jJ][aA][rR]", "**/*.[wW][aA][rR]", "**/*.[eE][aA][rR]", "**/*.[pP][aA][rR]"]
+    root = Path(__file__).resolve().parents[2] / "app" / "templates"
+    for name in ("infra_images.html", "infra_image_detail.html"):  # gorunmeyen kapsam boslugu olmaz
+        assert "Java arşivleri (JAR/WAR/EAR/PAR) taranmaz" in (root / name).read_text(encoding="utf-8"), name
+
+
 def test_parse_real_report_fixture():
     rep = parse_vulnerability_report(FIXTURE.read_bytes())
     assert (rep.os_family, rep.os_name, rep.eosl) == ("debian", "10.13", True)

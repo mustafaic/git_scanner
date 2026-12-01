@@ -58,7 +58,7 @@
 
 <div class="card">
   <h3>Bulgular</h3>
-  <p class="hint">Açık: {{ counts.open }} · yeniden build ile kapanabilir (taban imaj güncellenirse): {{ counts.patch }} · düzeltme yok: {{ counts.no_fix }}. Düzeltme yok olanlar saklanır (NO_FIX_YET) ve vendor yama yayınlayınca otomatik güncellenir.</p>
+  <p class="hint">Açık: {{ counts.open }} · yeniden build ile kapanabilir (taban imaj güncellenirse): {{ counts.patch }} · düzeltme yok: {{ counts.no_fix }}. Düzeltme yok olanlar saklanır (NO_FIX_YET) ve vendor yama yayınlayınca otomatik güncellenir. <strong>Java arşivleri (JAR/WAR/EAR/PAR) taranmaz:</strong> imajdaki Java kütüphaneleri değerlendirilmez; bulgu olmaması temiz demek değildir.</p>
   {% if show_all %}
   <p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/infra/images/{{ image.digest }}">Varsayılan görünüme dön</a></p>
   {% elif hidden_count %}

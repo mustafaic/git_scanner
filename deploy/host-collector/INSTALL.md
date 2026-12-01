@@ -37,6 +37,10 @@ sh install.sh --from <...> --pubkey nonprod.pub --with-image-inventory
 Tekrar çalıştırmak güvenlidir. `--with-image-inventory` olmadan çalıştırmak wrapper ve sudoers satırını
 kaldırır. sudo verilmezse imaj envanteri `no_docker_access` olur; paket envanteri etkilenmez.
 
+Sudoers satırı hostta hiçbir değişiklik yapılmadan önce `visudo` ile doğrulanır. `sudo-rs` (Ubuntu 25.10+)
+`requiretty` ayarını tanımadığı için o sistemlerde satır bu ayar olmadan yazılır; argümansız komut kısıtı
+aynıdır.
+
 `sshd_config` değiştirilmez. `AllowUsers`/`AllowGroups` kullanıyorsanız `secscanner`'ı ekleyin.
 
 ## İsteğe bağlı: imaj arşivi (`--with-image-save`)

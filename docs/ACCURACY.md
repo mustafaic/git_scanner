@@ -14,6 +14,24 @@ paket listesi üzerinde, **dağıtımın kendi güvenlik verisine** karşı. Ana
 
 Veritabanları: Trivy DB 2026-11-30 18:59 UTC, Grype DB 2026-11-30 06:29 UTC. Trivy 0.76.2, Grype 0.122.1.
 
+## Lab sunucuları (2026-12-01, VirtualBox)
+
+Gerçek toplayıcı çıktısı, birleşim (Trivy + Grype).
+
+| Sunucu | Referans | Doğru | Kaçan | Yanlış | Kesinlik | Yakalama |
+|---|---|---|---|---|---|---|
+| Debian 13 (1598 paket; Security Tracker) | 1163 | 1162 | 1 | 0 | 1.000 | 0.999 |
+| Ubuntu 26.04 (722 paket; OVAL 2026-11-30 13:21, çekirdek hariç) | 0 | 0 | 0 | 17 | ölçülemedi | ölçülemedi |
+
+- Debian'da kaçan: `samba` CVE-2026-125635 (yamasız kayıt).
+- Ubuntu: OVAL anında kurulu paketler için bekleyen düzeltme yoktu. 489 bulgu OVAL'de "etkilenebilir /
+  yamasız" olarak var. OVAL'de karşılığı olmayan 17: `coreutils-from` 2 (**doğrulanmış yanlış alarm**:
+  kurulu `gnu-coreutils` düzeltilmiş sürümde), `containerd-app` 10 ve `docker.io-app` 5 (**doğrulanmadı**).
+- Veri gecikmesi: `jq` düzeltmesi (USN-9292-1, 2026-12-01 06:22 UTC) ölçüm anındaki veritabanlarında ve
+  OVAL'de yoktu; `apt` güncellemeyi sunarken panel "yama yok" gösterdi.
+- `oscap` 1.3.9 bu OVAL dosyasında çöktü (çıkış 139); 1.4.3 (`ubuntu:26.04`) çalıştı. VM'in
+  `/var/lib/dpkg` dizini tam 26.04 kök dosya sistemine yerleştirildi.
+
 ## Bu sayılar neyi KANITLAMAZ
 
 - Trivy ve Grype da bu dağıtım kaynaklarını kullanır. Ölçüm **hattın veriyi kayıpsız ve doğru

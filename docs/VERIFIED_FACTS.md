@@ -246,3 +246,14 @@ Ortam: izole compose projesi; hedefler konteyner (Debian 12 + Docker deposundan 
 | A5-7 | `docker events` yalnız son 256 olayı döndürür | DOKÜMAN (web araması) | https://docs.docker.com/reference/cli/docker/system/events/ |
 | A5-8 | `docker ps` / `docker inspect` olay üretmiyor; `docker exec` `exec_create`/`exec_start` üretiyor | AMPİRİK (Docker Desktop) | |
 | A5-9 | `pilot-check.sh` Debian konteynerinde: temiz toplamada süreç/dosya satırı yok; kasıtlı bırakılan süreç ve dosyalar yakalanıyor | AMPİRİK | |
+
+## Lab pilotu doğrulamaları — 2026-12-01 (VirtualBox: Ubuntu 26.04.1, Debian 13)
+
+| # | Bulgu | Yöntem | Kaynak |
+|---|---|---|---|
+| LAB-1 | `sudo-rs` 0.2.13: `visudo` `requiretty` içeren satırı reddediyor; `env_reset` ve `""` (argümansız) kabul ediliyor ve argümanlı çağrı reddediliyor | AMPİRİK | |
+| LAB-2 | Ubuntu `pam_motd` `~/.cache/motd.legal-displayed`, Debian kullanıcı servisleri `~/.local/state/wireplumber` yazıyor; root'a ait ev diziniyle ikinci toplamada yeni dosya yok | AMPİRİK (`pilot-check.sh footprint`) | |
+| LAB-3 | Docker 29.1.3 containerd deposu: yerel build `RepoDigests=[ad@imajID]`; Docker 26.1.5 overlay2: `[]` | AMPİRİK | |
+| LAB-4 | Trivy 0.76.2: `.jar/.war/.ear/.par` (büyük-küçük harf fark etmez) varsa `--skip-java-db-update` ile imaj envanteri başarısız; `--skip-files` glob'u ile başarılı (`nginx:1.24`: 142 `deb` bileşeni) | AMPİRİK (ağsız worker konteyneri) | |
+| LAB-5 | `nginx:1.24` uçtan uca: 983 bulgu, 241 yaması olan, işletim sistemi Debian 11.9 EOL | AMPİRİK | |
+| LAB-6 | Ubuntu 26.04 uutils ortamında toplayıcı ve eşleştirme çalışıyor (722 paket, geçersiz satır 0) | AMPİRİK | |

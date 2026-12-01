@@ -434,6 +434,12 @@ Aşağıdakilerden biri olursa kill-switch'i açın ve devam etmeyin: tarama kul
 da dosya; açıklanamayan Docker olayı; sunucu sahibinin belirlediği yük eşiğinin aşılması; kurulu olmayan
 paket için bulgu.
 
+Notlar: `pilot-check.sh` SSH üzerinden `sudo sh -s` ile çalışır; parolasız sudo yoksa betiği `/tmp`'ye
+kopyalayıp `ssh -t` ile çalıştırın. `footprint` dosya taraması disk yükü yaratır: yük örneklemesi bittikten
+sonra çalıştırın. Servisleri adlarıyla başlatın
+(`up -d postgres app orchestrator worker executor ssh-gate watchdog`); yalın `up` yedek / geri yükleme / test
+servislerini de başlatır.
+
 ### 16.4 RHEL
 
 RHEL ailesi pilotu §13.6 doğrulaması bitmeden prod'da çalıştırılmaz (`RHEL_VALIDATED=false`).

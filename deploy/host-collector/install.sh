@@ -7,7 +7,8 @@
 #   sh install.sh --uninstall
 #
 # HOSTTA YAPILAN DEGISIKLIKLER (hepsi --uninstall ile geri alinir):
-#   1. `secscanner` sistem hesabi + /var/lib/secscanner (parola ile giris yok)
+#   1. `secscanner` sistem hesabi + /var/lib/secscanner (parola ile giris yok; ev dizini root'a ait,
+#      hesap yazamaz: oturum acilisindaki PAM/kullanici servisleri dosya birakamaz)
 #   2. /usr/local/sbin/secscan-collect                      (root:root 0755)
 #   3. /var/lib/secscanner/.ssh/authorized_keys             (root:root 0644, forced command)
 #   --with-image-inventory ile ayrica:
@@ -55,8 +56,8 @@ done
 if [ "$UNINSTALL" -eq 1 ]; then
   rm -f "$SUDOERS" "$WRAPPER" "$SAVER" "$COLLECTOR" "$HOME_DIR/.ssh/authorized_keys"
   if id "$USER_NAME" >/dev/null 2>&1; then
-    rmdir "$HOME_DIR/.ssh" 2>/dev/null || true
-    userdel -r "$USER_NAME" 2>/dev/null || userdel "$USER_NAME"
+    userdel "$USER_NAME"
+    rm -rf -- "$HOME_DIR"
   fi
   echo "Kaldirildi: $USER_NAME hesabi, $COLLECTOR, $WRAPPER, $SAVER, $SUDOERS"
   exit 0
@@ -99,17 +100,46 @@ if [ "$WITH_IMAGES" -eq 1 ] || [ "$WITH_SAVE" -eq 1 ]; then
   [ -d /etc/sudoers.d ] || die "/etc/sudoers.d yok"
 fi
 
+tmp=$(mktemp)
+sudoers_tmp=$(mktemp)
+trap 'rm -f "$tmp" "$sudoers_tmp"' EXIT
+# $1 = komuta ozel Defaults secenekleri
+write_sudoers() {
+  {
+    echo "# secscan: yalniz argumansiz wrapper komutlari"
+    if [ "$WITH_IMAGES" -eq 1 ]; then
+      echo "Defaults!$WRAPPER $1"
+      echo "$USER_NAME ALL=(root) NOPASSWD: $WRAPPER \"\""
+    fi
+    if [ "$WITH_SAVE" -eq 1 ]; then
+      echo "Defaults!$SAVER $1"
+      echo "$USER_NAME ALL=(root) NOPASSWD: $SAVER \"\""
+    fi
+  } >"$sudoers_tmp"
+}
+# Sudoers satiri hostta HERHANGI bir degisiklikten ONCE dogrulanir (yarim kurulum kalmaz).
+if [ "$WITH_IMAGES" -eq 1 ] || [ "$WITH_SAVE" -eq 1 ]; then
+  write_sudoers 'env_reset, !requiretty'
+  if ! visudo -c -f "$sudoers_tmp" >/dev/null 2>&1; then
+    # sudo-rs (Ubuntu 25.10+) `requiretty` ayarini tanimaz; zaten tty zorunlulugu yoktur.
+    write_sudoers 'env_reset'
+    visudo -c -f "$sudoers_tmp" >/dev/null || die "sudoers satiri visudo kontrolunden gecmedi"
+  fi
+fi
+
 if ! id "$USER_NAME" >/dev/null 2>&1; then
-  useradd --system --user-group --create-home --home-dir "$HOME_DIR" --shell /bin/sh "$USER_NAME"
+  useradd --system --user-group --no-create-home --home-dir "$HOME_DIR" --shell /bin/sh "$USER_NAME"
 fi
 # '*' = parola ile giris imkansiz, hesap "kilitli" degil (anahtar girisi calisir).
 usermod -p '*' "$USER_NAME"
 case " $(id -Gn "$USER_NAME") " in *" docker "*) die "$USER_NAME 'docker' grubunda: root esdegeri, once cikarin" ;; esac
 
 install -o root -g root -m 0755 "$SRC/secscan-collect" "$COLLECTOR"
+install -d -o root -g root -m 0755 "$HOME_DIR"
+# Eski kurulumdan kalan, hesaba ait dosyalar (skel, .cache, .local) ve olasi sembolik baglanti temizlenir.
+find "$HOME_DIR" -mindepth 1 -maxdepth 1 ! -name .ssh -exec rm -rf -- {} +
+[ ! -L "$HOME_DIR/.ssh" ] || rm -f -- "$HOME_DIR/.ssh"
 install -d -o root -g root -m 0755 "$HOME_DIR/.ssh"
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
 printf 'from="%s",restrict,command="%s" %s %s\n' "$FROM" "$COLLECTOR" "$key_type" "$key_blob" >"$tmp"
 if [ "$WITH_SAVE" -eq 1 ]; then
   printf 'from="%s",restrict,command="sudo -n %s" %s %s\n' "$FROM" "$SAVER" "$save_type" "$save_blob" >>"$tmp"
@@ -127,19 +157,7 @@ else
   rm -f "$SAVER"
 fi
 if [ "$WITH_IMAGES" -eq 1 ] || [ "$WITH_SAVE" -eq 1 ]; then
-  {
-    echo "# secscan: yalniz argumansiz wrapper komutlari"
-    if [ "$WITH_IMAGES" -eq 1 ]; then
-      echo "Defaults!$WRAPPER env_reset, !requiretty"
-      echo "$USER_NAME ALL=(root) NOPASSWD: $WRAPPER \"\""
-    fi
-    if [ "$WITH_SAVE" -eq 1 ]; then
-      echo "Defaults!$SAVER env_reset, !requiretty"
-      echo "$USER_NAME ALL=(root) NOPASSWD: $SAVER \"\""
-    fi
-  } >"$tmp"
-  visudo -c -f "$tmp" >/dev/null || die "sudoers satiri visudo kontrolunden gecmedi"
-  install -o root -g root -m 0440 "$tmp" "$SUDOERS"
+  install -o root -g root -m 0440 "$sudoers_tmp" "$SUDOERS"
 else
   rm -f "$SUDOERS"
 fi

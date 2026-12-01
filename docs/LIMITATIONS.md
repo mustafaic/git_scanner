@@ -301,3 +301,19 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     ping'i, yedek kayıt aynaları ve gerçek registry/GHES kimlik akışları denetim dışıdır.
 91. **Pilot iz denetimi** belirli dizinleri, tarama kullanıcısının süreç/dosyalarını, Docker olaylarını (son
     256; canlı kayıt `events` ile) ve sistem günlüğünü kapsar; bütünlük izleme aracı değildir.
+
+## Lab pilotunda görülen sınırlar (2026-12-01)
+
+92. **İmajlardaki Java arşivleri taranmaz** (JAR/WAR/EAR/PAR atlanır; Java veritabanı indirilmez). Bu
+    kütüphaneler için "bulgu yok" temiz demek değildir.
+93. **containerd imaj deposu** (Docker 29+ varsayılanı): yerel build imajın da `RepoDigests` kaydı vardır ve
+    registry imajından ayırt edilemez. İzinli listede `docker.io` varsa öneksiz yerel imaj adı Docker Hub'a
+    sorulur (lab'da gözlendi). **Şirket kurulumunda `docker.io` ya da başka bir genel registry eklemeyin.**
+    Yerel build yalnız klasik depoda (boş `RepoDigests`) kesin ayrılır ([IMAGE_SPIKE.md](IMAGE_SPIKE.md) §3).
+    İzinli listede yalnız iç registry varsa dışarı ad gitmez.
+94. **Ubuntu 25.10+ `coreutils-from` geçiş paketleri:** Grype, `coreutils` ikili adını GNU coreutils
+    kaydıyla eşleştirip düzeltilmiş sistemde de "yaması var" diyebilir (lab: 2 yanlış bulgu).
+95. **Masaüstü servisleri kurulu hostlarda** tarama girişi `systemd --user` servislerini başlatır (oturum
+    kapanınca durur), `/dev/shm` altında geçici dosya oluşabilir ve ev dizinine yazamayan servisler günlüğe
+    hata yazar. `secscanner` için kullanıcı yöneticisi maskelenmez.
+96. **Yeni yayımlanan düzeltmeler** veritabanı güncellenene kadar "yama yok" görünür.

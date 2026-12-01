@@ -8,6 +8,8 @@
        -> offline DB ile eslestirme. Imaji YENIDEN CEKMEDEN gunluk eslestirme
           bu adimdir (V3-0 spike: dogrudan imaj taramasiyla 67/67 birebir).
 
+JAR/WAR/EAR/PAR dosyalari `--skip-files` ile atlanir: Java kutuphaneleri DEGERLENDIRILMEZ (arayuzde yazar).
+
 Dogrulanan bayraklar (docs/VERIFIED_FACTS.md V3-0/V3-2): `--skip-db-update
 --skip-java-db-update --skip-check-update --skip-vex-repo-update --offline-scan
 --disable-telemetry --skip-version-check --no-progress`; `trivy sbom`
@@ -30,7 +32,13 @@ _COMMON_OFFLINE = [
     "--skip-db-update", "--skip-java-db-update", "--skip-vex-repo-update", "--offline-scan",
     "--disable-telemetry", "--skip-version-check", "--no-progress",
 ]
-IMAGE_SBOM_FLAGS = ["--format", "cyclonedx", "--scanners", "", "--skip-check-update", *_COMMON_OFFLINE]
+# Java arsivleri KAPSAM DISI (Java DB indirilmez). Atlanmazlarsa tek bir .jar bile Trivy'nin TUM imaj
+# envanterini dusurur ("--skip-java-db-update cannot be specified on the first run"). Uzanti eslesmesi Trivy'de
+# buyuk/kucuk harf duyarsiz, glob duyarli: her harf iki bicimde yazilir.
+JAVA_ARCHIVE_SKIP = "**/*.[jJ][aA][rR],**/*.[wW][aA][rR],**/*.[eE][aA][rR],**/*.[pP][aA][rR]"
+IMAGE_SBOM_FLAGS = [
+    "--format", "cyclonedx", "--scanners", "", "--skip-check-update", "--skip-files", JAVA_ARCHIVE_SKIP, *_COMMON_OFFLINE,
+]
 # `trivy sbom` --skip-check-update'i tanimaz (V3-0 spike).
 SBOM_MATCH_FLAGS = ["--format", "json", "--scanners", "vuln", *_COMMON_OFFLINE]
 

@@ -2,6 +2,9 @@
 
 ## Durum
 
+**Güncelleme (2026-12-01):** VirtualBox lab pilotu yapıldı, 3 hata düzeltildi, 2 konu açık:
+[LAB_REPORT.md](LAB_REPORT.md). Aşağıdaki bölümler lab öncesi rapordur.
+
 **A5 tamamlanmadı.** Sunucu gerektirmeyen kısım yapıldı. Lab VM ve prod pilotu, etki ölçümü ve gerçek
 sunucu doğruluğu **sizin ortamınız olmadan yapılamaz**.
 

@@ -1,13 +1,19 @@
 # IMPACT_REPORT.md — toplayıcının sunucuya etkisi
 
-## Durum: pilot YAPILMADI
+## Durum: yalnız VirtualBox lab ölçümü; gerçek sunucu pilotu YAPILMADI
 
-**Gerçek ya da lab sunucusunda hiçbir ölçüm yoktur.** Aşağıdaki tablo boş kalmalı; konteyner
-ortamındaki süreler sunucu etkisi sayılmaz (ortak çekirdek, boş sistem) ve buraya yazılmaz.
+Aşağıdaki satırlar kullanıcının bilgisayarındaki boş sayılabilecek 1 CPU'lu VM'lerdendir
+([LAB_REPORT.md](LAB_REPORT.md)). **Gerçek sunucu etkisini temsil etmez.** Her VM'de tek toplama ölçüldü;
+toplama örnekleme aralığından kısa olduğu için "sırasında" sütunu tek örnektir.
 
 | Sunucu | Ortam | Paket | Toplama süresi | load1 önce / sırasında / sonra | iowait % önce / sırasında / sonra | İz |
 |---|---|---|---|---|---|---|
-| — | — | — | — | — | — | — |
+| lab-ubuntu (26.04) | VirtualBox lab | 722 | 1.5 sn | 0.04 / 0.00 / 0.25 | 0.00 / 0.00 / 15.71 | düzeltme sonrası yok |
+| lab-debian (13) | VirtualBox lab | 1598 | 1.2 sn | 0.01 / 0.72 / 0.25 | 0.01 / 0.42 / 2.22 | düzeltme sonrası yok |
+
+"Sonra" evresindeki iowait artışları (Ubuntu'da en çok %64.86), aynı anda çalıştırılan `footprint` dosya
+taramasıyla zaman olarak örtüşüyor (toplamadan ~60-140 sn sonra). Nedenin bu olduğu **doğrulanmadı**;
+gerçek pilotta `footprint` örnekleme bittikten sonra çalıştırılmalı.
 
 ## Araçlar (konteyner hedefinde denendi)
 

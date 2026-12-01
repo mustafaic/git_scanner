@@ -418,3 +418,12 @@ sunucu bulgularını da (sunucu adları dahil) okur.
 
 Kalan risk: denetim, kodun **gönderdiği** istekleri gösterir. Ele geçirilmiş bir bağımlılığa karşı ağ
 engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator için vardır.
+
+## Lab pilotu sonrası (2026-12-01)
+
+| Konu | Değişiklik / risk | Doğrulama |
+|---|---|---|
+| Tarama hesabının ev dizini | root'a ait, hesap yazamaz: oturum açılışı hostta dosya bırakmaz; hesap ele geçirilse de ev dizinine kalıcı dosya koyamaz. Yükseltmede eski dosyalar silinir, `.ssh` sembolik bağlantıysa kaldırılır | `test_installer_validates_sudoers_before_changing_the_host_and_supports_sudo_rs`; iki VM'de iz denetimi |
+| `sudo-rs` | Argümansız komut kısıtı `""` ile uygulanıyor (argümanlı çağrı reddedildi) | Ubuntu 26.04 VM |
+| Java arşivlerini atlama | Kapsam boşluğu; imaj sayfalarında yazılı | `test_java_archives_are_skipped_so_one_jar_cannot_fail_the_whole_image_inventory` |
+| **Açık risk:** containerd deposu + genel registry izni | Yerel imaj adı genel registry'ye sızar. Varsayılan (boş izinli liste) güvenli | Lab'da `registry_unverified`; LIMITATIONS 93 |

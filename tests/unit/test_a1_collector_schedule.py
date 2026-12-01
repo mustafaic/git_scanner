@@ -199,6 +199,18 @@ def test_collector_checksums_match_and_scripts_are_lf_only():
         assert b"\r" not in (base / name).read_bytes(), name
 
 
+def test_installer_validates_sudoers_before_changing_the_host_and_supports_sudo_rs():
+    code = (ROOT / "deploy" / "host-collector" / "install.sh").read_text(encoding="utf-8")
+    # dogrulama herhangi bir host degisikliginden (hesap, dosya) once gelir
+    assert code.index('visudo -c -f "$sudoers_tmp"') < code.index("useradd --system") < code.index('"$SUDOERS"\nelse')
+    # sudo-rs `requiretty` ayarini tanimaz: once klasik satir, reddedilirse onsuz
+    assert code.index("write_sudoers 'env_reset, !requiretty'") < code.index("write_sudoers 'env_reset'\n")
+    assert code.count('NOPASSWD: $WRAPPER \\"\\""') == 1 and code.count('NOPASSWD: $SAVER \\"\\""') == 1
+    # ev dizini tarama hesabina yazilamaz (pam_motd / kullanici servisleri dosya birakamaz)
+    assert "--no-create-home" in code and "--create-home --home-dir" not in code
+    assert 'install -d -o root -g root -m 0755 "$HOME_DIR"\n' in code
+
+
 def test_collector_and_wrapper_never_mutate_host_or_containers():
     base = ROOT / "deploy" / "host-collector"
     code = ""
