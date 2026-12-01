@@ -639,6 +639,13 @@ code.secret {
    trend cizgisi "siddet" ifade etmez, yesil/sari/turuncu/kirmizi
    kullanmasi anlam karisikligi yaratirdi (bkz. tokens.css). */
 .trend-sca { stroke: var(--chart-sca); }
+.trend-scale { margin: 0 0 0.35rem; font-size: 0.75rem; color: var(--muted); }
+.trend-base { stroke: var(--border-strong); stroke-width: 1; }
+.trend-cursor { stroke: var(--muted); stroke-width: 1; visibility: hidden; }
+.trend-wrap.has-hover .trend-cursor { visibility: visible; }
+.trend-readout { min-height: 1.2rem; margin: 0.25rem 0 0; font-size: 0.82rem; color: var(--text); font-variant-numeric: tabular-nums; }
+/* Ozet kategori kartlari: kart icindeki bloklar sayfa ritmini kullanir. */
+section.card > * + * { margin-top: var(--gap-section); }
 .trend-secret { stroke: var(--chart-secret); }
 .trend-axis { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-top: 0.3rem; }
 .trend-legend { display: flex; gap: 1.1rem; font-size: 0.82rem; margin-top: 0.5rem; }
@@ -719,3 +726,5 @@ a.btn { text-decoration: none; }
 table.kv td { overflow-wrap: anywhere; }
 table.kv td:first-child { width: 30%; overflow-wrap: normal; }
 .stat-grid.compact { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.stat-grid.compact.summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 860px) { .stat-grid.compact.summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

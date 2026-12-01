@@ -145,6 +145,23 @@ def timestamp(value: object) -> Markup:
 
 templates.env.filters["ts"] = timestamp
 
+
+def age_label(seconds: object) -> str:
+    """Saniyeyi okunur sureye cevirir: 45 sn, 3 dk, 5 sa, 2 gün. None -> '-'."""
+    if seconds is None:
+        return "-"
+    value = max(int(float(seconds)), 0)  # type: ignore[arg-type]
+    if value < 90:
+        return f"{value} sn"
+    if value < 90 * 60:
+        return f"{round(value / 60)} dk"
+    if value < 48 * 3600:
+        return f"{round(value / 3600)} sa"
+    return f"{round(value / 86400)} gün"
+
+
+templates.env.filters["age"] = age_label
+
 _settings = load_settings()
 
 

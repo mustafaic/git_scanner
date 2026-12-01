@@ -1,0 +1,105 @@
+"""Sistem sagligi (panel): heartbeat, advisory veri tazeligi, zafiyet DB yasi, is kuyrugu. SALT-OKUNUR."""
+
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session as DbSession
+
+from core.health import STATUS_NEVER, STATUS_OK, STATUS_STALE, component_status, components
+from core.models import AdvisoryMirrorSync, CollectionJob, Host, Job, SystemHeartbeat
+from core.settings_store import HOST_KILL_SWITCH_KEY, get_setting
+
+_ORCHESTRATOR_LABEL = "Orchestrator (ana servis)"
+
+
+def _age(now: dt.datetime, ts: Optional[dt.datetime]) -> Optional[int]:
+    return None if ts is None else max(int((now - ts).total_seconds()), 0)
+
+
+def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None) -> Dict[str, Any]:
+    """`problems`: insan icin kisa sorun listesi; bos = bilinen sorun yok."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    heartbeats = {h.component: h for h in db.execute(select(SystemHeartbeat)).scalars()}
+    problems: List[str] = []
+
+    orchestrator = heartbeats.get("orchestrator")
+    age = _age(now, orchestrator.last_success_at if orchestrator else None)
+    status = STATUS_NEVER if age is None else (
+        STATUS_STALE if age > settings.heartbeat_stale_threshold_seconds else STATUS_OK)
+    rows = [{"name": "orchestrator", "label": _ORCHESTRATOR_LABEL, "age": age, "status": status,
+             "limit": settings.heartbeat_stale_threshold_seconds}]
+    if status != STATUS_OK:
+        problems.append(f"{_ORCHESTRATOR_LABEL} yanıt vermiyor: taramalar işlenmiyor olabilir.")
+    for component in components(settings):
+        beat = heartbeats.get(component.name)
+        age = _age(now, beat.last_success_at if beat else None)
+        status = component_status(component, age)
+        rows.append({"name": component.name, "label": component.label, "age": age, "status": status,
+                     "limit": int(component.stale_after_seconds)})
+        if status == STATUS_STALE:
+            problems.append(f"{component.label} gecikmiş.")
+
+    canary_failed = "canary_failed" in heartbeats
+    if canary_failed:
+        problems.insert(0, "Canary testi başarısız: hat yeni bulguları kaçırıyor olabilir.")
+
+    latest_ok = dict(db.execute(
+        select(AdvisoryMirrorSync.source, func.max(AdvisoryMirrorSync.synced_at))
+        .where(AdvisoryMirrorSync.succeeded.is_(True)).group_by(AdvisoryMirrorSync.source)).all())
+    latest_any = dict(db.execute(
+        select(AdvisoryMirrorSync.source, func.max(AdvisoryMirrorSync.synced_at)).group_by(AdvisoryMirrorSync.source)).all())
+    mirrors = []
+    for source in sorted(latest_any):
+        age = _age(now, latest_ok.get(source))
+        failing = latest_ok.get(source) is None or latest_any[source] > latest_ok[source]
+        # Trivy / Grype icin gecerli yas olcutu DB'nin YAYIN yasidir (asagida).
+        timed = source not in ("trivy-db", "grype-db")
+        stale = timed and (age is None or age > settings.advisory_max_age_seconds)
+        mirrors.append({"source": source, "age": age, "failing": failing, "stale": stale})
+        if stale:
+            problems.append(f"Advisory verisi bayat: {source} (bu veriyle bulgu kapanmaz).")
+        elif failing:
+            problems.append(f"Son senkron başarısız: {source}.")
+
+    databases = []
+    wanted = {"mirror_trivy": ("Trivy", settings.trivy_db_max_age_seconds),
+              "mirror_grype": ("Grype", settings.grype_db_max_age_seconds)}
+    enabled = {c.name: c.enabled for c in components(settings)}
+    for name, (label, limit) in wanted.items():
+        beat = heartbeats.get(name)
+        updated = (beat.detail or {}).get("updated_at") if beat else None
+        age = _age(now, dt.datetime.fromisoformat(updated)) if updated else None
+        stale = enabled.get(name, False) and (age is None or age > limit)
+        databases.append({"label": label, "age": age, "limit": limit, "enabled": enabled.get(name, False), "stale": stale})
+        if stale and age is not None:
+            problems.append(f"{label} veritabanı bayat (bulgu kapanmaz).")
+
+    kill = get_setting(db, HOST_KILL_SWITCH_KEY, default={}) or {}
+    failed_hosts = db.execute(
+        select(Host).where(Host.enabled.is_(True), Host.last_collect_status == "failed").order_by(Host.hostname)
+    ).scalars().all()
+    if kill.get("stopped"):
+        problems.append("Kill-switch açık: sunucu taramaları durdurulmuş.")
+    mismatched = [h for h in failed_hosts if h.last_collect_error == "host_key_mismatch"]
+    if mismatched:
+        problems.append(f"{len(mismatched)} sunucuda host anahtarı uyuşmuyor.")
+    if len(failed_hosts) > len(mismatched):
+        problems.append(f"{len(failed_hosts) - len(mismatched)} sunucudan envanter alınamıyor.")
+
+    day_ago = now - dt.timedelta(hours=24)
+
+    def queue(model: Any, finished: Any) -> Dict[str, int]:
+        counts = dict(db.execute(select(model.status, func.count()).group_by(model.status)).all())
+        failed_recent = db.execute(
+            select(func.count()).select_from(model).where(model.status == "failed", finished >= day_ago)).scalar_one()
+        return {"pending": counts.get("pending", 0), "running": counts.get("running", 0),
+                "failed_24h": failed_recent}
+
+    return {
+        "components": rows, "mirrors": mirrors, "databases": databases, "canary_failed": canary_failed,
+        "problems": problems, "kill_switch": bool(kill.get("stopped")), "failed_hosts": failed_hosts,
+        "repo_jobs": queue(Job, Job.updated_at), "collect_jobs": queue(CollectionJob, CollectionJob.finished_at),
+    }

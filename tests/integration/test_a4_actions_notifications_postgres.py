@@ -385,14 +385,19 @@ def test_api_serves_infrastructure_findings_to_tokens_only(session):
 
 
 def test_dashboard_card_subnav_coverage_and_settings(session):
+    session.execute(text("DELETE FROM secret_findings"))  # fixture temizlemiyor: bos durum icin
+    session.commit()
     client = _client(session)
-    assert 'id="infra-summary"' not in client.get("/").text, "altyapi yoksa kart yok"
+    empty = client.get("/").text
+    for section in ("summary-repos", "summary-images", "summary-servers"):
+        assert f'id="{section}"' in empty
+    assert "Henüz sunucu yok" in empty and "Henüz imaj verisi yok" in empty and "Henüz taranan repo yok" in empty
     host = _seed_all(session)
     image = session.get(Image, DIGEST)
     image.last_match_status, image.last_error = "partial", "grype_db_missing"
     session.commit()
     home = client.get("/").text
-    assert 'id="infra-summary"' in home and "Açık sunucu bulgusu" in home
+    assert "Açık sunucu bulgusu" in home and "Açık imaj bulgusu" in home and "Henüz sunucu yok" not in home
     for path in ("/infra", "/infra/servers", "/infra/host-findings", "/infra/images", "/infra/findings"):
         page = client.get(path).text
         assert 'class="subnav"' in page and f'href="{path}" class="active"' in page, path
@@ -403,3 +408,83 @@ def test_dashboard_card_subnav_coverage_and_settings(session):
     assert r.status_code == 200
     events = session.execute(text("SELECT value -> 'events' FROM settings WHERE key = 'notifications_teams' OR key LIKE '%teams%'")).scalar()
     assert events["critical_infra_finding"] is True and events["host_key_mismatch"] is True
+
+
+# --- ozet, kategori analizleri ve sistem sagligi ----------------------------------------------------
+
+
+def test_category_analytics_pages_show_their_own_findings_and_escape_names(session):
+    _seed_all(session)
+    client = _client(session, "viewer")
+    redirect = client.get("/analytics?owner=a&b", follow_redirects=False)
+    assert redirect.status_code == 303 and redirect.headers["location"] == "/analytics/repos?owner=a"
+    repos = client.get("/analytics/repos").text
+    images = client.get("/analytics/images").text
+    servers = client.get("/analytics/servers").text
+    assert "GHSA-aaaa-bbbb-cccc" in repos and "CVE-2099-1" not in repos and "CVE-2099-2" not in repos
+    assert "CVE-2099-2" in images and "CVE-2099-1" not in images and "En riskli 10 imaj" in images
+    assert "CVE-2099-1" in servers and "CVE-2099-2" not in servers and "Sunucu bazında durum" in servers
+    assert "=cmd|&#39;/c calc&#39;!A1" in servers and EVIL not in servers
+    for page, active in ((repos, "/analytics/repos"), (images, "/analytics/images"), (servers, "/analytics/servers")):
+        assert f'href="{active}" class="active"' in page and 'class="trend-wrap"' in page
+
+
+def test_empty_category_pages_render(session):
+    client = _client(session, "viewer")
+    for path in ("/analytics/repos", "/analytics/images", "/analytics/servers", "/health"):
+        assert client.get(path).status_code == 200, path
+
+
+def test_sql_totals_match_the_python_sla_rule_and_trend_ends_at_open_count(session):
+    from app.category_stats import open_series, totals
+    from core.sla import DEFAULT_SLA_DAYS, compute_due_date, is_overdue
+
+    host = _host(session)
+    cases = [(True, 9.8, 0), (True, 9.8, 5), (False, 9.8, 2), (False, 9.0, 4), (False, 8.9, 14), (False, 7.0, 15),
+             (False, 6.9, 60), (False, 4.0, 61), (False, 3.9, 90), (False, None, 91), (False, None, 1)]
+    _host_findings(session, host, [_vuln(f"CVE-2098-{i}", score=s, name=f"pkg{i}") for i, (_, s, _) in enumerate(cases)])
+    rows = {f.package_name: f for f in session.execute(select(HostFinding)).scalars()}
+    for i, (kev, score, age) in enumerate(cases):
+        row = rows[f"pkg{i}"]
+        row.kev, row.severity_cvss_score, row.first_seen_at = kev, score, NOW - dt.timedelta(days=age)
+    session.commit()
+    data = totals(session, HostFinding, DEFAULT_SLA_DAYS)
+    expected = sum(is_overdue(compute_due_date(kev=k, cvss_score=s, first_seen_at=NOW - dt.timedelta(days=a),
+                                               sla_days=DEFAULT_SLA_DAYS)) for k, s, a in cases)
+    assert data["open"] == len(cases) and data["overdue"] == expected and 0 < expected < len(cases)
+    assert data["severity"] == {"critical": 4, "high": 2, "medium": 2, "low": 1, "none": 2}
+    assert data["kev"] == 2 and sum(data["overdue_by_severity"].values()) == expected
+    rows["pkg0"].lifecycle_status = "ACCEPTED_RISK"  # elle kapatma: seriye girmez
+    rows["pkg1"].lifecycle_status, rows["pkg1"].resolved_at = "RESOLVED", NOW - dt.timedelta(days=1)
+    session.commit()
+    series = open_series(session, HostFinding, HostFinding.resolved_at)
+    assert series["values"][-1] == totals(session, HostFinding, DEFAULT_SLA_DAYS)["open"] == len(cases) - 2
+    # iki gun once: o gune kadar gorulenler, elle kapatilan pkg0 haric (pkg1 o gun henuz acik)
+    assert series["values"][-3] == sum(1 for i, (_, _, age) in enumerate(cases) if age >= 2 and i != 0)
+
+
+def test_health_page_flags_stale_failed_and_disabled_components(session, monkeypatch):
+    import app.routes_dashboard as routes_dashboard
+    import app.routes_health as routes_health
+    from core.models import SystemHeartbeat
+
+    session.execute(text("DELETE FROM system_heartbeats"))
+    session.add_all([
+        SystemHeartbeat(component="orchestrator", last_success_at=NOW),
+        SystemHeartbeat(component="hat_b", last_success_at=NOW - dt.timedelta(days=3), detail={}),
+        SystemHeartbeat(component="canary_failed", last_success_at=NOW, detail={}),
+    ])
+    session.commit()
+    _host(session, "db-01", last_collect_status="failed", last_collect_error="host_key_mismatch")
+    for module in (routes_health, routes_dashboard):
+        monkeypatch.setattr(module._settings, "host_scan_enabled", False)
+        monkeypatch.setattr(module._settings, "image_scan_enabled", False)
+    client = _client(session, "viewer")
+    page = client.get("/health").text
+    assert 'id="canary-alert"' in page and "Repo tam eşleştirme gecikmiş." in page
+    assert "1 sunucuda host anahtarı uyuşmuyor." in page and "Kapalı" in page and "db-01" in page
+    assert "Sunucu tarama döngüsü gecikmiş" not in page
+    home = client.get("/").text
+    assert 'id="health-banner"' in home and 'id="canary-alert"' in home and "Sistem sağlığı (heartbeat)" not in home
+    session.execute(text("DELETE FROM system_heartbeats"))
+    session.commit()

@@ -155,32 +155,6 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False) -> Dict[str, 
     }
 
 
-def infra_summary(db: DbSession) -> Optional[Dict[str, int]]:
-    """"Bugun" sayfasindaki altyapi karti; hic sunucu/imaj yoksa None (kart gosterilmez)."""
-    hosts = db.execute(select(func.count()).select_from(Host)).scalar_one()
-    images = db.execute(select(func.count()).select_from(Image)).scalar_one()
-    if not hosts and not images:
-        return None
-    out = {"hosts": hosts, "images": images, "image_open": 0, "host_open": 0, "kev": 0, "critical": 0}
-    for key, model in (("image_open", ImageFinding), ("host_open", HostFinding)):
-        total, kev, critical = db.execute(
-            select(func.count(), func.count().filter(model.kev.is_(True)),
-                   func.count().filter(model.severity_cvss_score >= 9.0))
-            .where(model.lifecycle_status.in_(OPEN_STATUSES))
-        ).one()
-        out[key] = total
-        out["kev"] += kev
-        out["critical"] += critical
-    out["collect_failed"] = db.execute(
-        select(func.count()).select_from(Host).where(Host.enabled.is_(True), Host.last_collect_status == "failed")
-    ).scalar_one()
-    out["not_assessed_containers"] = db.execute(
-        select(func.count()).select_from(ImageInstance)
-        .where(ImageInstance.running.is_(True), ImageInstance.platform_digest.is_(None))
-    ).scalar_one()
-    return out
-
-
 def host_coverage(db: DbSession, rhel_validated: bool = False) -> Dict[str, Any]:
     """Coverage'a eklenen sunucu siniflari: EOL host, desteklenmeyen OS, 3. parti (NOT_ASSESSED) paketler,
     toplama hatalari (host anahtari uyusmazligi dahil), tarama yasi, PARTIAL taramalar."""

@@ -126,6 +126,19 @@ def test_grouping_unions_engines_across_binaries_of_one_source():
     assert engine_conflict(one, host_fix_fn("debian")) == "grype: NO_FIX_YET"
 
 
+def test_coreutils_transition_package_findings_are_flagged_not_hidden():
+    sbom = json.dumps({"components": [
+        {"type": "library", "name": "coreutils", "version": "9.5-1+0.0.0~ubuntu25",
+         "purl": "pkg:deb/ubuntu/coreutils@9.5-1+0.0.0~ubuntu25", "properties": [
+             {"name": "aquasecurity:trivy:SrcName", "value": "coreutils-from"},
+             {"name": "aquasecurity:trivy:SrcVersion", "value": "0.0.0~ubuntu25"}]}]}).encode()
+    grouped = group_by_source(
+        [_v(name="coreutils", version="9.5-1+0.0.0~ubuntu25", engine="grype", fixed="9.7-3ubuntu2.1")],
+        PackageIndex(os_packages(sbom)))
+    assert len(grouped) == 1 and grouped[0].note == "transition_package"
+    assert host_fix_fn("ubuntu")(grouped[0]) == ("PATCH_AVAILABLE", "9.7-3ubuntu2.1", "transition_package")
+
+
 # --- SBOM lehcesi -----------------------------------------------------------------------------------
 
 

@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
+from core.health import components
 from core.logging_setup import configure_logging
 
 LOG = logging.getLogger(__name__)
@@ -35,31 +36,23 @@ def stale_loop_components(session, settings: Settings) -> list:
     sessizce olmus olabilir. Her bilesen icin esik = 2 x periyot + 1 saat
     (tek kacirilan tur alarm uretmesin). Kaydi hic olmayan bilesen (yeni
     kurulum) alarm sayilmaz."""
-    thresholds = {
-        "mirror_sync": settings.mirror_sync_interval_hours,
-        "hat_b": settings.hat_b_interval_hours,
-        "canary": settings.canary_interval_hours,
-        # V3-2: imaj hatti (ozellik kapaliysa bu kayitlar hic olusmaz -> alarm yok).
-        "mirror_trivy": settings.trivy_db_sync_interval_hours,
-        "mirror_grype": settings.trivy_db_sync_interval_hours,
-        "image_scan": settings.image_cycle_interval_hours,
-        # V3-3: host hatti (kapaliysa kayit hic olusmaz -> alarm yok). executor her ~30 sn heartbeat yazar.
-        "host_scan": settings.host_cycle_interval_minutes / 60,
-        "executor": 0.1,
-    }
     now = dt.datetime.now(dt.timezone.utc)
     stale = []
     # R7: canary BASARISIZ kaydi varsa hemen alarm (hat bulgu uretmiyor).
     if session.execute(text("SELECT 1 FROM system_heartbeats WHERE component = 'canary_failed'")).first():
         stale.append("canary_failed")
-    for component, interval_hours in thresholds.items():
+    # Esikler core/health.py'de: panel "Sistem Sagligi" sayfasi AYNI kurali kullanir. `enabled` burada
+    # bakilmaz: kaydi olan (bir kez calismis) bilesen bayatlarsa alarm uretir.
+    for component in components(settings):
+        if not component.watched:
+            continue
         row = session.execute(
-            text("SELECT last_success_at FROM system_heartbeats WHERE component = :c"), {"c": component}
+            text("SELECT last_success_at FROM system_heartbeats WHERE component = :c"), {"c": component.name}
         ).first()
         if row is None:
             continue
-        if (now - row[0]).total_seconds() > (2 * interval_hours + 1) * 3600:
-            stale.append(component)
+        if (now - row[0]).total_seconds() > component.stale_after_seconds:
+            stale.append(component.name)
     return stale
 
 

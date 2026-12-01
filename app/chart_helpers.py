@@ -68,32 +68,35 @@ def bar_percentages(values: list[float]) -> list[float]:
     return [round((v / peak) * 100, 1) for v in values]
 
 
-def trend_polyline_points(values: list[float], *, width: float = 600.0, height: float = 160.0, padding: float = 8.0) -> str:
+def trend_polyline_points(
+    values: list[float], *, width: float = 600.0, height: float = 160.0, padding: float = 8.0, peak: Optional[float] = None,
+) -> str:
     """Gunluk sayim serisini bir `<polyline points="...">` icin x,y
     koordinat dizisine cevirir. Y ekseni ters cevrilir (SVG'de 0 ustte).
-    Tek nokta veya bos seri icin caller ayrica "yeterli veri yok" gostermeli."""
+
+    Olcek SIFIRDAN baslar; ayni grafikteki tum seriler AYNI `peak` ile
+    cizilmelidir (her seriyi kendi min/max'ina germek, iki ayri y ekseni
+    demektir ve karsilastirmayi yaniltir).
+    Bos seri icin caller ayrica "yeterli veri yok" gostermeli."""
     if not values:
         return ""
-    if len(values) == 1:
-        y = height - padding
-        return f"{padding:.2f},{y:.2f} {width - padding:.2f},{y:.2f}"
-    peak = max(values)
-    floor = min(values)
-    span = (peak - floor) or 1.0
+    top = max(peak if peak is not None else max(values), 1)
     usable_width = width - 2 * padding
     usable_height = height - 2 * padding
+
+    def y_of(value: float) -> float:
+        return padding + (1 - value / top) * usable_height
+
+    if len(values) == 1:
+        y = y_of(values[0])
+        return f"{padding:.2f},{y:.2f} {width - padding:.2f},{y:.2f}"
     step = usable_width / (len(values) - 1)
-    points = []
-    for i, value in enumerate(values):
-        x = padding + i * step
-        normalized = (value - floor) / span
-        y = padding + (1 - normalized) * usable_height
-        points.append(f"{x:.2f},{y:.2f}")
-    return " ".join(points)
+    return " ".join(f"{padding + i * step:.2f},{y_of(value):.2f}" for i, value in enumerate(values))
 
 
 def daily_open_counts(
-    rows: list[tuple[_dt.date, Optional[_dt.date]]], start_date: _dt.date, num_days: int
+    rows: list[tuple[_dt.date, Optional[_dt.date]]], start_date: _dt.date, num_days: int,
+    weights: Optional[list[int]] = None,
 ) -> list[int]:
     """`(first_seen_date, closed_date_or_None)` ciftlerinden, `start_date`'ten
     baslayan `num_days` gunluk pencerede her gun icin "o gun acik olan sayi"
@@ -112,7 +115,8 @@ def daily_open_counts(
     if num_days <= 0:
         return []
     delta = [0] * (num_days + 1)
-    for first_seen, closed_at in rows:
+    for index, (first_seen, closed_at) in enumerate(rows):
+        weight = 1 if weights is None else weights[index]  # SQL'de gruplanmis satirlar
         start_idx = max(0, min((first_seen - start_date).days, num_days))
         if closed_at is not None:
             end_idx = max(0, min((closed_at - start_date).days, num_days))
@@ -120,8 +124,8 @@ def daily_open_counts(
             end_idx = num_days
         if end_idx <= start_idx:
             continue
-        delta[start_idx] += 1
-        delta[end_idx] -= 1
+        delta[start_idx] += weight
+        delta[end_idx] -= weight
     counts: list[int] = []
     running = 0
     for i in range(num_days):

@@ -19,7 +19,46 @@
       animateTrendLines();
     }
     setupDonutHover();
+    setupTrendHover();
   });
+
+  /* Trend grafigi: imlecin altindaki gunun tum serilerdeki degeri + dikey imlec cizgisi. Metin
+     textContent ile yazilir (HTML enjeksiyonu yok). */
+  function setupTrendHover() {
+    document.querySelectorAll('.trend-wrap').forEach(function (wrap) {
+      var svg = wrap.querySelector('svg');
+      var cursor = wrap.querySelector('.trend-cursor');
+      var readout = wrap.querySelector('.trend-readout');
+      var days = (wrap.getAttribute('data-days') || '').split(',');
+      if (!svg || !cursor || !readout || days.length < 2) return;
+      var series = Array.prototype.map.call(wrap.querySelectorAll('polyline.trend-line'), function (line) {
+        return { label: line.getAttribute('data-label'), values: (line.getAttribute('data-values') || '').split(',') };
+      });
+
+      function show(clientX) {
+        var box = svg.getBoundingClientRect();
+        if (!box.width) return;
+        // viewBox 600 birim, iki yanda 8 birim bosluk (app/chart_helpers.py).
+        var unit = (clientX - box.left) / box.width * 600;
+        var index = Math.round((unit - 8) / 584 * (days.length - 1));
+        index = Math.max(0, Math.min(days.length - 1, index));
+        var x = 8 + index * 584 / (days.length - 1);
+        cursor.setAttribute('x1', x);
+        cursor.setAttribute('x2', x);
+        wrap.classList.add('has-hover');
+        readout.textContent = days[index] + ': ' + series.map(function (s) {
+          return s.label + ' ' + s.values[index];
+        }).join(', ');
+      }
+
+      svg.addEventListener('pointermove', function (event) { show(event.clientX); });
+      svg.addEventListener('pointerdown', function (event) { show(event.clientX); });
+      svg.addEventListener('pointerleave', function () {
+        wrap.classList.remove('has-hover');
+        readout.textContent = '';
+      });
+    });
+  }
 
   /* Donut etkilesimi: uzerine gelinen dilim one cikar (kalinlasir, digerleri
      soluklasir) ve halkanin MERKEZI o dilimin adi + yuzdesine doner.

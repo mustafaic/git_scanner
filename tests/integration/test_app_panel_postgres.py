@@ -916,7 +916,7 @@ def test_dashboard_first_visit_shows_no_new_badge_and_sets_last_visit(client, en
         before = conn.execute(text("SELECT last_dashboard_visit_at FROM users WHERE id=:i"), {"i": admin_id}).scalar_one()
     assert before is None
 
-    resp = client.get("/")
+    resp = client.get("/analytics/repos")
     assert resp.status_code == 200
     assert "GHSA-today-1" in resp.text
     assert "YENİ" not in resp.text
@@ -929,7 +929,7 @@ def test_dashboard_first_visit_shows_no_new_badge_and_sets_last_visit(client, en
 def test_dashboard_shows_new_badge_for_finding_created_after_last_visit(client, engine):
     admin_id = _make_admin(engine)
     _login(client, "admin", ADMIN_PASSWORD)
-    client.get("/")  # ilk ziyaret -- last_dashboard_visit_at artik set
+    client.get("/analytics/repos")  # ilk ziyaret -- last_dashboard_visit_at artik set
 
     from sqlalchemy.orm import sessionmaker
 
@@ -943,7 +943,7 @@ def test_dashboard_shows_new_badge_for_finding_created_after_last_visit(client, 
         ))
         session.commit()
 
-    resp2 = client.get("/")
+    resp2 = client.get("/analytics/repos")
     assert "GHSA-today-2" in resp2.text
     assert "YENİ" in resp2.text
 
@@ -973,7 +973,7 @@ def test_dashboard_owner_filter_shows_only_owned_repo_findings(client, engine):
         data={"csrf_token": csrf},
     )
 
-    resp = client.get("/", params={"owner": "team-a"})
+    resp = client.get("/analytics/repos", params={"owner": "team-a"})
     assert "GHSA-team-a" in resp.text
     assert "GHSA-team-b" not in resp.text
 

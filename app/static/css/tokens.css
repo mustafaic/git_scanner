@@ -32,7 +32,7 @@
    yuzden doygunlugu dusuk notr gridir ve tema ile birlikte degisir.
 
    SERI renkleri (--chart-sca / --chart-secret) severity rampasinin DISINDAN
-   (mavi/mor) secildi: bir trend cizgisi bir "siddet" ifade etmez, severity
+   (mavi/pembe, renk korlugu dogrulayicisindan gecen cift) secildi: bir trend cizgisi bir "siddet" ifade etmez, severity
    paletinden renk almasi anlam karisikligi yaratirdi.
    ============================================================================ */
 :root {
@@ -82,7 +82,7 @@
   --code-bg: #e8ecf0;
   --sev-none: #9aa3ab;
   --chart-sca: #1565c0;
-  --chart-secret: #6a1b9a;
+  --chart-secret: #b0306e;
   --row-alt: rgba(16, 21, 27, 0.022);
   --row-hover: rgba(16, 21, 27, 0.04);
   --overlay: rgba(23, 30, 38, 0.45);
@@ -135,8 +135,8 @@
     --neutral-text: #c3cdd6;
     --code-bg: #1c242d;
     --sev-none: #8e969e;
-    --chart-sca: #4f9fe8;
-    --chart-secret: #c98fe0;
+    --chart-sca: #3987e5;
+    --chart-secret: #d55181;
     --row-alt: rgba(255, 255, 255, 0.025);
     --row-hover: rgba(255, 255, 255, 0.045);
     --overlay: rgba(0, 0, 0, 0.6);
@@ -173,7 +173,7 @@
   --code-bg: #e8ecf0;
   --sev-none: #9aa3ab;
   --chart-sca: #1565c0;
-  --chart-secret: #6a1b9a;
+  --chart-secret: #b0306e;
   --row-alt: rgba(16, 21, 27, 0.022);
   --row-hover: rgba(16, 21, 27, 0.04);
   --overlay: rgba(23, 30, 38, 0.45);
@@ -208,8 +208,8 @@
   --neutral-text: #c3cdd6;
   --code-bg: #1c242d;
   --sev-none: #8e969e;
-  --chart-sca: #4f9fe8;
-  --chart-secret: #c98fe0;
+  --chart-sca: #3987e5;
+  --chart-secret: #d55181;
   --row-alt: rgba(255, 255, 255, 0.025);
   --row-hover: rgba(255, 255, 255, 0.045);
   --overlay: rgba(0, 0, 0, 0.6);

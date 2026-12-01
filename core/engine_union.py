@@ -69,6 +69,13 @@ def merge_engines(primary: List[ParsedVuln], secondary: List[ParsedVuln], index:
     return merged
 
 
+# Ubuntu 25.10+ coreutils gecis paketleri: ikili adi `coreutils`, kaynagi `coreutils-from` ve surumu 0.0.0~...;
+# asil GNU surumu `gnu-coreutils`'tedir. Grype ikili adini coreutils advisory'siyle eslestirip duzeltilmis
+# sistemde de "yamasi var" diyebilir (lab, LIMITATIONS 94). Bulgu GIZLENMEZ; arayuzde isaretlenir.
+TRANSITION_SOURCES = frozenset({"coreutils-from"})
+NOTE_TRANSITION_PACKAGE = "transition_package"
+
+
 def group_by_source(vulns: List[ParsedVuln], index: PackageIndex) -> List[ParsedVuln]:
     """S6: sunucu bulgu anahtari (zafiyet, KAYNAK paket). Ayni kaynaktan uretilen ikili paketler tek bulgudur."""
     groups: Dict[str, List[List[ParsedVuln]]] = {}
@@ -94,8 +101,11 @@ def group_by_source(vulns: List[ParsedVuln], index: PackageIndex) -> List[Parsed
             other = _other_view(lead, ordered, engines)
             scored = max((x for x in ordered if x.cvss_score is not None), key=lambda x: x.cvss_score, default=lead)
             ids = _union(*([x.vuln_id, *x.aliases] for x in ordered))
+            note = lead.note
+            if source in TRANSITION_SOURCES:
+                note = NOTE_TRANSITION_PACKAGE
             out.append(replace(
-                lead, pkg_key=f"src:{lead.pkg_type}:{source}"[:500], package_name=source[:300], version=versions[source][:200],
+                lead, note=note, pkg_key=f"src:{lead.pkg_type}:{source}"[:500], package_name=source[:300], version=versions[source][:200],
                 purl=None, source_package=source[:300], engines=engines,
                 binaries=tuple(sorted({(x.package_name, x.version) for x in ordered})),
                 aliases=[a for a in ids if a != lead.vuln_id], cvss_score=scored.cvss_score, cvss_vector=scored.cvss_vector,

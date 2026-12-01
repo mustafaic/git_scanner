@@ -63,6 +63,7 @@
 <span class="badge badge-neutral">yalnız Trivy</span>
 {%- endif -%}
 {%- if f.engine_conflict %} <span class="badge badge-warning" title="Gösterilen değer birincil motorun. İkinci motor: {{ f.engine_conflict }}">motorlar farklı</span>{% endif -%}
+{%- if f.fix_note == 'transition_package' %} <span class="badge badge-warning" title="Ubuntu coreutils geçiş paketi: asıl sürüm gnu-coreutils paketindedir. Elle doğrulayın.">geçiş paketi: yanlış alarm olabilir</span>{% endif -%}
 {%- if f.fix_note == 'range_unbounded' %} <span class="badge badge-warning" title="Advisory kaydında üst sürüm sınırı yok: düzeltilmiş sürümlerde de eşleşebilir. Elle doğrulayın.">üst sınır yok: doğrulayın</span>{% endif -%}
 {%- endmacro %}
 
