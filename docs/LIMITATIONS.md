@@ -286,3 +286,18 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 83. İmaj/sunucu bulgularında **SLA tarihi ve sahip bazlı yönlendirme yok** (yalnız repo bulgularında).
 84. Dışa aktarma 20 000, API 1 000 satırla sınırlıdır (sayfalama yok).
 85. Aksiyon grupları ("X→Y N bulguyu kapatır") eklenmedi (K2 onaysız).
+
+## A5 ile gelen sınırlar (2026-12-01)
+
+86. **Pilot yapılmadı:** gerçek sunucuda etki, iz ve doğruluk ölçülmedi ([IMPACT_REPORT.md](IMPACT_REPORT.md)).
+87. **Doğruluk ölçümü** açık Debian/Ubuntu konteyner imajları ve dağıtım verisiyle sınırlıdır: çekirdek,
+    RHEL ailesi, Alpine, dil paketleri, 3. parti depolar ölçülmedi ([ACCURACY.md](ACCURACY.md)).
+88. **Ubuntu 20.04:** yalnız genişletilmiş destekte (ESM) düzeltilen kayıtlar panelde "düzeltilmeyecek" ya da
+    yamasız görünür; düzeltme Ubuntu Pro ile alınabilir. Bu kayıtları yalnız ikinci motor (Grype) bulur
+    (ölçümde 83'ün 56'sı).
+89. **`linux-libc-dev`** için ölçümde Grype bulgu üretmedi; bu paketin bulguları yalnız Trivy'dendir ve
+    sayıca baskındır (bir Python imajında 10 000'den fazla).
+90. **Dış trafik denetimi** orchestrator'ın HTTP(S) yollarını kapsar. SMTP, panel "Teams testi", watchdog
+    ping'i, yedek kayıt aynaları ve gerçek registry/GHES kimlik akışları denetim dışıdır.
+91. **Pilot iz denetimi** belirli dizinleri, tarama kullanıcısının süreç/dosyalarını, Docker olaylarını (son
+    256; canlı kayıt `events` ile) ve sistem günlüğünü kapsar; bütünlük izleme aracı değildir.

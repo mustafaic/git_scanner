@@ -403,3 +403,38 @@ salt-okunur görünüm ekler). A2/A3 kurulduysa panel açılmıyordu; bu sürüm
 - **API:** `GET /api/image-findings`, `/api/host-findings`, `/api/all-findings?source_type=repo|image|host&status=`
   (`Authorization: Bearer <token>`).
 - **Durum:** bulgu detayında (yalnız admin). RESOLVED elle verilemez.
+
+## 16. Pilot ve denetim (A5)
+
+### 16.1 Kurulum öncesi: dış trafik denetimi
+
+Her sürüm yükseltmesinden sonra, **üretim sırları olmayan** bir makinede (ya da boş `.env` ile):
+
+```bash
+bash deploy/egress-audit/run.sh ./egress-audit-raporu
+```
+
+Çıkış 0 ve raporda `GEÇTİ` beklenir. İnternet ve ~6 GB boş disk gerekir; üretim kurulumuna dokunmaz
+(ayrı compose projesi, sonunda silinir). Bu overlay'i üretim yığınında **asla** açmayın.
+
+### 16.2 Pilot sırası
+
+1. Her dağıtım/sürümden bir **lab VM**: §13.1–13.2 kurulumu, envanter modu (`dry`), sonra tarama modu.
+2. Her VM'de [IMPACT_REPORT.md](IMPACT_REPORT.md) ölçümü ve iz denetimi.
+3. Panelde elle kontrol (VM başına en az 20 bulgu): paket gerçekten kurulu mu
+   (`dpkg -l` / `rpm -q`), sürüm aynı mı, dağıtımın güvenlik sayfası ne diyor? Sonucu not edin.
+4. Kabul sağlanırsa **tek** düşük riskli prod sunucu, bakım penceresinde; en az bir hafta izleyin.
+5. Genişletmeden önce IMPACT_REPORT tablosunu doldurun.
+
+Durdurma: panelde kill-switch; sunucuda `authorized_keys` satırını kaldırın (§13).
+
+### 16.3 Durdurma ölçütleri
+
+Aşağıdakilerden biri olursa kill-switch'i açın ve devam etmeyin: tarama kullanıcısına ait kalıcı süreç ya
+da dosya; açıklanamayan Docker olayı; sunucu sahibinin belirlediği yük eşiğinin aşılması; kurulu olmayan
+paket için bulgu.
+
+### 16.4 RHEL
+
+RHEL ailesi pilotu §13.6 doğrulaması bitmeden prod'da çalıştırılmaz (`RHEL_VALIDATED=false`).
+

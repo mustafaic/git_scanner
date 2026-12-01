@@ -1,0 +1,34 @@
+# A5 dis trafik denetimi (run.sh kullanir). URETIM KURULUMUNDA KULLANMAYIN: TLS araya giren proxy.
+# docker-compose.yml + docker-compose.egress.yml uzerine biner: orchestrator internetsiz agda kalir, disari
+# TEK yol yakalayan proxy'dir (dogrudan baglanti denemesi akis hatasi olur).
+services:
+  egress-proxy:
+    image: mitmproxy/mitmproxy:11.1.3
+    entrypoint: ["mitmdump"]
+    command: ["-q", "-s", "/audit-src/addon.py", "--listen-port", "3128", "--set", "confdir=/ca",
+              "--set", "connection_strategy=lazy", "--set", "upstream_cert=false", "--set", "block_global=false"]
+    user: "0:0"
+    read_only: false
+    cap_drop: !reset []
+    volumes: !override
+      - ./egress-audit/addon.py:/audit-src/addon.py:ro
+      - ./proxy/egress-allow:/allow:ro
+      - ${AUDIT_DIR:?AUDIT_DIR gerekli}:/audit
+      - audit_ca:/ca
+
+  orchestrator:
+    environment:
+      EGRESS_AUDIT: "1"
+      AUDIT_DIR: /audit
+      EGRESS_ALLOWLIST_FILE: /allow/domains.txt
+      IMAGE_SCAN_ENABLED: "true"
+      HOST_IMAGE_SCAN_ENABLED: "true"
+      IMAGE_REGISTRY_ALLOWLIST: registry.audit.example
+      IMAGE_MIN_FREE_BYTES: "104857600"
+    volumes:
+      - ${AUDIT_DIR}:/audit
+      - audit_ca:/ca:ro
+      - ./proxy/egress-allow:/allow:ro
+
+volumes:
+  audit_ca:

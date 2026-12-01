@@ -49,3 +49,6 @@ Thumbs.db
 # Geliştirme sırasında kullanılan görev brief'i/prompt dosyası -- ürün
 # kodu veya dokümantasyonu değil.
 /design.md
+
+# A5 dis trafik denetimi ciktilari
+deploy/egress-audit/out/

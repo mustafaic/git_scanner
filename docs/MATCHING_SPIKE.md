@@ -338,3 +338,9 @@ imaj taraması. Birim: tekil (ikili paket, zafiyet).
   Trivy, 16 runtime); Ubuntu 20.04: 320 (319 yalnız Grype); UBI 9: 369 (351 iki motor, 17 Trivy, 1 Grype).
 - Motor "çelişkisi": ilk tanımda Debian 12'de 104 kayıt işaretlendi, tamamı `NO_FIX_YET` ↔ `WONT_FIX`.
   Tanım daraltıldı: yalnız yama var/yok ya da yama sürümü farkı.
+
+## A5 notu
+
+Dağıtımın resmî güvenlik verisine karşı kesinlik/yakalama ölçümü: [ACCURACY.md](ACCURACY.md). Yukarıdaki
+A3 ölçümünün referansı aynı motorun imaj taramasıydı; A5 ölçümünün referansı Debian Security Tracker ve
+Canonical OVAL'dir.

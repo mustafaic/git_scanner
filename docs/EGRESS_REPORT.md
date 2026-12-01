@@ -156,3 +156,51 @@ alan adı) ops listesine eklenmelidir. Egress proxy üzerinden imaj çekimi A2'd
 | orchestrator | `grype.anchore.io:443` | `latest` sorgusu + DB arşivi indirme; istekte şirket verisi yok | egress proxy: yalnız bu alan adına 4 `TCP_TUNNEL/200` |
 
 Eşleştirme ağsız worker'dadır; envanter (paket adı/sürüm) dışarı gitmez. İç mirror için `GRYPE_DB_UPDATE_URL`.
+
+## A5: otomatik dış trafik denetimi (2026-12-01)
+
+Çalıştırma: `bash deploy/egress-audit/run.sh <rapor_dizini>` (izole compose projesi, sentetik veri,
+sonunda silinir). Orchestrator internetsiz ağda; tek çıkış TLS'i açıp her isteği kaydeden proxy
+(mitmproxy 11.1.3). Veritabanına benzersiz "işaret" adları (repo, imaj, paket, sunucu adı ve IP,
+container, dosya yolu, kullanıcı) yazılır, orchestrator'ın dışarı çıkan yolları **ürün koduyla**
+çalıştırılır. `tools/egress_audit.py` her isteğin alan adını, URL'sini, başlıklarını (Basic kimlik
+çözülerek) ve gövdesini denetler: düz, büyük/küçük harf, URL-kodlu, base64.
+
+GitHub, registry ve Teams **sahte** yanıtlandı (istek dışarı çıkmadı). Danışmanlık verisi ve DB
+indirmeleri gerçek hedeflere gitti.
+
+### Sonuç
+
+Sonuç: **GEÇTİ** · istek: 51 · alan adı: 9 · ihlal: 0
+
+| Alan adı | İstek | Yöntem | İstekte görülen ad sınıfı |
+|---|---|---|---|
+| `api.github.com` | 8 | GET, POST | repo |
+| `epss.empiricalsecurity.com` | 2 | GET | yok |
+| `github.com` | 1 | GET | repo |
+| `grype.anchore.io` | 4 | GET, HEAD | yok |
+| `hooks.audit.example` | 5 | POST | yok |
+| `mirror.gcr.io` | 5 | GET | yok |
+| `osv-vulnerabilities.storage.googleapis.com` | 8 | GET | yok |
+| `raw.githubusercontent.com` | 1 | GET | yok |
+| `registry.audit.example` | 17 | GET, HEAD | image |
+
+Akışlar: OSV/KEV/EPSS mirror, Trivy DB, Grype DB, registry (digest çözme, köken kontrolü, imaj
+çekme), GitHub (App token, repo listesi/bilgisi, HEAD, GraphQL, ağaç, blob, dal listesi, git mirror),
+Teams (altyapı, SCA, secret, günlük özet). Sahte hedefler 404 döndürdüğü için bazı GitHub adımları
+hata verdi; istek yine kaydedildi.
+
+**Sonucun anlamı:** repo adı yalnız `api.github.com` / `github.com`'a, imaj depo adı yalnız ilgili
+registry'ye gitti. Sunucu adı/IP, paket, container, dosya yolu ve kullanıcı adı **hiçbir** istekte
+görülmedi (Teams dahil).
+
+### Denetim dışı
+
+- İzinli listede olup bu çalıştırmada istek gitmeyen: `ghcr.io`, `pkg-containers.githubusercontent.com`
+  (Trivy DB yedek kaynağı; yalnız birincil başarısız olursa).
+- SMTP e-posta (HTTP değil; içeriğinde sunucu/paket adı **vardır**, kendi SMTP sunucunuza gider).
+- Panel "Teams testi" (sabit metin) ve watchdog `HEARTBEAT_URL` çağrısı (gövdesiz GET); `app` ve
+  `watchdog` egress katmanının dışındadır (LIMITATIONS 59).
+- Gerçek registry kimlik doğrulaması ve katman indirme (sahte registry katman vermez), GHES.
+- Executor → sunucu SSH (internet değil; A1 bölümü).
+- Denetim, kodun gönderdiğini gösterir; ağ seviyesinde engelleme `docker-compose.egress.yml` iledir.

@@ -423,3 +423,17 @@ E-posta ve Teams gönderimi testlerde taklit edildi; gerçek SMTP sunucusu ve Te
 
 ## 49. Büyük veri
 Binlerce bulguda bildirim sorgusu, dışa aktarma ve liste sayfalarının süresi ölçülmedi.
+
+# A5 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 50. Pilot betiği gerçek dağıtımlarda
+`pilot-check.sh` yalnız Debian konteynerinde ve sahte `docker` ile denendi. RHEL ailesi (`/var/log/secure`,
+journal biçimi), `sudo` kısıtları ve gerçek dockerd olay yoğunluğu denenmedi.
+
+## 51. Kaçan bulguların nedeni
+`expat` CVE-2026-139881 ve `imagemagick` CVE-2026-130657 için neden "veri zaman farkı" olarak tahmin
+edildi; yalnız yerel Grype DB'de ilgili kaydın olmadığı doğrulandı, Trivy DB incelenmedi.
+
+## 52. Ubuntu OVAL kriter metni
+"has been fixed" / "might be affected" ayrımı Canonical OVAL yorum metnine dayanır (2026-12-01
+dosyalarında görülen biçim); biçim değişirse ölçüm aracı güncellenmeli.

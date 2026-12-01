@@ -404,3 +404,17 @@ yanlış bulgu ekleyebilir veya (yalnız Grype'ın bildirdiği bulguları) kald�
 
 Kalan risk: API token'ları kapsam (scope) ayrımı yapmaz; repo bulgularını okuyabilen token artık imaj ve
 sunucu bulgularını da (sunucu adları dahil) okur.
+
+## A5: denetim ve pilot araçları (2026-12-01)
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| `deploy/egress-audit` (TLS'i açan proxy) | Üretimde çalıştırılırsa tüm trafik ve token'lar açık okunur ve diske yazılır | Ayrı overlay + ayrı compose projesi; sürücü `EGRESS_AUDIT=1` ve **boş veritabanı** ister; sentetik veri; CA volume'u iş bitince silinir. Üretim `.env` sırları bu projeye verilmemelidir | `test_driver_refuses_to_run_outside_the_isolated_audit` |
+| `tools/egress_audit.py` | Sızıntının kaçırılması (yanlış güven) | Düz / URL / base64 / Basic başlık araması; pozitif kontrol (izinli adlar görülmezse denetim KALIR); beklenen hedef görülmezse KALIR; yeni ağ modülü testi düşürür | `test_leaked_name_is_detected_in_every_encoding`, `test_every_outbound_call_site_is_known_to_the_audit` |
+| Denetim raporu / kayıtları | `flows.jsonl` istek başlıklarını içerir | Çıktı dizini `.gitignore`'da; yalnız sentetik kimlik bilgisi kullanılır | |
+| `pilot-check.sh` (root) | Yönetici sunucuda betik çalıştırır; sunucuyu değiştirme riski; argüman enjeksiyonu | Depodan stdin ile çalışır (sunucuda kalıcı değil); yalnız okuma; sayı/kullanıcı adı doğrulaması; tarama kullanıcısı ve sudoers kuralı **değişmez** | `test_pilot_script_is_read_only_and_lf`, `test_pilot_script_runs_from_stdin_and_rejects_bad_input` |
+| Pilot çıktıları | Süreç komut satırları ve günlük satırları hassas olabilir | Yönetici makinesinde kalır; depoya eklenmez; yalnız özet sayılar IMPACT_REPORT'a yazılır | |
+| `tools/accuracy_report.py` | İndirilen büyük XML/JSON'un ayrıştırılması | Yalnız elle, ağsız konteynerde, açık veriyle; ürün hattında kullanılmaz | |
+
+Kalan risk: denetim, kodun **gönderdiği** istekleri gösterir. Ele geçirilmiş bir bağımlılığa karşı ağ
+engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator için vardır.
