@@ -29,17 +29,17 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.orm import Session
 
-from adapters.trivy_image import (
-    ParsedImageReport, count_sbom_components, parse_vulnerability_report, sanitize_cyclonedx,
-)
+from adapters.trivy_image import ParsedImageReport, count_sbom_components, sanitize_cyclonedx
 from core.image_model import (
-    enrich_image_findings, ingest_image_findings, reopen_referenced, resolve_unreferenced,
+    enrich_image_findings, host_fix_fn, ingest_image_findings, reopen_referenced, resolve_unreferenced,
 )
 from core.db import session_scope
 from core.image_usage import digests_in_use, repo_digest_expr, repo_digests, running_digests
 from core.models import Image, ImageFinding, ImageInstance, RepoImageRef, Repository, ScanRun
 from core.worker_protocol import WorkerJob
 from orchestrator import registry as registry_mod
+from orchestrator.engines import EngineSettings, match_inventory
+from orchestrator.grype_db import current_grype_db
 from orchestrator.registry import (
     DEFINITIVE_ERRORS, ERR_INSUFFICIENT_DISK, ERR_RATE_LIMITED, RegistryError, dir_size_bytes, parse_allowlist,
 )
@@ -80,6 +80,9 @@ class ImageCfg:
     import_enabled: bool = False  # HOST_IMAGE_SAVE_ENABLED: onayli `docker save` arsivlerini ice aktar
     import_dir: Path = Path("/import")
     import_max_bytes: int = 3 * 1024**3
+    grype_enabled: bool = False  # K4: OS paketlerinde ikinci motor
+    grype_db_root: Path = Path("/grype_db")
+    grype_db_max_age_seconds: int = 120 * 3600
 
     @classmethod
     def from_settings(cls, s: Any) -> "ImageCfg":
@@ -93,6 +96,8 @@ class ImageCfg:
             db_max_age_seconds=s.trivy_db_max_age_seconds, unreferenced_retention_days=s.image_unreferenced_sbom_retention_days,
             include_host_images=s.host_image_scan_enabled, import_enabled=s.host_image_save_enabled,
             import_dir=Path(s.image_import_dir), import_max_bytes=s.image_save_max_bytes,
+            grype_enabled=s.grype_enabled, grype_db_root=Path(s.grype_db_dir),
+            grype_db_max_age_seconds=s.grype_db_max_age_seconds,
         )
 
 
@@ -326,38 +331,35 @@ def match_image(session: Session, cfg: ImageCfg, img: Image, db: DbInfo, run_job
     )
     session.add(run)
     session.flush()
+    engines = EngineSettings(
+        cfg.grype_enabled, current_grype_db(cfg.grype_db_root) if cfg.grype_enabled else None, cfg.grype_db_max_age_seconds)
     try:
         sbom = gzip.decompress(img.sbom_gz or b"")
-        result = run_job(
-            cfg.staging_dir,
-            WorkerJob(job_id=hashlib.sha1(f"{img.digest}{db.version}".encode()).hexdigest()[:16], job_kind="trivy_sbom_match",
-                      input_filename="sbom.cdx.json", db_version=db.version),
-            sbom, 150,
-        )
-        if result.exit_code != 0:
-            raise ValueError(f"trivy_exit_{result.exit_code}: {result.stderr_tail[-150:]}")
-        report = parse_vulnerability_report(result.stdout)
+        matched = match_inventory(
+            cfg.staging_dir, sbom, db, cfg.db_max_age_seconds, engines, run_job, img.digest, img.os_family)
     except (RuntimeError, ValueError, OSError, EOFError) as exc:
         run.status, run.error, run.finished_at = "failed", str(exc)[:300], _now()
         img.last_match_status = "failed"
         img.last_error = str(exc)[:300]
         return MatchOutcome("failed", reason=str(exc)[:200])
 
-    reason = sanity_check(img, report)
-    fresh = db_is_fresh(db, cfg.db_max_age_seconds)
-    if not fresh:
-        reason = reason or "trivy_db_stale"
+    report = matched.report
+    reasons = [r for r in [sanity_check(img, report)] if r] + matched.reasons
+    reason = ";".join(reasons)[:300] or None
     scan_ok = reason is None
     is_baseline = img.last_matched_at is None
-    stats, _created = ingest_image_findings(session, img.digest, run.id, scan_ok, report.vulns, is_baseline)
+    stats, _created = ingest_image_findings(
+        session, img.digest, run.id, scan_ok, matched.vulns, is_baseline,
+        fix_fn=host_fix_fn(report.os_family), engines_ok=matched.engines_ok)
     run.status = "success" if scan_ok else "partial"
     run.finished_at = _now()
-    run.details = {**(run.details or {}), "findings": len(report.vulns), "created": stats.created, "resolved": stats.resolved,
-                   "reopened": stats.reopened, "partial_reason": reason}
+    run.details = {**(run.details or {}), **matched.details, "findings": len(matched.vulns), "created": stats.created,
+                   "resolved": stats.resolved, "reopened": stats.reopened, "partial_reason": reason,
+                   "engines_ok": sorted(matched.engines_ok)}
     img.os_family, img.os_name, img.eosl = report.os_family or img.os_family, report.os_name or img.os_name, report.eosl
     img.last_matched_at, img.last_match_status, img.last_match_db_as_of = _now(), run.status, db.updated_at
     img.last_error = None if scan_ok else reason
-    return MatchOutcome(run.status, len(report.vulns), reason)
+    return MatchOutcome(run.status, len(matched.vulns), reason)
 
 
 def images_needing_match(session: Session, db: DbInfo, interval_hours: float = 6) -> List[Image]:

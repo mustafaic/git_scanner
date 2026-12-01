@@ -16,6 +16,7 @@ from pathlib import Path
 import json
 
 from adapters.gitleaks import run as run_gitleaks
+from adapters.grype import run_sbom_match as run_grype_match
 from adapters.osv_scanner import run as run_osv_scanner
 import re
 
@@ -50,6 +51,8 @@ def process_one_job(
     trivy_binary_path: str = "/usr/local/bin/trivy",
     image_store_dir: str = "/images",
     trivy_db_dir: str = "/trivy_db",
+    grype_binary_path: str = "/usr/local/bin/grype",
+    grype_db_dir: str = "/grype_db",
 ) -> None:
     job = read_job(staging_dir)
     LOG.info("Is alindi: job_id=%s job_kind=%s", job.job_id, job.job_kind)
@@ -117,6 +120,20 @@ def process_one_job(
             return
         result = run_sbom_match(trivy_binary_path, str(target_path), str(db_dir), timeout_seconds=SBOM_MATCH_TIMEOUT_SECONDS)
         LOG.info("Is tamamlandi: job_id=%s trivy_sbom_match exit_code=%s", job.job_id, result.exit_code)
+        write_result(staging_dir, exit_code=result.exit_code, stdout=result.stdout, stderr=result.stderr)
+        return
+
+    if job.job_kind == "grype_sbom_match":
+        # K4: ayni envanterin (Grype lehcesi) ikinci motorla offline eslestirilmesi.
+        if not job.db_version or not _DB_VERSION_RE.match(job.db_version):
+            write_result(staging_dir, exit_code=-8, stdout=b"", stderr=b"invalid db_version")
+            return
+        db_dir = Path(grype_db_dir) / job.db_version
+        if not (db_dir / "6" / "vulnerability.db").is_file():
+            write_result(staging_dir, exit_code=-7, stdout=b"", stderr=b"grype db missing")
+            return
+        result = run_grype_match(grype_binary_path, str(target_path), str(db_dir), timeout_seconds=SBOM_MATCH_TIMEOUT_SECONDS)
+        LOG.info("Is tamamlandi: job_id=%s grype_sbom_match exit_code=%s", job.job_id, result.exit_code)
         write_result(staging_dir, exit_code=result.exit_code, stdout=result.stdout, stderr=result.stderr)
         return
 
@@ -199,6 +216,8 @@ def main() -> None:
     trivy_binary_path = os.environ.get("TRIVY_BINARY", "/usr/local/bin/trivy")
     image_store_dir = os.environ.get("IMAGE_STORE_DIR", "/images")
     trivy_db_dir = os.environ.get("TRIVY_DB_DIR", "/trivy_db")
+    grype_binary_path = os.environ.get("GRYPE_BINARY", "/usr/local/bin/grype")
+    grype_db_dir = os.environ.get("GRYPE_DB_DIR", "/grype_db")
 
     LOG.info("Worker basladi (staging=%s, db_cache=%s, mirrors=%s)", staging_dir, db_cache_dir, git_mirrors_dir)
     while True:
@@ -206,7 +225,7 @@ def main() -> None:
             if is_job_ready(staging_dir):
                 process_one_job(
                     staging_dir, binary_path, db_cache_dir, gitleaks_binary_path, git_mirrors_dir, trivy_binary_path,
-                    image_store_dir, trivy_db_dir,
+                    image_store_dir, trivy_db_dir, grype_binary_path, grype_db_dir,
                 )
         except Exception:  # noqa: BLE001 - bir is'in hatasi worker'i durdurmamali
             LOG.exception("Is islenirken beklenmeyen hata")

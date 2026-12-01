@@ -148,3 +148,11 @@ Yeni dış alan adı yok. `HOST_IMAGE_SCAN_ENABLED=true` olduğunda orchestrator
 registry'sine manifest ve katman isteği yapar; istekte depo adı ve digest vardır (sunucu/container adı yoktur —
 istek içeriği otomatik denetimi A5). Egress katmanında kurum registry'sinin alan adı (ve varsa ayrı blob
 alan adı) ops listesine eklenmelidir. Egress proxy üzerinden imaj çekimi A2'de yeniden ölçülmedi.
+
+## A3: Grype DB (2026-12-01)
+
+| Servis | Yeni alan adı | İçerik | Ölçüm |
+|---|---|---|---|
+| orchestrator | `grype.anchore.io:443` | `latest` sorgusu + DB arşivi indirme; istekte şirket verisi yok | egress proxy: yalnız bu alan adına 4 `TCP_TUNNEL/200` |
+
+Eşleştirme ağsız worker'dadır; envanter (paket adı/sürüm) dışarı gitmez. İç mirror için `GRYPE_DB_UPDATE_URL`.

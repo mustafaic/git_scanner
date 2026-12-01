@@ -95,10 +95,10 @@ def _seed_host(engine, name="web-01", env="prod", with_findings=True):
         s.add(HostScan(host_id=h.id, status="success", package_count=100, ignored_kernel_count=2, third_party_count=1,
                        third_party_packages=[{"name": "docker-ce", "version": "5:26", "reason": "known_third_party_name"}], details={}))
         if with_findings:
-            s.add(HostFinding(host_id=h.id, pkg_key="k1", pkg_class="os-pkgs", pkg_type="ubuntu", package_name=XSS, version="1",
+            s.add(HostFinding(host_id=h.id, source_package=XSS, pkg_key="k1", pkg_class="os-pkgs", pkg_type="ubuntu", package_name=XSS, version="1",
                               canonical_vulnerability_id="CVE-2099-0001", aliases=[], severity_cvss_score=9.8, kev=True,
                               fix_status="PATCH_AVAILABLE", fix_version="2", lifecycle_status="OPEN", baseline=True))
-            s.add(HostFinding(host_id=h.id, pkg_key="k2", pkg_class="os-pkgs", pkg_type="ubuntu", package_name="zlib", version="1",
+            s.add(HostFinding(host_id=h.id, source_package="zlib", pkg_key="k2", pkg_class="os-pkgs", pkg_type="ubuntu", package_name="zlib", version="1",
                               canonical_vulnerability_id="CVE-2099-0002", aliases=[], severity_cvss_score=3.0, fix_status="NO_FIX_YET",
                               fix_note="fix_requires_esm", lifecycle_status="OPEN", baseline=True))
         s.commit()

@@ -24,7 +24,7 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 _COMMON_OFFLINE = [
     "--skip-db-update", "--skip-java-db-update", "--skip-vex-repo-update", "--offline-scan",
@@ -155,6 +155,15 @@ class ParsedVuln:
     data_source: Optional[str]
     vendor_status: Optional[str]
     fixed_version: Optional[str]
+    # A3 (K4/K5/S6): bulguyu bildiren motorlar; ikinci motorun gorusu (celiski kaydi); sunucu bulgularinda
+    # kaynak paket ve etkilenen ikili paketler; eslemeye iliskin not.
+    engines: Tuple[str, ...] = ("trivy",)
+    other_engine: Optional[str] = None
+    other_status: Optional[str] = None
+    other_fixed: Optional[str] = None
+    source_package: Optional[str] = None
+    binaries: Tuple[Tuple[str, str], ...] = ()
+    note: Optional[str] = None
 
 
 @dataclass

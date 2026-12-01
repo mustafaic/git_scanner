@@ -3,3 +3,4 @@
 deploy/host-collector/** text eol=lf
 deploy/proxy/** text eol=lf
 tests/fixtures/host_collector/** text eol=lf
+tests/fixtures/engines/** text eol=lf

@@ -208,8 +208,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 46. **3. parti paket tespiti sezgiseldir:** ad listesi (docker-ce, containerd.io, mongodb-org*…) + sürüm eki (pgdg, nodesource, ~codename) + RPM vendor.
     Rastgele PPA/özel depo paketi dpkg'de TESPİT EDİLEMEZ ve distro advisory'siyle (yanlış) eşleşebilir (apt origin verisi toplanmıyor).
     Maintainer-alan adı yöntemi %12 yanlış pozitif verdiği için REDDEDİLDİ.
-47. **Docker engine/containerd/runc (S5):** 3. parti depo paketleri distro DB'sinde yok → `NOT_ASSESSED`. OSV Go eşlemesi spike ile mekanik doğrulandı,
-    hassasiyeti doğrulanmadı; **uygulanmadı (onay bekliyor)**.
+47. **Docker engine/containerd/runc (S5):** A3'te uygulandı (onaylı); sınırları #71–73.
 48. **Kernel:** yalnız çalışan kernel'in paketleri taranır; eski kernel paketleri gürültü olmasın diye atlanır (sayısı taramada gösterilir).
     Canlı yama (livepatch/kpatch) durumu BİLİNMEZ → livepatch'li host'ta kernel bulgusu fazla raporlanabilir.
 49. **Ubuntu ESM kuralı sentetik testli** (VERIFIED_FACTS #27); ESM'ye bağlı düzeltmeler çoğunlukla zaten DB'de görünmez (EOL rozeti şart).
@@ -235,7 +234,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 58. **EL6** denenemedi (konteyner imajı bu çekirdekte çalışmadı); `/etc/os-release` olmadığı için büyük olasılıkla
     `os_not_detected` olur.
 59. **Egress katmanı** isteğe bağlıdır; SMTP'yi taşımaz, `app`/`watchdog`'u kapsamaz (RUNBOOK §14).
-60. **RHEL kapısı henüz yok** (A3): RHEL sunucularda tarama moduna geçilmemelidir.
+60. **RHEL kapısı** A3'te eklendi (#74).
 
 ## A2 ile gelen sınırlar (2026-12-01)
 
@@ -253,3 +252,24 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     gönderebilir; executor sunucu bazında onayı denetlemez (kapı: hosta ayrı kurulum + ayrı anahtar + global
     bayrak; onay içe aktarmada). Aynı imaj ID'si başka sunucuda çalışıyorsa envanter ona da uygulanır.
 69. İmaj bulguları için bildirim ve dışa aktarma hâlâ yok (A4); "taban imaj X→Y" önerisi yok (K2 onaysız).
+
+## A3 ile gelen sınırlar (2026-12-01)
+
+70. **Birleşimin doğruluğu (precision) ölçülmedi.** Tek motorun bulduğu kayıtlar vendor tracker'ıyla
+    doğrulanmadı; panelde "yalnız Grype / yalnız Trivy" olarak ayrılır. EOL Ubuntu'da bulguların neredeyse
+    tamamı yalnız Grype'tandır (çoğu `WONT_FIX`).
+71. **Runtime paketleri yaklaşık eşleştirilir** (üst sürüm ↔ Go modülü): dağıtım dışı paketin geri taşınan
+    yaması sürüm numarasına yansımazsa fazla, modül adı değişirse eksik bulgu olabilir. Kesinlik ölçülmedi.
+72. **Docker Engine ≥ 29:** bazı OSV Go kayıtlarında üst sınır yok; düzeltilmiş sürümde de eşleşir
+    (ölçüm: 29.10.1 için 5 bulgu, 29.3.1'de düzeltilen CVE-2026-34040 dahil). "Üst sınır yok: doğrulayın"
+    etiketlenir; büyük olasılıkla yanlış alarmdır.
+73. **containerd.io içindeki runc** sürümü paket meta verisinden bilinemez → NOT_ASSESSED. Eşlenmeyen
+    paketler: `docker-ce-rootless-extras`, `docker-scan-plugin`, semver'e çevrilemeyen sürümler.
+74. **RHEL:** gerçek RHEL'de doğrulanmadı. Prod'da kapalı (`RHEL_VALIDATED=false`); non-prod'da çalışır ve
+    "doğrulanmadı" etiketlenir. Abonelik/EUS/content-set ayrımı yok; EUS düzeltme kanalı kapalıdır.
+75. **Grype NVD (CPE) eşleşmeleri alınmaz** (backport'u yok sayar). Alpine'da bu yüzden Grype yalnız Alpine
+    güvenlik verisindeki kayıtları ekler; CPE ile bulunacak düzeltilmemiş kayıtlar görünmez.
+76. **Motor kapatılırsa** (`GRYPE_ENABLED=false`) ya da kalıcı bozulursa, onun bildirdiği bulgular açık kalır
+    ve taramalar `partial` olur; elle kapatma yok.
+77. **Disk/egress:** Grype DB ~3.5 GB × 2 sürüm; yeni dış alan adı `grype.anchore.io`.
+78. Eski ikili-paket bazlı sunucu bulguları migration 0015 ile birleştirilir; geri alınamaz (yedek).

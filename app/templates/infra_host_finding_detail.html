@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import engine_badges %}
 {% block title %}Sunucu bulgusu{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -9,7 +10,9 @@
   <table>
     <tbody>
       <tr><td>Sunucu</td><td>{% if host %}<a href="/infra/servers/{{ host.id }}">{{ host.hostname }}</a> ({{ host.environment }}){% else %}silinmiş{% endif %}</td></tr>
-      <tr><td>Paket</td><td>{{ finding.package_name }} {{ finding.version }} <span class="muted">({{ finding.pkg_type }})</span></td></tr>
+      <tr><td>Kaynak paket</td><td>{{ finding.source_package }} {{ finding.version }} <span class="muted">({{ finding.pkg_type }})</span></td></tr>
+      <tr><td>Etkilenen kurulu paketler</td><td>{% for p in finding.binary_packages %}<code>{{ p.name }}</code> {{ p.version }}{% if not loop.last %}, {% endif %}{% else %}-{% endfor %}</td></tr>
+      <tr><td>Motorlar</td><td>{{ engine_badges(finding) }}{% if finding.engine_conflict %} <span class="muted">{{ finding.engine_conflict }}</span>{% endif %}{% if host and host.os_id == 'rhel' and not rhel_validated %} <span class="badge badge-warning">RHEL: doğrulanmadı</span>{% endif %}</td></tr>
       <tr><td>Durum</td><td><span class="badge badge-{{ finding.lifecycle_status }}">{{ finding.lifecycle_status }}</span>{% if finding.resolved_reason %} <span class="muted">{{ finding.resolved_reason }}</span>{% endif %}</td></tr>
       <tr><td>CVSS</td><td>{{ finding.severity_cvss_score | severity_badge }}{% if finding.severity_label %} · vendor etiketi: {{ finding.severity_label }}{% endif %}</td></tr>
       <tr><td>Risk</td><td>{% if finding.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ finding.epss_score | epss_badge }}</td></tr>

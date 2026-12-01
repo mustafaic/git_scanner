@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import engine_badges %}
 {% block title %}Sunucu Bulguları{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -21,7 +22,7 @@
 <p class="hint">Aynı CVE farklı sunucularda ayrı bulgudur.</p>
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Ortam</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Durum</th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Ortam</th><th>Kaynak paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th><th>Durum</th></tr></thead>
   <tbody>
     {% for f in findings %}
     {% set h = hosts.get(f.host_id) %}
@@ -29,15 +30,16 @@
       <td class="col-num">{{ loop.index }}</td>
       <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ h.hostname if h else f.host_id }}</a></td>
       <td>{{ h.environment if h else '-' }}</td>
-      <td>{{ f.package_name }}</td><td>{{ f.version }}</td>
+      <td>{{ f.package_name }}{% if f.binary_packages | length > 1 %} <span class="muted" title="{{ f.binary_packages | map(attribute='name') | join(', ') }}">({{ f.binary_packages | length }} paket)</span>{% endif %}</td><td>{{ f.version }}</td>
       <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
       <td>{{ f.severity_cvss_score | severity_badge }}</td>
       <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
       <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{% if f.fix_note == 'fix_requires_esm' %} <span class="badge badge-warning">ESM gerekli</span>{% endif %}</td>
+      <td>{{ engine_badges(f) }}{% if h and h.os_id == 'rhel' and not rhel_validated %} <span class="badge badge-warning">RHEL: doğrulanmadı</span>{% endif %}</td>
       <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
     </tr>
     {% else %}
-    <tr><td colspan="10">Bu filtreye uyan sunucu bulgusu yok.</td></tr>
+    <tr><td colspan="11">Bu filtreye uyan sunucu bulgusu yok.</td></tr>
     {% endfor %}
   </tbody>
 </table>

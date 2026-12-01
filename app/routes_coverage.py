@@ -136,7 +136,7 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
             "stale_days_threshold": STALE_DAYS_THRESHOLD, "stale_trigger_minutes": STALE_TRIGGER_MINUTES,
             "blind_spots": blind_spots, "blind_spot_labels": BLIND_SPOT_LABELS, "unmatched_runs": unmatched_runs,
             "advisory_sources": advisory_sources, "advisory_max_age_hours": max_age // 3600,
-            "img": image_coverage(db, _settings.host_image_scan_enabled), "hcov": host_coverage(db),
+            "img": image_coverage(db, _settings.host_image_scan_enabled), "hcov": host_coverage(db, _settings.rhel_validated),
         },
         user=user,
     )

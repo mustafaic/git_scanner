@@ -61,7 +61,8 @@ def serialized_staging(fn):
 class WorkerJob:
     job_id: str
     # 'osv_scan' (Hat B) | 'lockfile_parse' (Hat A) | 'secret_scan' (Asama 3) |
-    # 'trivy_image_sbom' | 'trivy_sbom_match' (V3-2 imaj hatti) | 'trivy_archive_sbom' (A2 arsiv).
+    # 'trivy_image_sbom' | 'trivy_sbom_match' (V3-2 imaj hatti) | 'trivy_archive_sbom' (A2 arsiv) |
+    # 'grype_sbom_match' (A3 ikinci motor).
     job_kind: str
     # job_kind in ('osv_scan','lockfile_parse') icin: staging/input/ altindaki dosya adi.
     input_filename: str = ""

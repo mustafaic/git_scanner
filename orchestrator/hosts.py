@@ -2,14 +2,15 @@
 
 Akis: `schedule_jobs` (gunluk limit, geri cekilme, jitter) -> executor toplar -> `raw_collections` ->
 burada katı ayristirma + sanity gate -> envanter (SBOM + sayilar + calisan imajlar) -> [kuru envanter
-modu burada DURUR] -> worker'da eslestirme -> bulgular.
+modu burada DURUR] -> [RHEL kapisi] -> worker'da eslestirme (Trivy + Grype birlesimi; ucuncu parti
+container runtime paketleri icin OSV Go) -> kaynak paket bazinda bulgular.
 
 S6 sanity gate -- asagidakilerden biri varsa tarama 'partial' olur ve HICBIR bulgu kapanmaz
 (yeni bulgular yine eklenir):
   * cikti sema disi / paket sorgusu basarisiz / OS tespit edilemedi / desteklenmeyen OS -> 'failed'
   * paket sayisi TABAN envantere gore makul aralikta degil (config; taban >= 20 ise)
   * OS ailesi taban envanterden farkli
-  * advisory DB (Trivy) bayat
+  * advisory DB (Trivy / etkinse Grype / runtime paketi varsa OSV Go) bayat ya da motor calisamadi
   * eslestirme ciktisi bos/zehirli
 TABAN = gate'ten gecmis son envanter. Gate'e takilan tarama taban OLAMAZ: ayni supheli cikti tekrar
 gelirse yine takilir; mesru buyuk degisiklik ancak admin onayiyla (panel, audit'li) taban olur.
@@ -28,22 +29,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from adapters.trivy_image import parse_vulnerability_report
+from adapters.osv_scanner import parse as parse_osv_output
 from core.db import session_scope
 from core.host_collector import (
     CollectorError, HostSnapshot, build_host_sbom, filter_kernel_packages, mark_third_party, parse_collector_output, trivy_os_for,
 )
+from core.engine_union import group_by_source
 from core.host_schedule import due_reason
-from core.image_model import (
-    enrich_asset_findings, host_fix_fn, ingest_asset_findings,
+from core.image_model import enrich_asset_findings, host_fix_fn, ingest_host_findings
+from core.models import (
+    AdvisoryMirrorSync, AuditLog, CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, RawCollection, ScanRun,
 )
-from core.models import AuditLog, CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, RawCollection, ScanRun
+from core.rhel_gate import REASON_RHEL_NOT_VALIDATED, rhel_blocked
+from core.runtime_modules import ENGINE as RUNTIME_ENGINE, build_runtime_sbom, parse_runtime_matches, runtime_components
 from core.settings_store import HOST_KILL_SWITCH_KEY, get_setting
 from core.worker_protocol import WorkerJob
 from orchestrator import registry as registry_mod
+from orchestrator.engines import EngineSettings, match_inventory
+from orchestrator.grype_db import current_grype_db
 from orchestrator.host_images import check_origins, update_instances
 from orchestrator.registry import parse_allowlist
 from orchestrator.trivy_db import DbInfo, current_db, db_is_fresh
@@ -76,6 +82,11 @@ class HostCfg:
     allowlist: List[str] = field(default_factory=list)
     docker_config_dir: Optional[str] = None
     image_checks_per_cycle: int = 100
+    grype_enabled: bool = False
+    grype_db_root: Path = Path("/grype_db")
+    grype_db_max_age_seconds: int = 120 * 3600
+    advisory_max_age_seconds: int = 48 * 3600  # OSV Go (runtime paketleri)
+    rhel_validated: bool = False
 
     @classmethod
     def from_settings(cls, s: Any) -> "HostCfg":
@@ -87,6 +98,9 @@ class HostCfg:
             ssh_timeout_seconds=s.executor_ssh_timeout_seconds, retry_delay_seconds=s.executor_retry_delay_seconds,
             allowlist=parse_allowlist(s.image_registry_allowlist),
             docker_config_dir=s.image_registry_docker_config_dir or None, image_checks_per_cycle=s.host_image_checks_per_cycle,
+            grype_enabled=s.grype_enabled, grype_db_root=Path(s.grype_db_dir),
+            grype_db_max_age_seconds=s.grype_db_max_age_seconds, advisory_max_age_seconds=s.advisory_max_age_seconds,
+            rhel_validated=s.rhel_validated,
         )
 
 
@@ -226,9 +240,14 @@ def process_collected(session: Session, scan: HostScan, host: Host, raw: bytes, 
     scan.package_count, scan.ignored_kernel_count, scan.third_party_count = len(kept), ignored, len(third)
     scan.third_party_packages = [{"name": p.name, "version": p.version[:80], "reason": p.third_party_reason} for p in third[:MAX_THIRD_PARTY_LISTED]]
     scan.sbom_gz = gzip.compress(build_host_sbom(snap, assessed))
+    runtime, runtime_unassessed = runtime_components(third, snap.pkg_format)
     scan.gate_reason = gate
-    scan.details = {**base_details, "assessed_packages": len(assessed), "partial_reasons": [gate] if gate else []}
-    if cfg.dry_inventory:
+    scan.details = {**base_details, "assessed_packages": len(assessed), "partial_reasons": [gate] if gate else [],
+                    "runtime_components": runtime, "runtime_unassessed": runtime_unassessed}
+    blocked = rhel_blocked(snap.os_id, host.environment, cfg.rhel_validated)
+    if blocked:
+        scan.details = {**scan.details, "not_assessed": REASON_RHEL_NOT_VALIDATED}
+    if cfg.dry_inventory or blocked:
         scan.status, scan.finished_at = "partial" if gate else "inventory", now
         host.last_collect_error = gate
     else:
@@ -287,52 +306,92 @@ def _discard_raw(raw_id: int, reason: str) -> None:
 # --- 3. eslestirme --------------------------------------------------------------------------------
 
 
+def _osv_go_fresh(session: Session, max_age_seconds: int) -> bool:
+    latest = session.execute(
+        select(func.max(AdvisoryMirrorSync.synced_at)).where(
+            AdvisoryMirrorSync.source == "osv-Go", AdvisoryMirrorSync.succeeded.is_(True))
+    ).scalar_one_or_none()
+    return latest is not None and latest >= _now() - dt.timedelta(seconds=max_age_seconds)
+
+
+def _match_runtime(session: Session, cfg: HostCfg, scan: HostScan, run_job: Any) -> tuple:
+    """S5: (bulgular, motor saglikli mi, partial nedeni | None). Eslenecek paket yoksa motor 'saglikli'
+    sayilir: kaldirilmis runtime paketinin bulgulari kapanabilmelidir."""
+    components = (scan.details or {}).get("runtime_components") or []
+    if not components:
+        return [], True, None
+    try:
+        result = run_job(
+            cfg.staging_dir,
+            WorkerJob(job_id=hashlib.sha1(f"rt{scan.id}".encode()).hexdigest()[:16], job_kind="osv_scan",
+                      input_filename="runtime.cdx.json"),
+            build_runtime_sbom(components), 150,
+        )
+        if result.exit_code not in (0, 1):
+            raise ValueError(f"osv_exit_{result.exit_code}: {result.stderr_tail[-150:]}")
+        vulns = parse_runtime_matches(parse_osv_output(result.stdout), components)
+    except (RuntimeError, ValueError, OSError) as exc:
+        scan.details = {**(scan.details or {}), "runtime_error": str(exc)[:200]}
+        return [], False, "runtime_match_failed"
+    if not _osv_go_fresh(session, cfg.advisory_max_age_seconds):
+        return vulns, False, "osv_go_db_stale"
+    return vulns, True, None
+
+
 def match_host_scan(session: Session, cfg: HostCfg, scan: HostScan, host: Host, db: DbInfo, run_job: Any = run_worker_job) -> str:
-    """Saklanan SBOM'u eslestir ve bulgulari yaz. Donen: 'success' | 'partial' | 'failed'."""
+    """Saklanan SBOM'u eslestir ve bulgulari yaz. Donen: 'success' | 'partial' | 'failed' | 'blocked' (RHEL kapisi:
+    hicbir bulgu yazilmaz ya da kapanmaz)."""
+    if rhel_blocked((scan.details or {}).get("os_id"), host.environment, cfg.rhel_validated):
+        return "blocked"
     run = ScanRun(run_type="host_scan", repo_id=None, status="failed", scanner_name="trivy", advisory_db_as_of=db.updated_at,
                   details={"host_id": host.id, "scan_id": scan.id, "db_version": db.version}, started_at=_now())
     session.add(run)
     session.flush()
+    os_id = (scan.details or {}).get("os_id")
+    expected_family = {"debian": "debian", "ubuntu": "ubuntu", "rhel": "redhat"}.get(os_id or "")
+    engines = EngineSettings(
+        cfg.grype_enabled, current_grype_db(cfg.grype_db_root) if cfg.grype_enabled else None, cfg.grype_db_max_age_seconds)
     try:
         sbom = gzip.decompress(scan.sbom_gz or b"")
-        result = run_job(
-            cfg.staging_dir,
-            WorkerJob(job_id=hashlib.sha1(f"h{host.id}{scan.id}{db.version}".encode()).hexdigest()[:16], job_kind="trivy_sbom_match",
-                      input_filename="sbom.cdx.json", db_version=db.version),
-            sbom, 150,
-        )
-        if result.exit_code != 0:
-            raise ValueError(f"trivy_exit_{result.exit_code}: {result.stderr_tail[-150:]}")
-        report = parse_vulnerability_report(result.stdout)
+        matched = match_inventory(
+            cfg.staging_dir, sbom, db, cfg.db_max_age_seconds, engines, run_job, f"h{host.id}|{scan.id}", expected_family)
     except (RuntimeError, ValueError, OSError, EOFError) as exc:
         run.status, run.error, run.finished_at = "failed", str(exc)[:300], _now()
         scan.details = {**(scan.details or {}), "match_error": str(exc)[:200]}
         scan.last_matched_at = _now()
         return "failed"
 
+    report = matched.report
     reasons: List[str] = []
     if scan.gate_reason:
         reasons.append(scan.gate_reason)
     assessed = (scan.details or {}).get("assessed_packages") or 0
     if assessed > 0 and report.result_count == 0:
         reasons.append("empty_results_for_nonempty_inventory")
-    expected_family = {"debian": "debian", "ubuntu": "ubuntu", "rhel": "redhat"}.get((scan.details or {}).get("os_id") or "")
     if expected_family and report.os_family and report.os_family != expected_family:
         reasons.append("os_family_mismatch")
-    if not db_is_fresh(db, cfg.db_max_age_seconds):
-        reasons.append("trivy_db_stale")
+    reasons += matched.reasons
+
+    runtime_vulns, runtime_ok, runtime_reason = _match_runtime(session, cfg, scan, run_job)
+    if runtime_reason:
+        reasons.append(runtime_reason)
+    engines_ok = set(matched.engines_ok) | ({RUNTIME_ENGINE} if runtime_ok else set())
+    unassessed = {u["package"] for u in (scan.details or {}).get("runtime_unassessed") or []}
+    vulns = group_by_source(matched.vulns, matched.index) + runtime_vulns
+
     is_baseline = not session.execute(select(HostFinding.id).where(HostFinding.host_id == host.id).limit(1)).first()
     ok = not reasons
-    stats, _created = ingest_asset_findings(
-        session, HostFinding, HostFindingEvent, "host_id", host.id, run.id, ok, report.vulns, is_baseline,
-        fix_fn=host_fix_fn((scan.details or {}).get("os_id")),
+    stats, _created = ingest_host_findings(
+        session, host.id, run.id, ok, vulns, is_baseline, fix_fn=host_fix_fn(os_id), engines_ok=engines_ok,
+        protected=unassessed,
     )
     status = "success" if ok else "partial"
     run.status, run.finished_at = status, _now()
-    run.details = {**(run.details or {}), "findings": len(report.vulns), "created": stats.created, "resolved": stats.resolved,
-                   "reopened": stats.reopened, "partial_reasons": reasons}
+    run.details = {**(run.details or {}), **matched.details, "findings": len(vulns), "created": stats.created,
+                   "resolved": stats.resolved, "reopened": stats.reopened, "partial_reasons": reasons,
+                   "engines_ok": sorted(engines_ok)}
     scan.status, scan.finished_at, scan.last_matched_at, scan.last_match_db_as_of = status, _now(), _now(), db.updated_at
-    scan.details = {**(scan.details or {}), "partial_reasons": reasons}
+    scan.details = {**(scan.details or {}), "partial_reasons": reasons, "engines_ok": sorted(engines_ok)}
     host.eosl = report.eosl
     host.last_collect_error = None if ok else ";".join(reasons)[:300]
     if ok:
@@ -340,16 +399,16 @@ def match_host_scan(session: Session, cfg: HostCfg, scan: HostScan, host: Host, 
     return status
 
 
-def hosts_needing_rematch(session: Session, db: DbInfo, interval_hours: float) -> List[int]:
+def hosts_needing_rematch(session: Session, db: DbInfo, interval_hours: float, rhel_validated: bool = False) -> List[int]:
     """Her host'un EN SON SBOM'lu taramasi: yeni DB / eski eslestirme / eslestirilmemis -> eslestir (SSH'siz)."""
     cutoff = _now() - dt.timedelta(hours=interval_hours)
     out: List[int] = []
-    for host_id in session.execute(select(Host.id).where(Host.enabled.is_(True))).scalars().all():
+    for host_id, environment in session.execute(select(Host.id, Host.environment).where(Host.enabled.is_(True))).all():
         scan = session.execute(
             select(HostScan).where(HostScan.host_id == host_id, HostScan.sbom_gz.is_not(None), HostScan.status.in_(BASELINE_SCAN_STATUSES))
             .order_by(HostScan.id.desc()).limit(1)
         ).scalar_one_or_none()
-        if scan is None:
+        if scan is None or rhel_blocked((scan.details or {}).get("os_id"), environment, rhel_validated):
             continue
         if scan.last_matched_at is None or scan.last_match_db_as_of != db.updated_at or scan.last_matched_at < cutoff:
             out.append(scan.id)
@@ -400,14 +459,15 @@ def run_host_cycle(cfg: HostCfg, run_job: Any = run_worker_job, reg: Any = regis
             summary["match_skipped"] = "trivy_db_missing"
         else:
             with session_scope() as session:
-                todo = hosts_needing_rematch(session, db, cfg.match_interval_hours)
+                todo = hosts_needing_rematch(session, db, cfg.match_interval_hours, cfg.rhel_validated)
             for scan_id in todo:
                 with session_scope() as session:
                     scan = session.get(HostScan, scan_id)
                     if scan is None or scan.sbom_gz is None:
                         continue
                     host = session.get(Host, scan.host_id)
-                    match[match_host_scan(session, cfg, scan, host, db, run_job)] += 1
+                    outcome = match_host_scan(session, cfg, scan, host, db, run_job)
+                    match[outcome] = match.get(outcome, 0) + 1
         summary["match"] = match
         with session_scope() as session:
             summary["enrich"] = enrich_asset_findings(session, HostFinding, HostFindingEvent)

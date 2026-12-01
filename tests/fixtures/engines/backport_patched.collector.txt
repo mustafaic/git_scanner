@@ -1,0 +1,19 @@
+SCANNER-COLLECT 2
+[os-release]
+PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+VERSION_ID="12"
+VERSION_CODENAME=bookworm
+ID=debian
+[kernel]
+6.1.0-18-amd64
+[packages-dpkg]
+libc6	2.36-9+deb12u3	amd64	glibc	2.36-9+deb12u3	ii 	Debian <d@debian.org>
+libc-bin	2.36-9+deb12u3	amd64	glibc	2.36-9+deb12u3	ii 	Debian <d@debian.org>
+[status]
+packages=0
+[runtime]
+kind=none
+version=
+[containers]
+status=not_applicable
+[end]

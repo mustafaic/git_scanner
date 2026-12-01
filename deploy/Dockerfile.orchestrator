@@ -10,6 +10,9 @@ ARG TRIVY_VERSION=0.76.2
 ARG TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
 ARG CRANE_VERSION=0.22.1
 ARG CRANE_SHA256=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+# K4: ikinci eslestirme motoru. PINLI + SHA256: resmi grype_0.122.1_checksums.txt (2026-11-30).
+ARG GRYPE_VERSION=0.122.1
+ARG GRYPE_SHA256=f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
 WORKDIR /dl
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN curl -sL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
@@ -18,13 +21,15 @@ RUN curl -sL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/dow
 RUN curl -sL -o crane.tar.gz "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
     && echo "${CRANE_SHA256}  crane.tar.gz" | sha256sum -c - \
     && tar -xzf crane.tar.gz crane && chmod +x crane
+RUN curl -sL -o grype.tar.gz "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz"     && echo "${GRYPE_SHA256}  grype.tar.gz" | sha256sum -c -     && tar -xzf grype.tar.gz grype && chmod +x grype
 
 FROM python:3.12-slim
 
 WORKDIR /srv
 COPY --from=downloader /dl/trivy /usr/local/bin/trivy
 COPY --from=downloader /dl/crane /usr/local/bin/crane
-ENV TRIVY_BINARY=/usr/local/bin/trivy CRANE_BINARY=/usr/local/bin/crane
+COPY --from=downloader /dl/grype /usr/local/bin/grype
+ENV TRIVY_BINARY=/usr/local/bin/trivy CRANE_BINARY=/usr/local/bin/crane GRYPE_BINARY=/usr/local/bin/grype
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 # git: Asama 3 secret taramasi icin kalici bare mirror onbellegi (git

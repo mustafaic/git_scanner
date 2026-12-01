@@ -204,3 +204,22 @@ store) + sshd + toplayıcı; gerçek executor/ssh-gate, crane 0.22.1, ağsız wo
 | A2-8 | `install.sh --with-image-save` (Debian 12): aynı anahtar ve eksik bayrak reddi; sudo yalnız argümansız wrapper; bayraksız yeniden kurulum wrapper+sudoers'ı kaldırdı; `--uninstall` sonrası `/etc`, `/usr/local`, `/var/lib` farkı yok | AMPİRİK | |
 | A2-9 | Migration 0014 downgrade→upgrade; `alembic check` farkı yalnız eski indekslerde | AMPİRİK | |
 | A2-10 | Toplama/kaydetme oturumları sonrası hedef konteynerde (init'siz) `secscanner`'a ait ölü (zombi) `sshd` kayıtları kaldı; toplayıcı kaynaklı yeni dosya görülmedi (`/var/lib/docker`, `/var/log`, `/run` hariç tarandı) | AMPİRİK | |
+
+## A3 doğrulamaları — 2026-12-01
+
+Ortam: izole compose projesi; hedefler konteyner (Debian 12 + Docker deposundan docker-ce 26.1.3, Ubuntu
+20.04, UBI 9) + sshd + toplayıcı; gerçek executor, orchestrator, ağsız worker. **Gerçek sunucu/RHEL değil.**
+
+| # | Bulgu | Yöntem | Kaynak |
+|---|---|---|---|
+| A3-1 | `grype db update` yalnız `grype.anchore.io:443`'e bağlanır (4 CONNECT); DB 3.67 GB; `grype db status -o json` → `built`, `valid` | AMPİRİK (egress proxy logu) | |
+| A3-2 | Grype ağsız, salt-okunur DB, non-root, `--read-only` ile çalışır (`GRYPE_DB_VALIDATE_AGE/BY_HASH_ON_START=false`); tarama ~2 sn | AMPİRİK | `grype config` |
+| A3-3 | purl `upstream` + operating-system bileşeni ile toplayıcı girdisi = imaj ground truth (6 envanter, fazla/eksik 0); Alpine truth'u yalnız `cpe-match` | AMPİRİK | MATCHING_SPIKE A3 |
+| A3-4 | `GRYPE_FIX_CHANNEL_UBUNTU_ESM_APPLY` `always`/`never`: 94 / 0 `+esm` düzeltmesi | AMPİRİK | |
+| A3-5 | Backport örneği (CVE-2023-4911) iki motorda da doğru; fikstür gerçek çıktıdan | AMPİRİK | tests/fixtures/engines |
+| A3-6 | OSV Go DB'de Docker için `github.com/docker/docker` ve `github.com/moby/moby` (79 / 34 kayıt), containerd 1.x / `v2` ayrı modül; bazı GO kayıtlarında üst sınır yok, GHSA kayıtlarında `fixed 29.3.1` / `last_affected 28.5.2` | AMPİRİK | https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip |
+| A3-7 | E2E: Grype DB yokken docker yükseltildi → 3 sunucu `partial (grype_db_missing)`, 0 kapanış; DB geri gelince 11 runtime bulgusu `RESOLVED`, 5'i `range_unbounded` açık kaldı | AMPİRİK | |
+| A3-8 | E2E: prod UBI 9 → `inventory`, `RHEL_NOT_VALIDATED`, 0 bulgu; non-prod aynı hedef eşleşti | AMPİRİK | |
+| A3-9 | E2E imaj birleşimi: debian 11-slim 420 bulgu (208 iki motor, 209 Trivy, 3 Grype); eşleştirme 2 imaj 7 sn, 3 sunucu 11–13 sn | AMPİRİK | |
+| A3-10 | Migration 0015: eski ikili-paket satırları kaynak pakette birleşti, olay geçmişi taşındı (`KEY_MERGED`), downgrade→upgrade çalıştı; `alembic check` farkı yalnız eski indekslerde | AMPİRİK | |
+| A3-11 | Grype sürümü ve arşiv özeti resmi `grype_0.122.1_checksums.txt` ile pinli | DOKÜMAN + checksum | https://github.com/anchore/grype/releases/tag/v0.122.1 |

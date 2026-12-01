@@ -41,6 +41,7 @@ def stale_loop_components(session, settings: Settings) -> list:
         "canary": settings.canary_interval_hours,
         # V3-2: imaj hatti (ozellik kapaliysa bu kayitlar hic olusmaz -> alarm yok).
         "mirror_trivy": settings.trivy_db_sync_interval_hours,
+        "mirror_grype": settings.trivy_db_sync_interval_hours,
         "image_scan": settings.image_cycle_interval_hours,
         # V3-3: host hatti (kapaliysa kayit hic olusmaz -> alarm yok). executor her ~30 sn heartbeat yazar.
         "host_scan": settings.host_cycle_interval_minutes / 60,

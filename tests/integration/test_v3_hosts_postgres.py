@@ -143,8 +143,12 @@ class FakeWorker:
         self.out = out or WorkerResult(0, _report(vulns=[_vuln(i) for i in range(3)]), "")
         self.calls = 0
         self.last_sbom = b""
+        self.runtime_sbom = b""
 
     def __call__(self, staging_dir, job, input_content=None, timeout_seconds=120):
+        if job.job_kind == "osv_scan":  # S5: ucuncu parti runtime paketleri
+            self.runtime_sbom = input_content or b""
+            return WorkerResult(0, b'{"results": []}', "")
         self.calls += 1
         self.last_sbom = input_content or b""
         if isinstance(self.out, Exception):
@@ -636,7 +640,7 @@ def test_repeated_os_family_change_never_becomes_the_baseline(session, tmp_path)
     _scan(session, h, tmp_path)
     w = FakeWorker(WorkerResult(0, _report(os_family="redhat", os_name="8.4", vulns=[]), ""))
     for _ in range(3):
-        sc, status = _scan(session, h, tmp_path, raw=UBI, worker=w)
+        sc, status = _scan(session, h, tmp_path, raw=UBI, worker=w, rhel_validated=True)
         assert status == "partial" and sc.gate_reason == "os_family_changed"
         assert _states(session, h) == ["OPEN"] * 3
     session.refresh(h)
@@ -668,6 +672,9 @@ def test_third_party_packages_are_excluded_and_listed_not_assessed(session, tmp_
     sc, _ = _scan(session, h, tmp_path, raw=raw, worker=w)
     assert sc.third_party_count == 1 and sc.third_party_packages[0]["name"] == "docker-ce"
     assert b"docker-ce" not in gzip.decompress(sc.sbom_gz) and b"docker-ce" not in w.last_sbom
+    # dagitim motoruna girmez; S5 ile ust surum modulu olarak ayrica eslestirilir
+    assert b"pkg:golang/github.com/moby/moby@26.1.3" in w.runtime_sbom
+    assert sc.details["runtime_components"][0]["upstream"] == "26.1.3"
 
 
 def test_old_kernels_are_ignored_in_sbom(session, tmp_path):

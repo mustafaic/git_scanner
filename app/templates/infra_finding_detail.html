@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import engine_badges %}
 {% block title %}İmaj bulgusu{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -15,6 +16,7 @@
       <tr><td>Risk</td><td>{% if finding.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ finding.epss_score | epss_badge }}</td></tr>
       <tr><td>Fix</td><td>{{ finding.fix_status | fix_status_label(finding.fix_version) }}{% if finding.vendor_status %} <span class="muted">vendor durumu: {{ finding.vendor_status }}</span>{% endif %}</td></tr>
       <tr><td>Veri kaynağı</td><td>{{ finding.data_source or '-' }}</td></tr>
+      <tr><td>Motorlar</td><td>{{ engine_badges(finding) }}{% if finding.engine_conflict %} <span class="muted">{{ finding.engine_conflict }}</span>{% endif %}</td></tr>
       <tr><td>İlk / son görülme</td><td>{{ finding.first_seen_at | ts }} / {{ finding.last_seen_at | ts }}</td></tr>
     </tbody>
   </table>

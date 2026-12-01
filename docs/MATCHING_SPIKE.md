@@ -315,3 +315,26 @@ Maliyet: Grype DB 3.5 GB + yeni egress (`grype.anchore.io`; arşivin indiği tü
 ölçülecek), SBOM lehçe dönüştürücü (apk dahil), alias tekilleştirme, "tek motor" güven etiketi, kapanış
 kuralında iki motorun da başarılı olması şartı. Onaysız eklenmez. Onaylanmazsa LIMITATIONS'a yukarıdaki
 Ubuntu açığı yazılır.
+
+# A3 — Union implementation: measurements (2026-12-01)
+
+Grype 0.122.1 (DB built 2026-11-30T06:29:54Z), Trivy 0.76.2, hepsi `--network none`. Girdi: üretim
+toplayıcısı → `build_host_sbom` → `core/sbom_dialect.to_grype_sbom`. Ground truth: aynı motorun `docker save`
+imaj taraması. Birim: tekil (ikili paket, zafiyet).
+
+| Envanter | Grype (toplayıcı) / truth | Grype (imaj SBOM) / truth | Trivy | Grype | ortak | birleşim |
+|---|---|---|---|---|---|---|
+| debian 11 | 211/211, fazla 0 | 211/211, fazla 0 | 417 | 211 | 208 | 420 |
+| debian 12 | 241/241, 0 | 241/241, 0 | 254 | 241 | 241 | 254 |
+| ubuntu 20.04 | 309/309, 0 | 309/309, 0 | 2 | 309 | 2 | 309 |
+| ubuntu 24.04 | 86/86, 0 | 86/86, 0 | 35 | 86 | 35 | 86 |
+| UBI 9 | 478/478, 0 | 478/478, 0 | 490 | 478 | 477 | 491 |
+| alpine 3.18 | — | 0/14 (truth tamamı NVD `cpe-match`) | 0 | 0 | 0 | 0 |
+
+- ESM/EUS kanalı: `GRYPE_FIX_CHANNEL_UBUNTU_ESM_APPLY=always` ile ubuntu 18.04'te 94 `+esm` düzeltmesi
+  "fixed" görünüyor; `never` ile 0 → `never` kullanılır (S4).
+- Backport: glibc `2.36-9+deb12u2` → iki motor da CVE-2023-4911 bildiriyor; `+deb12u3` → ikisi de bildirmiyor.
+- Ürün hattı (E2E, kaynak paket bazında): Debian 12 + eski docker-ce: 247 bulgu (219 iki motor, 12 yalnız
+  Trivy, 16 runtime); Ubuntu 20.04: 320 (319 yalnız Grype); UBI 9: 369 (351 iki motor, 17 Trivy, 1 Grype).
+- Motor "çelişkisi": ilk tanımda Debian 12'de 104 kayıt işaretlendi, tamamı `NO_FIX_YET` ↔ `WONT_FIX`.
+  Tanım daraltıldı: yalnız yama var/yok ya da yama sürümü farkı.

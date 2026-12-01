@@ -47,3 +47,21 @@
   </form>
 </dialog>
 {%- endmacro %}
+
+{#
+  A3: bulguyu hangi motor bildirdi ve sonuca ne kadar guvenilir. `f` = ImageFinding | HostFinding.
+#}
+{% macro engine_badges(f) -%}
+{% set e = f.engines or ['trivy'] %}
+{%- if 'osv-go' in e -%}
+<span class="badge badge-warning" title="Üçüncü parti runtime paketi: üst (upstream) sürüm Go modülü advisory'leriyle eşleştirildi. Kesinlik ölçülmedi.">üst sürüm eşlemesi</span>
+{%- elif 'trivy' in e and 'grype' in e -%}
+<span class="badge badge-success" title="İki motor da bildirdi">Trivy + Grype</span>
+{%- elif 'grype' in e -%}
+<span class="badge badge-neutral" title="Yalnız ikinci motor bildirdi; doğruluk oranı ölçülmedi">yalnız Grype</span>
+{%- else -%}
+<span class="badge badge-neutral">yalnız Trivy</span>
+{%- endif -%}
+{%- if f.engine_conflict %} <span class="badge badge-warning" title="Gösterilen değer birincil motorun. İkinci motor: {{ f.engine_conflict }}">motorlar farklı</span>{% endif -%}
+{%- if f.fix_note == 'range_unbounded' %} <span class="badge badge-warning" title="Advisory kaydında üst sürüm sınırı yok: düzeltilmiş sürümlerde de eşleşebilir. Elle doğrulayın.">üst sınır yok: doğrulayın</span>{% endif -%}
+{%- endmacro %}

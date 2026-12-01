@@ -1,11 +1,13 @@
 {% extends "base.html" %}
-{% from "_macros.html" import confirm_action %}
+{% from "_macros.html" import confirm_action, engine_badges %}
 {% block title %}{{ host.hostname }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>{{ host.hostname }}</h2>
   <div class="page-actions"><a class="btn" href="/infra/servers">Sunucular</a></div>
 </div>
+{% if rhel_blocked %}<div class="flash flash-error">RHEL kapısı kapalı (<code>RHEL_NOT_VALIDATED</code>): bu prod sunucuda paket zafiyet eşleştirmesi YAPILMIYOR. Gerçek RHEL lab doğrulaması onaylanmadan açılmaz.</div>
+{% elif rhel_unverified %}<div class="flash flash-error">RHEL sonuçları DOĞRULANMADI (lab doğrulaması bekliyor).</div>{% endif %}
 {% if kill.stopped %}<div class="flash flash-error">Tüm sunucu taramaları kill-switch ile DURDURULDU.</div>{% endif %}
 {% if dry %}<div class="flash flash-ok">Kuru envanter modu: yalnız envanter toplanır. Zafiyet eşleştirmesi, bulgu üretimi ve imaj çekimi YOK.</div>{% endif %}
 
@@ -47,8 +49,17 @@
        title="Envanter taban olarak kabul edilsin mi?", body="Sonraki taramalar bu envanterle karşılaştırılır; tarama modunda bu envanterde görünmeyen bulgular kapatılabilir. İşlem audit log'a yazılır.",
        confirm_label="Kabul et") %}<input type="hidden" name="scan_id" value="{{ latest.id }}">{% endcall %}
   {% endif %}
+  {% set runtime = (latest.details or {}).get('runtime_components') or [] %}
+  {% set unassessed = (latest.details or {}).get('runtime_unassessed') or [] %}
+  {% if runtime or unassessed %}
+  <h4>Container runtime paketleri (üçüncü parti)</h4>
+  <ul class="hint">
+    {% for c in runtime %}<li><code>{{ c.package }}</code> {{ c.version }} — üst sürüm {{ c.upstream }} ile yaklaşık eşleştirilir</li>{% endfor %}
+    {% for u in unassessed %}<li><code>{{ u.package }}</code> {{ u.version }} — NOT_ASSESSED: {{ u.reason }}</li>{% endfor %}
+  </ul>
+  {% endif %}
   {% if latest.third_party_packages %}
-  <h4>Vendor veritabanında karşılığı olmayan paketler (taranmadı)</h4>
+  <h4>Vendor veritabanında karşılığı olmayan paketler (dağıtım motorlarıyla taranmadı)</h4>
   <ul class="hint">{% for p in latest.third_party_packages[:30] %}<li><code>{{ p.name }}</code> {{ p.version }} — {{ p.reason }}</li>{% endfor %}</ul>
   {% endif %}
 </div>
@@ -81,7 +92,7 @@
   {% elif hidden_count %}<p class="hint"><strong>{{ hidden_count }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/servers/{{ host.id }}?show=all">Hepsini göster</a></p>{% endif %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>Kaynak paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th></tr></thead>
     <tbody>
       {% for f in findings %}
       <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
@@ -91,9 +102,10 @@
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
         <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{% if f.fix_note == 'fix_requires_esm' %} <span class="badge badge-warning" title="Düzeltme yalnız Ubuntu Pro/ESM deposunda">ESM gerekli</span>{% endif %}</td>
+        <td>{{ engine_badges(f) }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="7">Bu görünümde bulgu yok.</td></tr>
+      <tr><td colspan="8">Bu görünümde bulgu yok.</td></tr>
       {% endfor %}
     </tbody>
   </table>

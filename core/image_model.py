@@ -7,6 +7,8 @@ Lifecycle kurallari (repo `ingest_lockfile_findings` ile AYNI ilke):
   * Bir varligin acik bulgusu yalnizca `scan_ok=True` (envanter okundu + eslestirme basarili + advisory DB
     taze + sanity gate gecti) ise ve son taramada GORUNMUYORSA RESOLVED olur.
   * Hata/bos/zehirlenmis/bayat durumda HICBIR bulgu kapanmaz.
+  * A3: bir bulgu yalniz onu bildirmis MOTORLARIN HEPSI bu taramada basariliysa kapanir (kapatilan ya da
+    bozulan ikinci motorun bulgulari acik kalir).
   * Imaj artik hicbir kaynak tarafindan kullanilmiyorsa (core/image_usage.py) bulgular RESOLVED:
     hostta calisirken gorulmus imaj `IMAGE_NOT_RUNNING`, yalniz repo kaynakli imaj `IMAGE_NOT_REFERENCED`,
     admin'in sildigi sunucunun imaji `HOST_REMOVED`.
@@ -16,15 +18,17 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Type
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from adapters.trivy_image import ParsedVuln
+from core.engine_union import same_vulnerability
 from core.enrichment import _chunks, compute_enrichment, cve_ids_for
-from core.models import EpssScore, ImageFinding, ImageFindingEvent, KevEntry
+from core.sbom_dialect import strip_epoch
+from core.models import EpssScore, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent, KevEntry
 
 FIX_PATCH_AVAILABLE = "PATCH_AVAILABLE"
 FIX_NO_FIX_YET = "NO_FIX_YET"
@@ -68,7 +72,7 @@ def fix_for(vendor_status: Optional[str], fixed_version: Optional[str]) -> Tuple
 
 def default_fix_fn(v: ParsedVuln) -> Tuple[str, Optional[str], Optional[str]]:
     status, version = fix_for(v.vendor_status, v.fixed_version)
-    return status, version, None
+    return status, version, v.note
 
 
 def host_fix_fn(os_id: Optional[str]) -> FixFn:
@@ -79,7 +83,7 @@ def host_fix_fn(os_id: Optional[str]) -> FixFn:
         status, version = fix_for(v.vendor_status, v.fixed_version)
         if os_id == "ubuntu" and status == FIX_PATCH_AVAILABLE and version and _ESM_RE.search(version):
             return FIX_NO_FIX_YET, None, NOTE_FIX_REQUIRES_ESM
-        return status, version, None
+        return status, version, v.note
 
     return fn
 
@@ -92,33 +96,74 @@ class IngestStats:
     reopened: int = 0
 
 
+def engine_conflict(v: ParsedVuln, fix_fn: FixFn) -> Optional[str]:
+    """Iki motor ayni zafiyette YAMA VAR MI ya da hangi surum konusunda ayrisiyorsa kisa aciklama.
+    "Henuz yok / duzeltilmeyecek / bilinmiyor" farki eyleme donusmez, celiski sayilmaz (gercek Debian 12'de
+    isaretlenen 104 kaydin tamami buydu)."""
+    if v.other_engine is None:
+        return None
+    mine = fix_fn(v)[:2]
+    other = fix_fn(replace(v, vendor_status=v.other_status, fixed_version=v.other_fixed, note=None))[:2]
+    patched = (mine[0] == FIX_PATCH_AVAILABLE, other[0] == FIX_PATCH_AVAILABLE)
+    if patched == (False, False):
+        return None
+    if patched == (True, True) and (mine[1] or "").removeprefix("0:") == (other[1] or "").removeprefix("0:"):
+        return None
+    return f"{v.other_engine}: {other[0]} {other[1] or ''}".strip()[:300]
+
+
+Group = Tuple[str, ...]
+GroupFn = Callable[[Any], Group]
+
+
+def _image_group(item: Any) -> Group:
+    """`ParsedVuln` ve `ImageFinding` icin ortak: (paket anahtari, epoch'suz surum)."""
+    return item.pkg_key, strip_epoch(item.version)
+
+
 def ingest_asset_findings(
     session: Session, model: Type[Any], event_model: Type[Any], asset_col: str, asset_value: Any, scan_run_id: int,
     scan_ok: bool, vulns: List[ParsedVuln], is_baseline: bool, fix_fn: FixFn = default_fix_fn,
+    engines_ok: Optional[Set[str]] = None, group_vuln: GroupFn = _image_group, group_row: GroupFn = _image_group,
+    extra_fields: Optional[Callable[[ParsedVuln], Dict[str, Any]]] = None, protected: Iterable[str] = (),
 ) -> Tuple[IngestStats, List[Any]]:
+    """Bulgu anahtari = (grup, zafiyet kimligi). `engines_ok`: bu taramada saglikli calisan motorlar.
+    `protected`: bu taramada degerlendirilemeyen kaynak paketler (bulgulari KAPANMAZ)."""
     now = dt.datetime.now(dt.timezone.utc)
+    ok_engines = {"trivy"} if engines_ok is None else set(engines_ok)
     stats = IngestStats()
     created: List[Any] = []
     existing_rows = session.execute(select(model).where(getattr(model, asset_col) == asset_value)).scalars().all()
-    by_key: Dict[Tuple[str, str, str], Any] = {
-        (f.pkg_key, f.version, f.canonical_vulnerability_id): f for f in existing_rows
-    }
-    current: Set[Tuple[str, str, str]] = set()
+    by_key: Dict[Tuple[Group, str], Any] = {}
+    by_group: Dict[Group, List[Any]] = {}
+    for f in existing_rows:
+        by_key[(group_row(f), f.canonical_vulnerability_id)] = f
+        by_group.setdefault(group_row(f), []).append(f)
+    seen_rows: Set[int] = set()
 
-    for v in vulns:
-        key = (v.pkg_key, v.version, v.vuln_id)
-        current.add(key)
+    # Once birebir anahtarlar: es anlamli kimlikle eslesen kayit baska bir kaydin satirini kapmasin.
+    for v in sorted(vulns, key=lambda item: (group_vuln(item), item.vuln_id) not in by_key):
+        group = group_vuln(v)
+        row = by_key.get((group, v.vuln_id))
+        if row is None:  # motor degisiminde ayni zafiyet baska kimlikle gelebilir (CVE <-> GHSA)
+            row = next((f for f in by_group.get(group, []) if f.id not in seen_rows and same_vulnerability(
+                f.canonical_vulnerability_id, f.aliases, v.vuln_id, v.aliases)), None)
         fix_status, fix_version, fix_note = fix_fn(v)
-        row = by_key.get(key)
+        conflict = engine_conflict(v, fix_fn)
+        extra = extra_fields(v) if extra_fields else {}
         if row is None:
+            fields = dict(
+                pkg_key=v.pkg_key, pkg_class=v.pkg_class, pkg_type=v.pkg_type, package_name=v.package_name, version=v.version,
+                purl=v.purl,
+            )
+            fields.update(extra)
             row = model(
-                **{asset_col: asset_value}, pkg_key=v.pkg_key, pkg_class=v.pkg_class, pkg_type=v.pkg_type,
-                package_name=v.package_name, version=v.version, purl=v.purl, canonical_vulnerability_id=v.vuln_id,
-                aliases=v.aliases, severity_label=v.severity_label, severity_cvss_score=v.cvss_score,
-                severity_cvss_vector=v.cvss_vector, severity_source=v.cvss_source, data_source=v.data_source,
-                vendor_status=v.vendor_status, fix_status=fix_status, fix_version=fix_version, fix_note=fix_note,
-                lifecycle_status=STATUS_OPEN, baseline=is_baseline, first_seen_at=now, last_seen_at=now,
-                last_scan_run_id=scan_run_id,
+                **{asset_col: asset_value}, **fields, canonical_vulnerability_id=v.vuln_id, aliases=v.aliases,
+                severity_label=v.severity_label, severity_cvss_score=v.cvss_score, severity_cvss_vector=v.cvss_vector,
+                severity_source=v.cvss_source, data_source=v.data_source, vendor_status=v.vendor_status,
+                fix_status=fix_status, fix_version=fix_version, fix_note=fix_note, engines=sorted(v.engines),
+                engine_conflict=conflict, lifecycle_status=STATUS_OPEN, baseline=is_baseline, first_seen_at=now,
+                last_seen_at=now, last_scan_run_id=scan_run_id,
             )
             session.add(row)
             session.flush()
@@ -126,17 +171,25 @@ def ingest_asset_findings(
                 finding_id=row.id, event_type="CREATED", to_status=STATUS_OPEN,
                 reason="baseline" if is_baseline else "new_finding",
             ))
-            by_key[key] = row
+            by_key[(group, v.vuln_id)] = row
+            by_group.setdefault(group, []).append(row)
+            seen_rows.add(row.id)
             stats.created += 1
             created.append(row)
             continue
+        seen_rows.add(row.id)
+        for name, value in extra.items():
+            setattr(row, name, value)
         row.last_seen_at = now
         row.last_scan_run_id = scan_run_id
         row.severity_label, row.severity_cvss_score = v.severity_label, v.cvss_score
         row.severity_cvss_vector, row.severity_source = v.cvss_vector, v.cvss_source
         row.data_source, row.vendor_status = v.data_source, v.vendor_status
-        row.aliases = v.aliases
+        row.aliases = [a for a in dict.fromkeys([v.vuln_id, *v.aliases]) if a != row.canonical_vulnerability_id]
         row.fix_status, row.fix_version, row.fix_note = fix_status, fix_version, fix_note
+        # Bu taramada calisamayan motorun atfi korunur; calisip artik bildirmeyen motorunki dusurulur.
+        row.engines = sorted(set(v.engines) | (set(row.engines or []) - ok_engines))
+        row.engine_conflict = conflict
         if row.lifecycle_status == STATUS_RESOLVED:
             session.add(event_model(
                 finding_id=row.id, event_type="REOPENED", from_status=STATUS_RESOLVED, to_status=STATUS_REOPENED,
@@ -148,8 +201,11 @@ def ingest_asset_findings(
             stats.updated += 1
 
     if scan_ok:
-        for key, row in by_key.items():
-            if key in current or row.lifecycle_status not in OPEN_LIKE:
+        keep = set(protected)
+        for row in by_key.values():
+            if row.id in seen_rows or row.lifecycle_status not in OPEN_LIKE:
+                continue
+            if not set(row.engines or ["trivy"]) <= ok_engines or getattr(row, "source_package", None) in keep:
                 continue
             session.add(event_model(
                 finding_id=row.id, event_type="RESOLVED", from_status=row.lifecycle_status, to_status=STATUS_RESOLVED,
@@ -157,15 +213,42 @@ def ingest_asset_findings(
             ))
             row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_RESOLVED, now, REASON_NOT_PRESENT
             row.last_scan_run_id = scan_run_id
+            seen_rows.add(row.id)
             stats.resolved += 1
     return stats, created
 
 
 def ingest_image_findings(
-    session: Session, digest: str, scan_run_id: int, scan_ok: bool, vulns: List[ParsedVuln], is_baseline: bool
+    session: Session, digest: str, scan_run_id: int, scan_ok: bool, vulns: List[ParsedVuln], is_baseline: bool,
+    fix_fn: FixFn = default_fix_fn, engines_ok: Optional[Set[str]] = None,
 ) -> Tuple[IngestStats, List[ImageFinding]]:
     return ingest_asset_findings(
-        session, ImageFinding, ImageFindingEvent, "image_digest", digest, scan_run_id, scan_ok, vulns, is_baseline
+        session, ImageFinding, ImageFindingEvent, "image_digest", digest, scan_run_id, scan_ok, vulns, is_baseline,
+        fix_fn=fix_fn, engines_ok=engines_ok,
+    )
+
+
+def _host_group(item: Any) -> Group:
+    return (item.source_package or item.package_name,)
+
+
+def ingest_host_findings(
+    session: Session, host_id: int, scan_run_id: int, scan_ok: bool, vulns: List[ParsedVuln], is_baseline: bool,
+    fix_fn: FixFn, engines_ok: Set[str], protected: Iterable[str] = (),
+) -> Tuple[IngestStats, List[HostFinding]]:
+    """S6: anahtar (host, zafiyet, KAYNAK paket). `vulns` kaynak pakete gore gruplanmis olmalidir."""
+
+    def extra(v: ParsedVuln) -> Dict[str, Any]:
+        source = v.source_package or v.package_name
+        return {
+            "source_package": source, "pkg_key": v.pkg_key, "package_name": v.package_name, "version": v.version,
+            "binary_packages": [{"name": n[:300], "version": ver[:200]} for n, ver in v.binaries][:100],
+        }
+
+    return ingest_asset_findings(
+        session, HostFinding, HostFindingEvent, "host_id", host_id, scan_run_id, scan_ok, vulns, is_baseline,
+        fix_fn=fix_fn, engines_ok=engines_ok, group_vuln=_host_group, group_row=_host_group, extra_fields=extra,
+        protected=protected,
     )
 
 

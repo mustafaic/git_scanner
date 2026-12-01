@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import engine_badges %}
 {% block title %}İmaj {{ image.digest[:19] }}{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -63,7 +64,7 @@
   {% endif %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th></tr></thead>
     <tbody>
       {% for f in findings %}
       <tr class="row-link" data-href="/infra/findings/{{ f.id }}">
@@ -74,9 +75,10 @@
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
         <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
+        <td>{{ engine_badges(f) }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="7">Bu görünümde bulgu yok.</td></tr>
+      <tr><td colspan="8">Bu görünümde bulgu yok.</td></tr>
       {% endfor %}
     </tbody>
   </table>

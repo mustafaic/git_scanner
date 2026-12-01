@@ -13,6 +13,7 @@ from app.deps import get_repo_names
 from core.eol import eol_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.image_usage import digests_in_use, repo_digest_expr
+from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import Host, HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, SystemHeartbeat
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
@@ -148,11 +149,12 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False) -> Dict[str, 
         "scan_overdue": "image_scan" in hb and _age_hours(hb["image_scan"].last_success_at, now) > SCAN_STALE_HOURS,
         "trivy_db_age_hours": _age_hours(dt.datetime.fromisoformat(updated_at), now) if updated_at else None,
         "trivy_db_sync_age_hours": _age_hours(hb["mirror_trivy"].last_success_at, now) if "mirror_trivy" in hb else None,
+        "grype_db_age_hours": _mirror_age(db, "mirror_grype", now),
         "image_count": len(images),
     }
 
 
-def host_coverage(db: DbSession) -> Dict[str, Any]:
+def host_coverage(db: DbSession, rhel_validated: bool = False) -> Dict[str, Any]:
     """Coverage'a eklenen sunucu siniflari: EOL host, desteklenmeyen OS, 3. parti (NOT_ASSESSED) paketler,
     toplama hatalari (host anahtari uyusmazligi dahil), tarama yasi, PARTIAL taramalar."""
     now = dt.datetime.now(dt.timezone.utc)
@@ -181,12 +183,27 @@ def host_coverage(db: DbSession) -> Dict[str, Any]:
         select(ImageInstance.origin, func.count()).where(ImageInstance.running.is_(True), ImageInstance.origin != "registry_verified")
         .group_by(ImageInstance.origin).order_by(ImageInstance.origin)
     ).all()
+    rhel_gated = [h for h in hosts if rhel_blocked(h.os_id, h.environment, rhel_validated)]
+    rhel_open = [h for h in hosts if rhel_unverified(h.os_id, rhel_validated) and h not in rhel_gated]
+    runtime_unassessed = [
+        (h, (latest[h.id].details or {}).get("runtime_unassessed")) for h in hosts
+        if h.id in latest and (latest[h.id].details or {}).get("runtime_unassessed")
+    ]
     return {
+        "rhel_blocked": rhel_gated, "rhel_unverified": rhel_open, "runtime_unassessed": runtime_unassessed,
+        "grype_db_age_hours": _mirror_age(db, "mirror_grype", now),
         "hosts": hosts, "latest": latest, "eol": eol, "unsupported": unsupported, "collect_failed": collect_failed,
         "key_mismatch": key_mismatch, "never": never, "stale": stale, "partial": partial, "third_party": third_party,
         "eol_unknown": eol_unknown, "outdated": outdated, "no_images": no_images, "unverified_origins": origin_rows,
         "executor_age_hours": _executor_age(db, now),
     }
+
+
+def _mirror_age(db: DbSession, component: str, now: dt.datetime) -> Optional[float]:
+    """Mirror heartbeat'indeki DB YAYIN yasi (saat); kayit yoksa None."""
+    hb = db.get(SystemHeartbeat, component)
+    updated = (hb.detail or {}).get("updated_at") if hb else None
+    return _age_hours(dt.datetime.fromisoformat(updated), now) if updated else None
 
 
 def _executor_age(db: DbSession, now: dt.datetime):

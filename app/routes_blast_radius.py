@@ -86,6 +86,7 @@ def blast_radius(
             select(HostFinding, Host).join(Host, Host.id == HostFinding.host_id, isouter=True).where(
                 HostFinding.canonical_vulnerability_id.ilike(term) | HostFinding.package_name.ilike(term)
                 | cast(HostFinding.aliases, String).ilike(term)
+                | cast(HostFinding.binary_packages, String).ilike(term)
             ).order_by(HostFinding.lifecycle_status, HostFinding.host_id).limit(500)
         ).all():
             host_results.append({"finding": f, "host": h})

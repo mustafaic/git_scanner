@@ -374,3 +374,19 @@ ssh-gate listesi hedefi sınırlar).
 | `image_import` volume | Executor ele geçirilirse orchestrator'a dosya sokma (yeni paylaşım) | Yalnız overlay ile var; arşiv açılmaz (extract yok); yol/tür/boyut/tekrar denetimi, imaj ID hash zinciri; yalnız admin onaylı kayıt işlenir; işlenen dosya silinir | `test_hostile_members_are_rejected`, `test_other_invalid_archives` |
 | `import_image_archive` | Yetkisiz onay | Konteyner içi CLI; aktif admin adı, çalışan container, audit. Not: CLI'ye erişen kişi admin adını beyan eder (parola sorulmaz) | `test_approval_is_refused` |
 | Hata sınıflama (düzeltildi) | Digest/port içindeki `404`/`401` rakamları kalıcı hata sayılıp imaj NOT_ASSESSED oluyordu | Durum kodu ayrı sözcük olarak aranır | `test_registry_error_classification` |
+
+## A3: ikinci motor, runtime eşlemesi, RHEL kapısı (2026-12-01)
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| Grype DB indirme | Yeni egress; zehirli/yarım DB ile bulgu bastırma | Yalnız orchestrator, tek alan adı; grype bütünlük kontrolü + `valid`; boyut alt sınırı; sürümlü dizin + atomik yayın; bayat/eksik DB → hiçbir kapanış yok | `test_grype_db_is_published_atomically_*`, E2E A3-1/7 |
+| Grype ikilisi | Tedarik zinciri; çevrimiçi sorgu/telemetri | Sürüm + SHA256 pinli; ağsız worker; güncelleme/harici kaynak/yaş env ile kapalı, minimal ortam (sır geçmez) | `test_grype_runs_fully_offline_*` |
+| Grype çıktısı | Güvenilmeyen metin (paket adı → XSS), boş çıktıyla yanlış kapanış | Beyaz liste alanlar + limit; distro tanınmazsa motor başarısız; autoescape | `test_second_engine_failure_never_closes_anything` |
+| Birleştirme | Farklı zafiyetlerin tek bulguya çökmesi (kayıp) | Vendor danışma paketleri (RHSA/DSA/USN…) kimlik sayılmaz; birden çok ilişkili kimlik eş anlamlı sayılmaz | `test_alias_merges_but_vendor_advisory_bundles_do_not` |
+| Motor kaybı | Motoru kapatarak/bozarak bulgu kapattırma | Kapanış, bulguyu bildiren motorların hepsini ve etkin motorların başarısını ister | `test_disabling_the_second_engine_does_not_close_its_findings` |
+| Runtime eşlemesi | Host, sürüm metniyle SBOM/argüman enjeksiyonu | Sürüm katı semver regex'i; modül adı sabit tablodan; eşlenemeyen NOT_ASSESSED ve eski bulgusu korunur | `test_upstream_version_extraction`, `test_unmappable_runtime_version_*` |
+| RHEL kapısı | Doğrulanmamış sonuçların prod'da güvenilir sanılması | Yalnız ops env (panelden değişmez), varsayılan kapalı, eşleştirme fonksiyonunda da denetlenir | `test_rhel_gate_*` |
+| Migration 0015 | Bulgu/olay kaybı | Birleştirmede olaylar taşınır, `KEY_MERGED` kaydı; yedek şartı | A3-10 |
+
+Kalan risk: Grype DB'sinin içeriği anchore'un yayın zincirine güvenilerek alınır; ele geçirilmiş bir yayın
+yanlış bulgu ekleyebilir veya (yalnız Grype'ın bildirdiği bulguları) kaldırabilir.

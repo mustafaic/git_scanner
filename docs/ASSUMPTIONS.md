@@ -399,3 +399,19 @@ denenmedi. Savunma: çekim sonrası dizin boyutu kontrolü + boş yer koşulu.
 
 ## 43. `docker save` etkisi
 Büyük imajda ve gerçek sunucuda süre / I/O etkisi ölçülmedi; 3 GiB ve 840 sn sınırları tahmindir.
+
+# A3 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 44. Birleşim hassasiyeti
+Tek motorun bulduğu kayıtların gerçek zafiyet oranı vendor tracker'larıyla karşılaştırılmadı (lab/pilot).
+
+## 45. Runtime sürüm eşlemesi
+Docker deposu paketlerinin üst sürümü ile Go modülü sürümünün birebir olduğu varsayılır. Gerçek hostta
+`docker version` ile karşılaştırılmadı (toplayıcı daemon'a sormaz).
+
+## 46. Kimlik eşleştirme
+Motorlar aynı zafiyeti ortak CVE/GHSA kimliğiyle bildirir varsayılır; ortak kimliği olmayan eş kayıtlar iki
+ayrı bulgu olur (kayıp değil, tekrar).
+
+## 47. Büyük filo
+20–30 sunucu + imajlarda döngü süresi ve DB boyutu ölçülmedi (tek tarama ~2–4 sn/motor).

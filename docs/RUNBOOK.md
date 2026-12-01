@@ -329,8 +329,12 @@ Beklenen: **hata** (executor'ın internete rotası yok). İzinli listede olmayan
 
 ### 13.4 Tarama moduna geçiş
 
-`HOST_DRY_INVENTORY=false` → Trivy DB mirror'ı başlar, saklanan envanterler SSH'siz eşleştirilir. RHEL
-doğruluğu gerçek RHEL'de ölçülmedi: RHEL kapısı A3'te eklenecek; **o zamana kadar tarama moduna geçmeyin**.
+1. Yedek alın (migration 0015 sunucu bulgularını birleştirir; geri dönüş yedekten).
+2. Disk: Trivy DB ~3.6 GB + Grype DB ~7 GB (ikişer sürüm). Egress listesine `grype.anchore.io` (§14).
+3. `HOST_DRY_INVENTORY=false` → DB mirror'ları başlar (`mirror_trivy`, `mirror_grype`, OSV Go), saklanan
+   envanterler SSH'siz eşleştirilir.
+4. **RHEL:** prod sunucularda `RHEL_VALIDATED=false` (varsayılan) iken eşleştirme yapılmaz
+   (`RHEL_NOT_VALIDATED`). Lab doğrulaması (13.6) onaylanmadan `true` yapmayın.
 
 ### 13.5 Sorun giderme
 
@@ -349,8 +353,27 @@ doğruluğu gerçek RHEL'de ölçülmedi: RHEL kapısı A3'te eklenecek; **o zam
 | Container `registry_not_allowed` / `local_build` | `IMAGE_REGISTRY_ALLOWLIST`; yerel üretilen imaj registry'de doğrulanamaz |
 | Kurum registry'si özel CA kullanıyor (`pending`) | Orchestrator'a sistem CA'larını da içeren paketi mount edip `SSL_CERT_FILE` verin |
 | `os_unsupported` | Eşleştirme yalnız Debian/Ubuntu/RHEL; diğerlerinde yalnız envanter |
+| PARTIAL `grype_db_missing` / `grype_db_stale` | `mirror_grype` heartbeat, orchestrator logu, egress `grype.anchore.io`, disk; hiçbir bulgu kapanmaz |
+| PARTIAL `grype_failed` / `grype_distro_mismatch` | `scan_runs.details.grype_error`; worker logu |
+| PARTIAL `osv_go_db_stale` / `runtime_match_failed` | OSV mirror (`mirror_sync`); yalnız üçüncü parti runtime paketi olan sunucuları etkiler |
+| `RHEL_NOT_VALIDATED` | Beklenen (RHEL kapısı) |
 
 Restore sonrası `docker compose -f deploy/docker-compose.yml run --rm migrate` çalıştırın (yedek GRANT taşımaz).
+
+### 13.6 RHEL lab doğrulaması (kapıyı açmadan önce)
+
+1. Abonelikli gerçek RHEL 8 ve 9 lab VM'lerini **non-prod** olarak ekleyin, tarama modunda tarayın.
+2. Aynı VM'de `dnf updateinfo list --security` (salt-okunur) çıktısını alın ve panel bulgularıyla karşılaştırın:
+   panelde olup `dnf`'de olmayan (fazla) ve `dnf`'de olup panelde olmayan (eksik) kayıtlar, motor bazında.
+3. Raporu onaylayan kişi ve tarihle `docs/` altına ekleyin; onaylanırsa `RHEL_VALIDATED=true` ve
+   `docker compose ... up -d`.
+
+### 13.7 İkinci motor ve runtime paketleri
+
+- `GRYPE_ENABLED=true` (varsayılan) imaj ve sunucu OS paketlerinde birleşim yapar. Kapatırsanız Grype'ın
+  bildirdiği bulgular açık kalır.
+- Üçüncü parti `docker-ce`, `containerd.io` vb. paketler "üst sürüm eşlemesi" etiketiyle raporlanır;
+  "üst sınır yok: doğrulayın" etiketliler dağıtıcı notlarından elle doğrulanır.
 
 ## 14. Egress kısıtlaması (önerilen üretim kurulumu)
 

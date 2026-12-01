@@ -25,6 +25,7 @@ from core.host_schedule import limit_remaining
 from core.host_validation import ENVIRONMENTS, validate_host_input
 from core.image_model import resolve_for_removed_host
 from core.image_usage import digests_in_use
+from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import (
     CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
 )
@@ -154,6 +155,9 @@ def server_detail(
         {"host": host, "scans": scans, "latest": latest, "findings": findings, "show_all": show_all, "hidden_count": hidden,
          "kill": kill_switch_state(db), "containers": containers, "eol_state": eol_state, "eol_date": eol_date,
          "image_counts": open_counts_by_digest(db) if containers else {},
+         "rhel_blocked": rhel_blocked(host.os_id, host.environment, _settings.rhel_validated),
+         "rhel_unverified": rhel_unverified(host.os_id, _settings.rhel_validated),
+         "rhel_validated": _settings.rhel_validated,
          "dry": _settings.host_dry_inventory, "current_collector": CURRENT_COLLECTOR_VERSION,
          "flash_ok": _NOTICES.get(notice) if notice != "limit" else None,
          "flash_error": _NOTICES["limit"] if notice == "limit" else None},
@@ -271,7 +275,8 @@ def host_findings(
     names = {h.id: h for h in db.execute(select(Host).where(Host.id.in_({f.host_id for f in findings}))).scalars()} if findings else {}
     return render_page(
         request, "infra_host_findings.html",
-        {"findings": findings, "hosts": names, "status_filter": status, "statuses": statuses, "show_all": show_all, "hidden_count": hidden},
+        {"findings": findings, "hosts": names, "status_filter": status, "statuses": statuses, "show_all": show_all, "hidden_count": hidden,
+         "rhel_validated": _settings.rhel_validated},
         user=user,
     )
 
@@ -285,4 +290,5 @@ def host_finding_detail(request: Request, finding_id: int, db: DbSession = Depen
     events: List[HostFindingEvent] = db.execute(
         select(HostFindingEvent).where(HostFindingEvent.finding_id == finding_id).order_by(HostFindingEvent.created_at.desc())
     ).scalars().all()
-    return render_page(request, "infra_host_finding_detail.html", {"finding": finding, "host": host, "events": events}, user=user)
+    return render_page(request, "infra_host_finding_detail.html", {"finding": finding, "host": host, "events": events,
+                        "rhel_validated": _settings.rhel_validated}, user=user)

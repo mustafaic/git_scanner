@@ -86,7 +86,7 @@ def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User
     return render_page(
         request, "infra_overview.html",
         {"cov": cov, "open_total": totals[0], "open_default": totals[1], "kev": totals[2], "patchable": totals[3],
-         "status_counts": status_counts, "hcov": host_coverage(db)},
+         "status_counts": status_counts, "hcov": host_coverage(db, _settings.rhel_validated)},
         user=user,
     )
 

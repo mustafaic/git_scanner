@@ -77,6 +77,7 @@ from orchestrator.mirror import apply_mirror_result, sync_epss, sync_kev, sync_o
 from orchestrator.refs import list_candidate_refs, mark_ref_scanned, parse_patterns, sync_repo_refs
 from orchestrator.sync import EmptyRepositoryError, sync_repository_head
 from orchestrator.triggers import consume_triggers_and_enqueue, poll_head_shas, record_trigger
+from orchestrator.grype_db import current_grype_db, sync_grype_db
 from orchestrator.trivy_db import current_db, sync_trivy_db
 
 LOG = logging.getLogger(__name__)
@@ -541,6 +542,34 @@ def _run_trivy_db_sync() -> None:
             LOG.error("Trivy DB senkronu basarisiz: %s", result.error)
 
 
+def _run_grype_db_sync() -> None:
+    """K4: Grype DB'sini surumlu dizine indir (orchestrator); worker salt-okunur kullanir."""
+    from core.models import AdvisoryMirrorSync
+
+    with session_scope() as session:  # basarisiz indirme saatte birden sik denenmez
+        last = session.execute(
+            select(func.max(AdvisoryMirrorSync.synced_at)).where(AdvisoryMirrorSync.source == "grype-db")).scalar_one_or_none()
+        if last is not None and (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < 3600:
+            return
+    root = Path(settings.grype_db_dir)
+    result = sync_grype_db(settings.grype_binary, root, settings.grype_db_update_url)
+    with session_scope() as session:
+        apply_mirror_result(session, result)
+        if result.succeeded:
+            info = current_grype_db(root)
+            _write_heartbeat(session, "mirror_grype", {
+                "version": info.version if info else None,
+                "updated_at": info.updated_at.isoformat() if info else None,
+                "skipped": result.checksum == "skipped_up_to_date",
+            })
+        else:
+            LOG.error("Grype DB senkronu basarisiz: %s", result.error)
+
+
+def _grype_db_loop() -> None:
+    _interval_loop("Grype DB mirror", "mirror_grype", settings.trivy_db_sync_interval_hours, _run_grype_db_sync)
+
+
 def _run_image_cycle() -> None:
     """V3-2 D3-D5: referans cozumu -> cekim/envanter -> eslestirme -> lifecycle."""
     summary = run_image_cycle(ImageCfg.from_settings(settings), match_interval_hours=settings.image_cycle_interval_hours)
@@ -654,6 +683,8 @@ async def lifespan(_app: FastAPI):
     # V3-2/V3-3: varsayilan KAPALI; DB mirror ortak. Kuru envanter modu DB indirmez.
     if settings.image_scan_enabled or (settings.host_scan_enabled and not settings.host_dry_inventory):
         threads.append(threading.Thread(target=_trivy_db_loop, daemon=True, name="trivy-db-loop"))
+        if settings.grype_enabled:
+            threads.append(threading.Thread(target=_grype_db_loop, daemon=True, name="grype-db-loop"))
     if settings.image_scan_enabled:
         threads.append(threading.Thread(target=_image_loop, daemon=True, name="image-loop"))
     elif settings.host_image_scan_enabled:

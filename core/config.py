@@ -75,6 +75,15 @@ class Settings(BaseSettings):
     trivy_db_repository: str = ""  # bos = Trivy varsayilani (mirror.gcr.io -> ghcr.io); ic mirror icin doldurulur
     trivy_db_max_age_seconds: int = 72 * 3600  # DB'nin YAYIN (UpdatedAt) yasi bundan eskiyse hicbir imaj bulgusu kapanmaz
     trivy_binary: str = "/usr/local/bin/trivy"
+    # K4: OS paketlerinde ikinci motor (Grype), imaj ve sunucu taramasinda birlesim. Kapatilirsa Grype'in
+    # bildirdigi bulgular otomatik KAPANMAZ. DB ~3.5 GB (2 surum tutulur); dis alan adi grype.anchore.io.
+    grype_enabled: bool = True
+    grype_binary: str = "/usr/local/bin/grype"
+    grype_db_dir: str = "/grype_db"
+    grype_db_update_url: str = ""  # bos = https://grype.anchore.io/databases; ic mirror icin doldurulur
+    grype_db_max_age_seconds: int = 120 * 3600  # DB'nin YAYIN yasi; asilirsa hicbir bulgu kapanmaz
+    # RHEL KAPISI: gercek RHEL lab dogrulamasi onaylanmadan prod RHEL sunucularinda eslestirme YOK.
+    rhel_validated: bool = False
     image_cycle_interval_hours: float = 6
     trivy_db_sync_interval_hours: float = 12  # NextUpdate gelmediyse indirme ATLANIR (ucuz); basarisizlikta en az 1 saat ara
     image_resolve_interval_hours: float = 24  # etiket -> digest yeniden cozum (etiketler hareket eder)

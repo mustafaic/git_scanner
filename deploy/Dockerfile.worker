@@ -14,6 +14,9 @@ ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f24
 # PINLI + CHECKSUM DOGRULAMALI: resmi trivy_0.76.2_checksums.txt (2026-11-24).
 ARG TRIVY_VERSION=0.76.2
 ARG TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+# K4: ikinci eslestirme motoru. PINLI + SHA256: resmi grype_0.122.1_checksums.txt (2026-11-30).
+ARG GRYPE_VERSION=0.122.1
+ARG GRYPE_SHA256=f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
 WORKDIR /dl
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN curl -sL -o osv-scanner "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64" \
@@ -25,6 +28,7 @@ RUN curl -sL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/d
     && chmod +x gitleaks
 
 RUN curl -sL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"     && echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c -     && tar -xzf trivy.tar.gz trivy     && chmod +x trivy
+RUN curl -sL -o grype.tar.gz "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz"     && echo "${GRYPE_SHA256}  grype.tar.gz" | sha256sum -c -     && tar -xzf grype.tar.gz grype && chmod +x grype
 
 FROM python:3.12-slim
 # gitleaks `git log` cagirir (git CLI gerekli, bkz. docs/VERIFIED_FACTS.md).
@@ -34,6 +38,7 @@ WORKDIR /srv
 COPY --from=downloader /dl/osv-scanner /usr/local/bin/osv-scanner
 COPY --from=downloader /dl/gitleaks /usr/local/bin/gitleaks
 COPY --from=downloader /dl/trivy /usr/local/bin/trivy
+COPY --from=downloader /dl/grype /usr/local/bin/grype
 COPY adapters ./adapters
 COPY core ./core
 COPY worker ./worker
@@ -43,6 +48,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 ENV OSV_SCANNER_BINARY=/usr/local/bin/osv-scanner
 ENV GITLEAKS_BINARY=/usr/local/bin/gitleaks
 ENV TRIVY_BINARY=/usr/local/bin/trivy
+ENV GRYPE_BINARY=/usr/local/bin/grype
 ENV TRIVY_CACHE_DIR=/tmp/trivy-cache
 ENV STAGING_DIR=/staging
 ENV DB_CACHE_DIR=/dbs

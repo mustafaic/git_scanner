@@ -142,6 +142,12 @@ services:
       IMAGE_RESOLVE_INTERVAL_HOURS: ${IMAGE_RESOLVE_INTERVAL_HOURS:-24}
       IMAGE_MAX_PULLS_PER_CYCLE: ${IMAGE_MAX_PULLS_PER_CYCLE:-5}
       TRIVY_DB_REPOSITORY: ${TRIVY_DB_REPOSITORY:-}
+      # A3 (K4): OS paketlerinde ikinci motor. DB ~3.5 GB (2 surum); dis alan adi grype.anchore.io.
+      GRYPE_ENABLED: ${GRYPE_ENABLED:-true}
+      GRYPE_DB_UPDATE_URL: ${GRYPE_DB_UPDATE_URL:-}
+      GRYPE_DB_MAX_AGE_SECONDS: ${GRYPE_DB_MAX_AGE_SECONDS:-432000}
+      # RHEL KAPISI: gercek RHEL lab dogrulamasi onaylanmadan true YAPMAYIN.
+      RHEL_VALIDATED: ${RHEL_VALIDATED:-false}
       TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
       TRIVY_DB_MAX_AGE_SECONDS: ${TRIVY_DB_MAX_AGE_SECONDS:-259200}
       # V3-3 sunucu OS CVE taramasi (VARSAYILAN KAPALI). Bkz. docs/RUNBOOK.md 13.
@@ -175,6 +181,7 @@ services:
       # V3-2: imaj icerigi YALNIZ gecici (envanterden sonra silinir); Trivy DB mirror'i buraya iner.
       - image_store:/images
       - trivy_db:/trivy_db
+      - grype_db:/grype_db
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -204,6 +211,7 @@ services:
       - git_mirrors:/mirrors:ro
       - image_store:/images:ro
       - trivy_db:/trivy_db:ro
+      - grype_db:/grype_db:ro
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
@@ -287,6 +295,8 @@ services:
       HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
       HOST_DRY_INVENTORY: ${HOST_DRY_INVENTORY:-true}
       HOST_IMAGE_SCAN_ENABLED: ${HOST_IMAGE_SCAN_ENABLED:-false}
+      RHEL_VALIDATED: ${RHEL_VALIDATED:-false}
+      GRYPE_ENABLED: ${GRYPE_ENABLED:-true}
       HOST_MIN_COLLECT_INTERVAL_HOURS: ${HOST_MIN_COLLECT_INTERVAL_HOURS:-24}
     volumes:
       - ./secrets:/run/secrets:ro
@@ -367,6 +377,7 @@ volumes:
   osv_db_cache:
   git_mirrors:
   image_store:
+  grype_db:
   trivy_db:
   staging-test:
   git_mirrors_test:

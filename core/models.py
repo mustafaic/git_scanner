@@ -817,6 +817,8 @@ class ImageFinding(Base):
     severity_source: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     data_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # Trivy DataSource.ID (debian, nvd, ghsa...)
     vendor_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)  # Trivy Status (ham)
+    engines: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=lambda: ["trivy"], server_default=text("'[\"trivy\"]'::jsonb"))
+    engine_conflict: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     kev: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     kev_added_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     epss_score: Mapped[Optional[float]] = mapped_column(Numeric(6, 5), nullable=True)
@@ -932,7 +934,7 @@ class HostScan(Base):
 class HostFinding(Base):
     __tablename__ = "host_findings"
     __table_args__ = (
-        UniqueConstraint("host_id", "pkg_key", "version", "canonical_vulnerability_id", name="uq_host_findings_key"),
+        UniqueConstraint("host_id", "canonical_vulnerability_id", "source_package", name="uq_host_findings_source_key"),
         CheckConstraint(
             "lifecycle_status in ('OPEN','IN_PROGRESS','RESOLVED','REOPENED','FALSE_POSITIVE','NOT_AFFECTED','ACCEPTED_RISK')",
             name="host_findings_lifecycle_check",
@@ -960,6 +962,11 @@ class HostFinding(Base):
     severity_source: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     data_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     vendor_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    # S6: anahtar kaynak paket; `binary_packages` = etkilenen kurulu ikili paketler.
+    source_package: Mapped[str] = mapped_column(String(300), nullable=False)
+    binary_packages: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    engines: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=lambda: ["trivy"], server_default=text("'[\"trivy\"]'::jsonb"))
+    engine_conflict: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     kev: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     kev_added_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     epss_score: Mapped[Optional[float]] = mapped_column(Numeric(6, 5), nullable=True)

@@ -12,3 +12,5 @@ epss.empiricalsecurity.com
 mirror.gcr.io
 ghcr.io
 pkg-containers.githubusercontent.com
+# Grype DB (A3, ikinci motor)
+grype.anchore.io
