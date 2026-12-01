@@ -59,11 +59,14 @@
   <h3>Çalışan container'lar ({{ containers | length }})</h3>
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Container</th><th>İmaj referansı</th><th>Kaynak</th><th>Boyut (sıkıştırılmış)</th><th>Son görülme</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>Container</th><th>İmaj referansı</th><th>Kaynak</th><th>Tarama</th><th>Boyut (sıkıştırılmış)</th><th>Son görülme</th></tr></thead>
     <tbody>
-      {% for c in containers %}
+      {% for row in containers %}
+      {% set c = row.inst %}
       <tr><td class="col-num">{{ loop.index }}</td><td>{{ c.container_name }}</td><td><code>{{ c.image_ref }}</code><div class="muted">{{ c.image_id[:19] }}…</div></td>
         <td><span class="badge {% if c.origin == 'registry_verified' %}badge-success{% else %}badge-warning{% endif %}">{{ c.origin }}</span></td>
+        <td>{% if row.reason %}<span class="badge badge-warning" title="{{ row.reason | image_reason }}">NOT_ASSESSED: {{ row.reason }}</span>{% if row.image %} <a href="/infra/images/{{ row.image.digest }}">imaj</a>{% endif %}
+          {% else %}{% set n = image_counts.get(row.image.digest) %}<a href="/infra/images/{{ row.image.digest }}">{{ n.open if n else 0 }} açık bulgu</a>{% if n and n.kev %} <span class="badge sev-critical">KEV {{ n.kev }}</span>{% endif %}{% endif %}</td>
         <td>{% if c.size_bytes %}{{ '%.1f' | format(c.size_bytes / 1048576) }} MiB{% else %}-{% endif %}</td><td><span class="ts">{{ c.last_seen_at | ts }}</span></td></tr>
       {% endfor %}
     </tbody>

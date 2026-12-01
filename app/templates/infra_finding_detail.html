@@ -19,11 +19,18 @@
     </tbody>
   </table>
 </div>
+<div class="card" id="affected-hosts">
+  <h3>Etkilenen sunucular <span class="badge badge-success">kaynak: sunucuda çalışan / kesin</span></h3>
+  <ul>
+    {% for c, h in running %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — container <code>{{ c.container_name }}</code> (<code>{{ c.image_ref }}</code>)</li>
+    {% else %}<li>Bu imajı çalıştıran (bilinen) container yok.</li>{% endfor %}
+  </ul>
+</div>
 <div class="card">
-  <h3>Etkilenen repolar</h3>
+  <h3>Referans veren repolar <span class="badge badge-neutral">kaynak: repo / yaklaşık</span></h3>
   <ul>
     {% for r in refs %}<li>{{ repo_names.get(r.repo_id, r.repo_id) }} — {{ r.path }}:{{ r.line_no }} <code>{{ r.image_name }}</code></li>
-    {% else %}<li>Bu imajı şu an kullanan repo yok.</li>{% endfor %}
+    {% else %}<li>Bu imaja referans veren repo yok.</li>{% endfor %}
   </ul>
 </div>
 <div class="card">

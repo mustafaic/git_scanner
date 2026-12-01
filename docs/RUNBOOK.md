@@ -205,7 +205,7 @@ GELMEMESİ de bir sinyaldir (madde 6 "Dead man's switch") — ayrıca izleyin.
 **Watchdog "Döngü heartbeat BAYAT" (mirror_sync / hat_b / canary):** orchestrator canlı ama o
 döngü sessizce durmuş demektir; yeni advisory/KEV işlenmiyor olabilir. Önce orchestrator
 loglarında ilgili döngünün hata satırına bakın.
-## 12. İmaj CVE taraması (V3-2)
+## 12. İmaj CVE taraması (V3-2 + A2)
 
 **Varsayılan KAPALI.** Açmak için (`deploy/.env`):
 ```
@@ -213,7 +213,7 @@ IMAGE_SCAN_ENABLED=true
 IMAGE_REGISTRY_ALLOWLIST=registry.sirket.local             # YALNIZ bağlanılacak registry'ler; boş = hiçbiri
 IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry     # kurum registry'si için (aşağıya bakın)
 ```
-1. **Yedek al:** `docker compose run --rm backup` (migration 0011 yalnız yeni tablo/sütun ekler; geri alma `alembic downgrade 0010` denendi).
+1. **Yedek al:** `docker compose run --rm backup` (migration 0011 ve 0014 yalnız tablo/sütun/fonksiyon ekler; geri alma `alembic downgrade 0013` denendi).
 2. `docker compose up -d --build` (orchestrator ve worker imajları Trivy/crane içerir, SHA256 doğrulamalı).
 3. **Registry kimliği (kurum registry'si):** `deploy/secrets/registry/config.json` — Docker `config.json` biçimi, **yalnız pull-only** robot hesabı:
    `{"auths": {"registry.sirket.local": {"auth": "<base64 kullanici:token>"}}}` (dosya modu 0400). Kimlik yalnız orchestrator'a mount edilir.
@@ -227,7 +227,7 @@ IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry     # kurum registry'si i
 - Bir repoda `Dockerfile` içine `FROM debian:10-slim` koy, push et → `/infra/images`'da digest, `/infra/findings`'ta bulgular (EOL rozeti).
 - `ARG BASE` (varsayılansız) + `FROM ${BASE}` → Coverage'da UNRESOLVED_REF.
 - Allowlist'te olmayan bir registry'li `FROM` → NOT_ASSESSED (`registry_not_allowed`), ağ çağrısı yok.
-- Dockerfile'daki `FROM`'u değiştir → eski digest'in bulguları `IMAGE_NOT_REFERENCED` ile RESOLVED olur.
+- Dockerfile'daki `FROM`'u değiştir → eski digest'in bulguları `IMAGE_NOT_REFERENCED` ile RESOLVED olur (o digest hiçbir hostta çalışmıyorsa).
 - Döngüyü hemen tetiklemek için heartbeat'i sil: `docker compose exec postgres psql -U scanner -c "DELETE FROM system_heartbeats WHERE component='image_scan'"` (orchestrator ≤10 dk içinde çalıştırır; yoksa 6 saat bekler).
 
 **Sorun giderme**
@@ -239,7 +239,45 @@ IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry     # kurum registry'si i
 | `too_large` / `too_many_layers` | `IMAGE_MAX_COMPRESSED_BYTES` / `IMAGE_MAX_LAYERS` bilinçli yükseltilir |
 | Bulgular kapanmıyor | Trivy DB yayın yaşı > 72 sa (Overview "Tarama sağlığı") veya sanity gate (`images.last_error`: `trivy_db_stale`, `empty_results_for_nonempty_inventory`, `os_family_changed`) |
 | `insufficient_disk` | `image_store`/`trivy_db` volume'larında yer aç (`IMAGE_MIN_FREE_BYTES`) |
+| `rate_limited` | Registry 429 döndü: o turda çekim durur, deneme sayılmaz; sıklaşıyorsa `IMAGE_MAX_PULLS_PER_CYCLE` düşürün / pull-only kimlik tanımlayın |
 | Trivy DB inmiyor | `advisory_mirror_syncs` (source=`trivy-db`) hata alanı; başarısızlıkta en az 1 saat ara ile yeniden denenir |
+
+### 12.1 Sunucularda çalışan imajlar (A2)
+
+Ön koşul: sunucu envanteri çalışıyor (§13) ve toplayıcı `--with-image-inventory` ile kurulu.
+```
+IMAGE_SCAN_ENABLED=true
+HOST_IMAGE_SCAN_ENABLED=true
+IMAGE_REGISTRY_ALLOWLIST=registry.sirket.local
+```
+- `HOST_DRY_INVENTORY=true` kalabilir: imaj taraması host paket taramasından bağımsızdır, hosta ek komut gitmez.
+- İmaj hosttan değil registry'den, **platform manifest digest'i** ile çekilir; aynı imaj bir kez taranır ve onu
+  çalıştıran tüm sunucu/container'lara ve referans veren repolara yansır.
+- Kapasite: varsayılan 6 saatte bir döngü ve döngü başına 5 yeni imaj. İlk açılışta benzersiz imaj sayısına
+  (`INVENTORY_REPORT.md`) göre `IMAGE_MAX_PULLS_PER_CYCLE` artırın.
+- Kapanış: imaj hiçbir hostta çalışmıyor **ve** hiçbir repo referans vermiyorsa bulgular `IMAGE_NOT_RUNNING`.
+  Toplama başarısız, envanter eksik/gate'li ya da yeni imajın kimliği belirsizken **kapanmaz**.
+  Ulaşılamayan ya da devre dışı sunucunun son bilinen imajları açık kalır.
+- Panelden sunucu silinirse yalnız o sunucuda kullanılan imajların bulguları `HOST_REMOVED` ile kapanır.
+- Taranamayanlar: *Coverage → İmaj kapsamı → Değerlendirilemeyen çalışan container'lar* (neden koduyla).
+
+### 12.2 Yerel build imajı: `docker save` yolu (isteğe bağlı, VARSAYILAN KAPALI)
+
+Yalnız registry'de bulunmayan imaj için ve yazılı onayla. Hosta **ek** değişiklik gerekir (INSTALL.md 6-7);
+arşivi üreten disk okuması runtime daemon'unda olur (`nice/ionice` onu yavaşlatmaz): bakım penceresinde çalıştırın.
+
+1. Ayrı anahtar: `deploy/executor-secrets/ssh-keys/<ortam>-imagesave`; hostta
+   `sh install.sh --from <...> --pubkey nonprod.pub --with-image-inventory --with-image-save --save-pubkey save.pub`.
+2. `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.image-save.yml up -d --build`.
+3. İmaj ID'si: panelde sunucu sayfası (container satırı) ya da hostta `docker inspect --format '{{.Image}}' <ad>`.
+4. Arşivi al (elle): `docker compose ... exec executor python -m executor.image_save --ip <ip> --environment <ortam>
+   --credential-ref <ortam>-imagesave --host-key "<pinli anahtar>" --image-id sha256:<64 hex>`
+5. Onay (admin): `docker compose ... exec orchestrator python -m tools.import_image_archive --host <ad>
+   --image-id sha256:<...> --approved-by <admin kullanıcısı>`
+6. Sonraki imaj döngüsünde arşiv doğrulanır, envantere çevrilir ve **silinir**. Her adım `audit_log`'da
+   (`host_image_save_*`, `host_image_import*`).
+7. Kapatma: overlay'siz `up -d`; hostta `install.sh`'ı `--with-image-save` olmadan yeniden çalıştırın.
+
 ## 13. Sunucu envanteri ve OS CVE taraması (V3-3 + A1)
 
 **Varsayılan KAPALI.** Açmadan ÖNCE (zorunlu): (1) SOC/altyapı ekibine bildirim, (2) executor çıkış IP'sinin

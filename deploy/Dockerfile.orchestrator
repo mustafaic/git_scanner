@@ -47,6 +47,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 COPY requirements.txt requirements-dev.txt ./
 RUN pip install --no-cache-dir -r requirements-dev.txt
 
+# /import (istege bagli imaj arsivi volume'u): executor (uid 10002) yazar, orchestrator okur/siler.
+RUN install -d -o 10002 -g 10002 -m 0750 /import
 COPY core ./core
 COPY adapters ./adapters
 COPY orchestrator ./orchestrator

@@ -45,6 +45,7 @@ ERR_TOO_MANY_LAYERS = "too_many_layers"
 ERR_PLATFORM = "platform_not_found"
 ERR_BAD_MANIFEST = "bad_manifest"
 ERR_INSUFFICIENT_DISK = "insufficient_disk"
+ERR_RATE_LIMITED = "rate_limited"  # 429: HEMEN tekrar denenmez, deneme sayilmaz
 DEFINITIVE_ERRORS = {ERR_NOT_ALLOWED, ERR_NOT_FOUND, ERR_UNAUTHORIZED, ERR_TOO_LARGE, ERR_TOO_MANY_LAYERS, ERR_PLATFORM, ERR_BAD_MANIFEST}
 
 _INDEX_TYPES = {
@@ -85,11 +86,21 @@ def _crane_env(docker_config_dir: Optional[str]) -> Dict[str, str]:
     return env
 
 
+_DIGEST_IN_TEXT = re.compile(r"sha256:[a-f0-9]{64}")
+
+
+def _status_in(text: str, *codes: str) -> bool:
+    """HTTP durum kodu AYRI bir sozcuk olarak (digest/port icindeki rakam dizisi sayilmaz)."""
+    return any(re.search(rf"(?<![\w.:/-]){c}(?![\w.-])", text) for c in codes)
+
+
 def _classify_stderr(stderr: str) -> str:
-    s = stderr.lower()
-    if "manifest_unknown" in s or "name_unknown" in s or "not found" in s or "404" in s:
+    s = _DIGEST_IN_TEXT.sub("", stderr.lower())
+    if "toomanyrequests" in s or "too many requests" in s or _status_in(s, "429"):
+        return ERR_RATE_LIMITED
+    if "manifest_unknown" in s or "name_unknown" in s or "not found" in s or _status_in(s, "404"):
         return ERR_NOT_FOUND
-    if "unauthorized" in s or "denied" in s or "401" in s or "403" in s:
+    if "unauthorized" in s or "denied" in s or _status_in(s, "401", "403"):
         return ERR_UNAUTHORIZED
     return ERR_TRANSIENT
 

@@ -22,7 +22,7 @@ import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Callable, List, Optional
 
 from core.host_schedule import PERMANENT_ERRORS
 from core.host_validation import CREDENTIAL_REF_RE, HOST_KEY_RE, USER_RE, parse_host_key
@@ -171,21 +171,31 @@ async def _terminate(proc: asyncio.subprocess.Process) -> None:
 
 async def _run_ssh(
     args: List[str], env: dict, timeout_seconds: float, max_bytes: int, stop: Optional[asyncio.Event],
+    stdin_data: bytes = b"", sink: Optional[Callable[[bytes], Any]] = None,
 ) -> CollectResult:
     out, err = bytearray(), bytearray()
+    received = 0
     proc = await asyncio.create_subprocess_exec(
-        *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        env=env, start_new_session=True,
+        *args, stdin=asyncio.subprocess.PIPE if stdin_data else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env, start_new_session=True,
     )
+    if stdin_data:  # kucuk, sabit boyutlu girdi (boru tamponuna sigar)
+        proc.stdin.write(stdin_data)
+        proc.stdin.close()
 
     async def read_stdout() -> None:
+        nonlocal received
         while True:
             chunk = await proc.stdout.read(65536)
             if not chunk:
                 return
-            out.extend(chunk)
-            if len(out) > max_bytes:
+            received += len(chunk)
+            if received > max_bytes:
                 raise _Oversize()
+            if sink is None:
+                out.extend(chunk)
+            else:
+                sink(chunk)
 
     async def read_stderr() -> None:
         while True:
@@ -227,10 +237,10 @@ async def _run_ssh(
 
     stderr = err.decode("utf-8", errors="replace")
     if proc.returncode == 255:  # ssh'in kendi hatasi (baglanti/kimlik)
-        return CollectResult(False, error=classify_stderr(stderr), detail=stderr[-200:], executed=bool(out))
+        return CollectResult(False, error=classify_stderr(stderr), detail=stderr[-200:], executed=bool(received))
     if proc.returncode != 0:
         return CollectResult(False, error=ERR_REMOTE, detail=f"exit={proc.returncode} {stderr[-150:]}", executed=True)
-    if not bytes(out).strip():
+    if not (received if sink is not None else bytes(out).strip()):
         return CollectResult(False, error=ERR_EMPTY, executed=True)
     return CollectResult(True, stdout=bytes(out), executed=True)
 
@@ -238,7 +248,10 @@ async def _run_ssh(
 async def collect(
     target: SshTarget, key_dir: str, timeout_seconds: float = 90, ssh_binary: str = "ssh",
     max_bytes: int = MAX_STDOUT_BYTES, proxy: str = "", stop: Optional[asyncio.Event] = None,
+    stdin_data: bytes = b"", sink: Optional[Callable[[bytes], Any]] = None,
 ) -> CollectResult:
+    """`stdin_data`/`sink` yalniz imaj arsivi alma (executor/image_save.py) icin: cikti bellege degil
+    `sink`e akitilir. Toplama oturumunda ikisi de verilmez."""
     problem = _validate_target(target)
     if problem:
         return CollectResult(False, error=problem)
@@ -260,7 +273,7 @@ async def collect(
         try:
             args = build_ssh_args(target, str(key_path), str(kh_path), int(timeout_seconds), ssh_binary, proxy)
             env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path), "LC_ALL": "C", "SHELL": "/bin/sh"}
-            return await _run_ssh(args, env, timeout_seconds, max_bytes, stop)
+            return await _run_ssh(args, env, timeout_seconds, max_bytes, stop, stdin_data, sink)
         except ValueError as exc:
             return CollectResult(False, error=ERR_CONNECT, detail=str(exc)[:200])
         except OSError as exc:

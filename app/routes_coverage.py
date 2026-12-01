@@ -18,11 +18,13 @@ from starlette.requests import Request
 
 from app.deps import get_db, get_repo_names, render_page, require_user
 from app.infra_queries import host_coverage, image_coverage
+from core.config import load_settings
 from core.config import Settings
 from core.models import DEFAULT_REF, AdvisoryMirrorSync, Repository, ScanRun, ScanTrigger, User
 from core.owners import list_unowned_repo_ids
 
 router = APIRouter()
+_settings = load_settings()
 
 STALE_DAYS_THRESHOLD = 7
 STALE_TRIGGER_MINUTES = 30
@@ -134,7 +136,7 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
             "stale_days_threshold": STALE_DAYS_THRESHOLD, "stale_trigger_minutes": STALE_TRIGGER_MINUTES,
             "blind_spots": blind_spots, "blind_spot_labels": BLIND_SPOT_LABELS, "unmatched_runs": unmatched_runs,
             "advisory_sources": advisory_sources, "advisory_max_age_hours": max_age // 3600,
-            "img": image_coverage(db), "hcov": host_coverage(db),
+            "img": image_coverage(db, _settings.host_image_scan_enabled), "hcov": host_coverage(db),
         },
         user=user,
     )

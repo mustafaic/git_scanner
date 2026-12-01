@@ -179,7 +179,8 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     `RUN --mount=from=<imaj>` ile kullanılan harici imajlar toplanmaz (ASSUMPTIONS #26).
 35. **Build-arg/`.env` görünmez:** varsayılan ARG ile çözülen referanslar dağıtılan imajdan farklı
     olabilir (`via_default_arg` rozeti). Çözülemeyenler Coverage'da UNRESOLVED_REF.
-36. **Tek platform** (linux/amd64, ASSUMPTIONS #24).
+36. **Repo referansları tek platform** (`IMAGE_PLATFORM`, varsayılan linux/amd64, ASSUMPTIONS #24); çalışan
+    imajlar container'ın kendi OS/mimarisiyle çekilir (A2).
 37. **Registry allowlist:** listede olmayan registry'ye HİÇ bağlanılmaz → o imajlar NOT_ASSESSED
     (`registry_not_allowed`). Bu bir SSRF savunmasıdır; kurumsal registry'yi ops ekler.
     **Gizlilik notu:** çözülen imajın adı (`acme/app:1.2`) o registry'ye gider — Docker Hub izinli ise
@@ -235,3 +236,20 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     `os_not_detected` olur.
 59. **Egress katmanı** isteğe bağlıdır; SMTP'yi taşımaz, `app`/`watchdog`'u kapsamaz (RUNBOOK §14).
 60. **RHEL kapısı henüz yok** (A3): RHEL sunucularda tarama moduna geçilmemelidir.
+
+## A2 ile gelen sınırlar (2026-12-01)
+
+61. **Kapanış gecikmesi:** `IMAGE_NOT_RUNNING` günlük toplama + 6 saatlik imaj döngüsünden sonra görünür.
+62. **Muhafazakâr açık kalma:** ulaşılamayan, devre dışı ya da envanteri sürekli `partial` olan sunucunun son
+    bilinen imajları "çalışıyor" sayılır (Coverage'da sunucu bayat görünür).
+63. Container adı **ve** runtime depolama biçimi aynı anda değişirse bir kapanış + yeniden açılış olabilir.
+64. Yalnız registry'de doğrulanan imaj taranır; yerel build, izinsiz registry, doğrulanamayan → NOT_ASSESSED.
+65. **Geri çekilen (withdrawn) advisory** ayrı gerekçeyle değil `not_present_in_latest_successful_scan` ile
+    kapanır (Trivy çıktısı ayırt etmiyor).
+66. **LRU yok:** imaj içeriği/arşivi taramadan hemen sonra silinir; envanter yaşa göre temizlenir.
+67. **Çekim kuyruğu:** döngü başına `IMAGE_MAX_PULLS_PER_CYCLE` (5); çok imajlı ilk açılış günler sürebilir.
+68. **`docker save` yolu:** elle çalışır, panelde yok; içe aktarma sonraki imaj döngüsünü bekler; katman içerikleri
+    imaj ID'sine karşı hash'lenmez (yalnız config/manifest zinciri) — ele geçirilmiş host yanlış içerik
+    gönderebilir; executor sunucu bazında onayı denetlemez (kapı: hosta ayrı kurulum + ayrı anahtar + global
+    bayrak; onay içe aktarmada). Aynı imaj ID'si başka sunucuda çalışıyorsa envanter ona da uygulanır.
+69. İmaj bulguları için bildirim ve dışa aktarma hâlâ yok (A4); "taban imaj X→Y" önerisi yok (K2 onaysız).

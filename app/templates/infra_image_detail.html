@@ -13,6 +13,7 @@
       <tr><td>Durum</td><td>{{ image.status }}{% if image.not_assessed_reason %}: {{ image.not_assessed_reason | image_reason }}{% endif %}</td></tr>
       <tr><td>İşletim sistemi</td><td>{% if image.os_family %}{{ image.os_family }} {{ image.os_name or '' }}{% if image.eosl %} <span class="badge badge-warning">EOL: sonuçlar eksik olabilir</span>{% endif %}{% else %}-{% endif %}</td></tr>
       <tr><td>Paket sayısı (envanter)</td><td>{{ image.component_count if image.component_count is not none else '-' }}</td></tr>
+      <tr><td>Envanter kaynağı</td><td>{% if image.acquired_via == 'archive' %}elle içe aktarılan <code>docker save</code> arşivi{% else %}registry (digest ile){% endif %}</td></tr>
       <tr><td>Sıkıştırılmış boyut</td><td>{% if image.size_bytes %}{{ (image.size_bytes / 1048576) | round(1) }} MB{% else %}-{% endif %}</td></tr>
       <tr><td>Çekilme / son eşleştirme</td><td>{% if image.pulled_at %}{{ image.pulled_at | ts }}{% else %}-{% endif %} / {% if image.last_matched_at %}{{ image.last_matched_at | ts }} ({{ image.last_match_status }}){% else %}-{% endif %}</td></tr>
       {% if image.last_error %}<tr><td>Son hata</td><td>{{ image.last_error }}</td></tr>{% endif %}
@@ -20,8 +21,24 @@
   </table>
 </div>
 
+<div class="card" id="running">
+  <h3>Sunucuda çalışan <span class="badge badge-success">kaynak: kesin</span></h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Sunucu</th><th>Ortam</th><th>Container</th><th>İmaj referansı</th><th>Son görülme</th></tr></thead>
+    <tbody>
+      {% for c, h in running %}
+      <tr><td><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td><td>{{ h.environment }}</td><td>{{ c.container_name }}</td><td><code>{{ c.image_ref }}</code></td><td><span class="ts">{{ c.last_seen_at | ts }}</span></td></tr>
+      {% else %}
+      <tr><td colspan="5">Bu imajı çalıştıran (bilinen) container yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
 <div class="card">
-  <h3>Bu imajı kullanan repolar</h3>
+  <h3>Repo referansları <span class="badge badge-neutral">kaynak: repo / yaklaşık</span></h3>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Repo</th><th>Dosya</th><th>Referans</th><th>Not</th></tr></thead>
@@ -29,7 +46,7 @@
       {% for r in refs %}
       <tr><td>{{ repo_names.get(r.repo_id, r.repo_id) }}</td><td>{{ r.path }}:{{ r.line_no }}</td><td><code>{{ r.image_name }}</code></td><td>{{ r.note | image_reason if r.note else '' }}</td></tr>
       {% else %}
-      <tr><td colspan="4">Bu imajı artık hiçbir repo kullanmıyor (bulguları IMAGE_NOT_REFERENCED ile kapatıldı).</td></tr>
+      <tr><td colspan="4">Bu imaja referans veren repo yok.</td></tr>
       {% endfor %}
     </tbody>
   </table>

@@ -13,7 +13,9 @@ allowlist'ine alınması, **yazılı onay** (docs/RUNBOOK.md §13).
 | 2 | `/usr/local/sbin/secscan-collect` | root:root 0755 | her zaman |
 | 3 | `/var/lib/secscanner/.ssh/authorized_keys` (forced command + `restrict` + `from=`) | root:root 0644 | her zaman |
 | 4 | `/usr/local/sbin/secscan-docker-list` | root:root 0755 | `--with-image-inventory` |
-| 5 | `/etc/sudoers.d/secscanner` (tek komut, argümansız, `NOPASSWD`) | root:root 0440 | `--with-image-inventory` |
+| 5 | `/etc/sudoers.d/secscanner` (yalnız aşağıdaki wrapper'lar, argümansız, `NOPASSWD`) | root:root 0440 | `--with-image-inventory` / `--with-image-save` |
+| 6 | `/usr/local/sbin/secscan-docker-save` | root:root 0755 | `--with-image-save` (**varsayılan kurulmaz**) |
+| 7 | `authorized_keys`'e ikinci anahtar satırı (forced command: `sudo -n .../secscan-docker-save`) | root:root 0644 | `--with-image-save` |
 
 `secscanner` **`docker` grubuna eklenmez** (root eşdeğeri); kurulum betiği gruptaysa durur.
 
@@ -22,7 +24,7 @@ Toplama sırasında işletim sisteminin kendi yazdıkları (toplayıcı değil):
 
 ## Kurulum
 
-`secscan-collect`, `secscan-docker-list`, `install.sh`, `SHA256SUMS` dosyalarını aynı dizine kopyalayın;
+`secscan-collect`, `secscan-docker-list`, `secscan-docker-save`, `install.sh`, `SHA256SUMS` dosyalarını aynı dizine kopyalayın;
 executor'ın **ortama özel** (prod ve nonprod AYRI) genel anahtarını `.pub` dosyası olarak koyun.
 
 ```sh
@@ -36,6 +38,12 @@ Tekrar çalıştırmak güvenlidir. `--with-image-inventory` olmadan çalıştı
 kaldırır. sudo verilmezse imaj envanteri `no_docker_access` olur; paket envanteri etkilenmez.
 
 `sshd_config` değiştirilmez. `AllowUsers`/`AllowGroups` kullanıyorsanız `secscanner`'ı ekleyin.
+
+## İsteğe bağlı: imaj arşivi (`--with-image-save`)
+
+Yalnız registry'de olmayan (yerel build) imaj için, yazılı onayla (docs/RUNBOOK.md §12.2). Wrapper argüman
+almaz; standart girdiden tek bir imaj ID'si okur, yalnız **çalışan** container'ın imajı için ve 3 GiB sınırında
+`docker image save` çıktısını verir. Hostta dosya oluşturmaz. Bayrak olmadan yeniden kurmak kaldırır.
 
 ## Toplanan veri (başka hiçbir şey)
 

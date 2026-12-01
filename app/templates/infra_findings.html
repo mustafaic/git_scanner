@@ -18,15 +18,16 @@
 {% elif hidden_count %}
 <p class="hint"><strong>{{ hidden_count }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) varsayılan görünümde gizli — silinmedi. <a href="/infra/findings?status={{ status_filter }}&amp;show=all">Hepsini göster</a></p>
 {% endif %}
-<p class="hint">Aynı CVE farklı imajlarda ayrı bulgudur. Bir bulgu, o imajı kullanan tüm repoları etkiler.</p>
+<p class="hint">Aynı CVE farklı imajlarda ayrı bulgudur. Bir bulgu, o imajı çalıştıran tüm sunucuları (kesin) ve ona referans veren repoları (yaklaşık) etkiler.</p>
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>İmaj</th><th>Kullanan repolar</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Durum</th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>İmaj</th><th>Sunucuda çalışan (kesin)</th><th>Repo (yaklaşık)</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Durum</th></tr></thead>
   <tbody>
     {% for f in findings %}
     <tr class="row-link" data-href="/infra/findings/{{ f.id }}">
       <td class="col-num">{{ loop.index }}</td>
       <td><a class="row-link-target" href="/infra/findings/{{ f.id }}"><code>{{ f.image_digest[:19] }}</code></a></td>
+      <td>{% set rows = running.get(f.image_digest, []) %}{% for c, h in rows[:3] %}{{ h.hostname }}/{{ c.container_name }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">-</span>{% endfor %}{% if rows | length > 3 %} +{{ rows | length - 3 }}{% endif %}</td>
       <td>{% for r in refs.get(f.image_digest, [])[:3] %}{{ repo_names.get(r.repo_id, r.repo_id) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">-</span>{% endfor %}</td>
       <td>{{ f.package_name }}</td>
       <td>{{ f.version }}</td>
@@ -37,7 +38,7 @@
       <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
     </tr>
     {% else %}
-    <tr><td colspan="10">Bu filtreye uyan imaj bulgusu yok.</td></tr>
+    <tr><td colspan="11">Bu filtreye uyan imaj bulgusu yok.</td></tr>
     {% endfor %}
   </tbody>
 </table>

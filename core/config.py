@@ -83,6 +83,14 @@ class Settings(BaseSettings):
     image_pull_timeout_seconds: int = 900
     image_scan_timeout_seconds: int = 600
     image_unreferenced_sbom_retention_days: int = 14
+    # A2: hostta CALISAN imajlar da registry'den cekilip taransin (IMAGE_SCAN_ENABLED ile birlikte). Host paket
+    # taramasindan (HOST_DRY_INVENTORY) bagimsizdir; hosta hicbir ek komut gitmez.
+    host_image_scan_enabled: bool = False
+    # A2: hosttan `docker save` arsivi alma/ice aktarma (elle, sunucu basina kurulum). VARSAYILAN KAPALI.
+    host_image_save_enabled: bool = False
+    image_import_dir: str = "/import"
+    image_save_max_bytes: int = 3 * 1024**3  # sikistirilmamis arsiv ust siniri
+    image_save_timeout_seconds: int = 900
 
     # V3-3: sunucu host OS CVE taramasi (S1-S7). VARSAYILAN KAPALI.
     host_scan_enabled: bool = False

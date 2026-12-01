@@ -53,6 +53,7 @@
     <li>Çözülemeyen referans (UNRESOLVED_REF): <strong>{{ cov.unresolved | length }}</strong></li>
     <li>Registry'den çözülemeyen/erişilemeyen referans: <strong>{{ cov.unreachable | length }}</strong></li>
     <li>Değerlendirilemeyen imaj (NOT_ASSESSED): <strong>{{ cov.not_assessed | length }}</strong></li>
+    <li>Değerlendirilemeyen çalışan container (NOT_ASSESSED): <strong>{{ cov.containers_not_assessed | length }}</strong> / {{ cov.containers_total }}</li>
     <li>Ömrünü tamamlamış (EOL) tabanlı imaj: <strong>{{ cov.eosl | length }}</strong> — sonuçlar bu imajlar için eksik olabilir</li>
     <li>Taranması gecikmiş imaj: <strong>{{ cov.stale | length }}</strong></li>
   </ul>

@@ -383,3 +383,19 @@ egress katmanında ek port satırı gerekir.
 
 ## 39. Saat dilimi
 Bakım penceresi UTC olarak yorumlanır.
+
+# A2 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 40. Registry hız sınırı mesajı
+`crane`'in 429 çıktısı gerçek bir registry'den gözlenmedi; sınıflandırma `429` / `Too Many Requests` /
+`TOOMANYREQUESTS` metinlerine dayanır. Eşleşmezse hata `transient` sayılır (bulgu kapanmaz).
+
+## 41. İndirme boyutu
+`crane pull`'un manifestte beyan edilenden büyük katmanı reddettiği varsayılır; kötü niyetli registry ile
+denenmedi. Savunma: çekim sonrası dizin boyutu kontrolü + boş yer koşulu.
+
+## 42. Podman
+Çalışan imaj taraması ve `secscan-docker-save` Podman'da uçtan uca denenmedi.
+
+## 43. `docker save` etkisi
+Büyük imajda ve gerçek sunucuda süre / I/O etkisi ölçülmedi; 3 GiB ve 840 sn sınırları tahmindir.

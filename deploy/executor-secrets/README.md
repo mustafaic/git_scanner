@@ -16,4 +16,7 @@ chmod 0400 deploy/executor-secrets/ssh-keys/nonprod-web deploy/executor-secrets/
 docker compose -f deploy/docker-compose.yml run --rm migrate   # rolü parolayla yetkilendirir
 ```
 
+İsteğe bağlı imaj arşivi yolu (varsayılan kapalı, RUNBOOK §12.2) için AYRI anahtar:
+`ssh-keys/<ortam>-imagesave`.
+
 Eski kurulumdan geçiş: anahtarlar `deploy/secrets/ssh-keys/` altındaysa buraya taşıyın.

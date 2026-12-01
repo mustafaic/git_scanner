@@ -656,6 +656,8 @@ async def lifespan(_app: FastAPI):
         threads.append(threading.Thread(target=_trivy_db_loop, daemon=True, name="trivy-db-loop"))
     if settings.image_scan_enabled:
         threads.append(threading.Thread(target=_image_loop, daemon=True, name="image-loop"))
+    elif settings.host_image_scan_enabled:
+        LOG.warning("HOST_IMAGE_SCAN_ENABLED=true ama IMAGE_SCAN_ENABLED=false: calisan imajlar TARANMAYACAK")
     if settings.host_scan_enabled:
         threads.append(threading.Thread(target=_host_loop, daemon=True, name="host-loop"))
     for t in threads:

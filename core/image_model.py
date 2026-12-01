@@ -7,8 +7,9 @@ Lifecycle kurallari (repo `ingest_lockfile_findings` ile AYNI ilke):
   * Bir varligin acik bulgusu yalnizca `scan_ok=True` (envanter okundu + eslestirme basarili + advisory DB
     taze + sanity gate gecti) ise ve son taramada GORUNMUYORSA RESOLVED olur.
   * Hata/bos/zehirlenmis/bayat durumda HICBIR bulgu kapanmaz.
-  * Imaj artik hicbir kaynak (repo referansi; V3-4'te host) tarafindan kullanilmiyorsa bulgular ancak
-    referans toplama BASARILIYSA RESOLVED (`IMAGE_NOT_REFERENCED`; host kaynaginda V3-4'te `IMAGE_NOT_RUNNING`).
+  * Imaj artik hicbir kaynak tarafindan kullanilmiyorsa (core/image_usage.py) bulgular RESOLVED:
+    hostta calisirken gorulmus imaj `IMAGE_NOT_RUNNING`, yalniz repo kaynakli imaj `IMAGE_NOT_REFERENCED`,
+    admin'in sildigi sunucunun imaji `HOST_REMOVED`.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ OPEN_LIKE = ("OPEN", "REOPENED", "IN_PROGRESS")
 REASON_NOT_PRESENT = "not_present_in_latest_successful_scan"
 REASON_IMAGE_NOT_REFERENCED = "IMAGE_NOT_REFERENCED"
 REASON_IMAGE_NOT_RUNNING = "IMAGE_NOT_RUNNING"
+REASON_HOST_REMOVED = "HOST_REMOVED"
+_UNUSED_REASONS = (REASON_IMAGE_NOT_REFERENCED, REASON_IMAGE_NOT_RUNNING, REASON_HOST_REMOVED)
 
 NOTE_FIX_REQUIRES_ESM = "fix_requires_esm"
 
@@ -166,38 +169,55 @@ def ingest_image_findings(
     )
 
 
+def _close(session: Session, row: ImageFinding, reason: str, now: dt.datetime) -> None:
+    session.add(ImageFindingEvent(
+        finding_id=row.id, event_type="RESOLVED", from_status=row.lifecycle_status, to_status=STATUS_RESOLVED, reason=reason,
+    ))
+    row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_RESOLVED, now, reason
+
+
 def resolve_unreferenced(
-    session: Session, referenced_digests: Iterable[str], collection_ok: bool, reason: str = REASON_IMAGE_NOT_REFERENCED
+    session: Session, referenced_digests: Iterable[str], collection_ok: bool, ran_on_host: Iterable[str] = (),
 ) -> int:
-    """Hicbir kaynakta kullanilmayan digest'lerin ACIK bulgularini kapatir -- YALNIZ referans toplama
-    basariliysa (`collection_ok`). Donen: kapatilan bulgu sayisi."""
+    """Kullanimda olmayan digest'lerin ACIK bulgularini kapatir -- YALNIZ referans toplama basariliysa
+    (`collection_ok`). `ran_on_host` icindeki digest `IMAGE_NOT_RUNNING` ile kapanir. Donen: kapatilan sayi."""
     if not collection_ok:
         return 0
-    keep = set(referenced_digests)
+    keep, ran = set(referenced_digests), set(ran_on_host)
     now = dt.datetime.now(dt.timezone.utc)
     rows = session.execute(select(ImageFinding).where(ImageFinding.lifecycle_status.in_(OPEN_LIKE))).scalars().all()
     closed = 0
     for row in rows:
         if row.image_digest in keep:
             continue
-        session.add(ImageFindingEvent(
-            finding_id=row.id, event_type="RESOLVED", from_status=row.lifecycle_status, to_status=STATUS_RESOLVED, reason=reason,
-        ))
-        row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_RESOLVED, now, reason
+        _close(session, row, REASON_IMAGE_NOT_RUNNING if row.image_digest in ran else REASON_IMAGE_NOT_REFERENCED, now)
         closed += 1
     return closed
 
 
+def resolve_for_removed_host(session: Session, orphaned_digests: Iterable[str]) -> int:
+    """Sunucu admin tarafindan silindi: baska hicbir yerde kullanilmayan imajlarinin bulgulari kapanir."""
+    digests = list(set(orphaned_digests))
+    if not digests:
+        return 0
+    now = dt.datetime.now(dt.timezone.utc)
+    rows = session.execute(select(ImageFinding).where(
+        ImageFinding.lifecycle_status.in_(OPEN_LIKE), ImageFinding.image_digest.in_(digests))).scalars().all()
+    for row in rows:
+        _close(session, row, REASON_HOST_REMOVED, now)
+    return len(rows)
+
+
 def reopen_referenced(session: Session, referenced_digests: Iterable[str]) -> int:
-    """Daha once IMAGE_NOT_REFERENCED ile kapanmis bulgunun digest'i yeniden
-    kullanilmaya baslarsa (ör. tag eski digest'e geri doner) bulgu REOPENED olur."""
+    """Kullanilmadigi icin kapanmis bulgunun digest'i yeniden kullanilmaya baslarsa (or. tag eski digest'e
+    doner, imaj tekrar deploy edilir) bulgu REOPENED olur."""
     keep = set(referenced_digests)
     if not keep:
         return 0
     rows = session.execute(
         select(ImageFinding).where(
             ImageFinding.lifecycle_status == STATUS_RESOLVED,
-            ImageFinding.resolved_reason.in_([REASON_IMAGE_NOT_REFERENCED, REASON_IMAGE_NOT_RUNNING]),
+            ImageFinding.resolved_reason.in_(_UNUSED_REASONS),
             ImageFinding.image_digest.in_(list(keep)),
         )
     ).scalars().all()

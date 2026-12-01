@@ -17,11 +17,14 @@ from starlette.requests import Request
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
+from app.infra_queries import container_assessments, open_counts_by_digest
 from core.config import load_settings
 from core.eol import eol_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.host_schedule import limit_remaining
 from core.host_validation import ENVIRONMENTS, validate_host_input
+from core.image_model import resolve_for_removed_host
+from core.image_usage import digests_in_use
 from core.models import (
     CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
 )
@@ -135,10 +138,7 @@ def server_detail(
     host = _host_or_404(db, host_id)
     scans = db.execute(select(HostScan).where(HostScan.host_id == host_id).order_by(HostScan.id.desc()).limit(15)).scalars().all()
     latest = next((s for s in scans if s.status in ("success", "partial", "inventory")), None)
-    containers = db.execute(
-        select(ImageInstance).where(ImageInstance.host_id == host_id, ImageInstance.running.is_(True))
-        .order_by(ImageInstance.container_name).limit(500)
-    ).scalars().all()
+    containers = container_assessments(db, _settings.host_image_scan_enabled, host_id)[:500]
     eol_state, eol_date = eol_status(host.os_id, host.os_version_id) if host.os_id else (None, None)
     base = select(HostFinding).where(HostFinding.host_id == host_id, HostFinding.lifecycle_status.in_(OPEN))
     show_all = show == "all"
@@ -153,6 +153,7 @@ def server_detail(
         request, "infra_server_detail.html",
         {"host": host, "scans": scans, "latest": latest, "findings": findings, "show_all": show_all, "hidden_count": hidden,
          "kill": kill_switch_state(db), "containers": containers, "eol_state": eol_state, "eol_date": eol_date,
+         "image_counts": open_counts_by_digest(db) if containers else {},
          "dry": _settings.host_dry_inventory, "current_collector": CURRENT_COLLECTOR_VERSION,
          "flash_ok": _NOTICES.get(notice) if notice != "limit" else None,
          "flash_error": _NOTICES["limit"] if notice == "limit" else None},
@@ -222,7 +223,13 @@ def server_delete(host_id: int, db: DbSession = Depends(get_db), user: User = De
     if job_ids:
         db.query(RawCollection).filter(RawCollection.job_id.in_(job_ids)).delete(synchronize_session=False)
         db.query(CollectionJob).filter(CollectionJob.host_id == host_id).delete(synchronize_session=False)
+    used = db.execute(
+        select(ImageInstance.platform_digest, ImageInstance.held_digest).where(ImageInstance.host_id == host_id)
+    ).all()
     db.query(ImageInstance).filter(ImageInstance.host_id == host_id).delete(synchronize_session=False)
+    db.flush()
+    orphaned = {d for row in used for d in row if d} - digests_in_use(db)
+    detail["image_findings_closed"] = resolve_for_removed_host(db, orphaned)
     db.delete(host)
     record_audit(db, user, "host_deleted", "host", str(host_id), detail)
     return RedirectResponse("/infra/servers", status_code=303)

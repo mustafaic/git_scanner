@@ -734,6 +734,10 @@ class Image(Base):
     pull_attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     pulled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A2: envanterin kaynagi ('registry' | 'archive' = elle ice aktarilan docker save arsivi) ve imajin
+    # bir hostta CALISIRKEN gorulup gorulmedigi (kapanis nedeni IMAGE_NOT_RUNNING / IMAGE_NOT_REFERENCED).
+    acquired_via: Mapped[str] = mapped_column(String(10), nullable=False, default="registry", server_default="registry")
+    seen_running_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_matched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_match_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     last_match_db_as_of: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -753,6 +757,7 @@ class RepoImageRef(Base):
         CheckConstraint("status in ('resolved','unresolved')", name="repo_image_refs_status_check"),
         Index("ix_repo_image_refs_repo", "repo_id", "ref", "is_current"),
         Index("ix_repo_image_refs_digest", "digest"),
+        Index("ix_repo_image_refs_platform_digest", "platform_digest"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -769,6 +774,8 @@ class RepoImageRef(Base):
     note: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     digest: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     digest_resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A2: `digest` (etiketin gosterdigi; index olabilir) icindeki platform manifesti = `images` anahtari.
+    platform_digest: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     resolve_error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -1053,6 +1060,11 @@ class ImageInstance(Base):
     size_bytes: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)  # manifest katman toplami (sikistirilmis)
     origin_checked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     running: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    # A2 kapanis korumasi: container imaji degisince onceki digest, yeni imajin kaynagi belirlenene VE
+    # gate'ten gecmis bir envanter degisikligi dogrulayana kadar "kullanimda" sayilir.
+    held_digest: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    import_approved_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)  # arsiv ice aktarma onayi
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

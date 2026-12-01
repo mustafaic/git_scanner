@@ -192,10 +192,10 @@ def test_eol_status(os_id, version, today, expected):
 def test_collector_checksums_match_and_scripts_are_lf_only():
     base = ROOT / "deploy" / "host-collector"
     sums = dict(reversed(line.split(None, 1)) for line in (base / "SHA256SUMS").read_text().splitlines())
-    assert set(sums) == {"secscan-collect", "secscan-docker-list"}
+    assert set(sums) == {"secscan-collect", "secscan-docker-list", "secscan-docker-save"}
     for name, digest in sums.items():
         assert hashlib.sha256((base / name).read_bytes()).hexdigest() == digest, name
-    for name in ("secscan-collect", "secscan-docker-list", "install.sh"):
+    for name in ("secscan-collect", "secscan-docker-list", "secscan-docker-save", "install.sh"):
         assert b"\r" not in (base / name).read_bytes(), name
 
 

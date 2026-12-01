@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.deps import get_db, render_page, require_user
-from app.infra_queries import referenced_by_digest
+from app.infra_queries import referenced_by_digest, running_by_digest
 from core.models import Finding, Host, HostFinding, ImageFinding, Repository, User
 from core.owners import get_owners_map
 
@@ -55,6 +55,7 @@ def blast_radius(
     # V3-2: ayni arama imaj bulgularini da kapsar; her imaj bulgusu, o digest'i kullanan repolara baglanir.
     image_results = []
     image_repo_ids = set()
+    image_host_ids = set()
     if q.strip():
         term = f"%{q.strip()}%"
         img_rows = db.execute(
@@ -64,11 +65,15 @@ def blast_radius(
                 | cast(ImageFinding.aliases, String).ilike(term)
             ).order_by(ImageFinding.lifecycle_status, ImageFinding.image_digest).limit(500)
         ).scalars().all()
-        refs = referenced_by_digest(db, list({f.image_digest for f in img_rows}))
+        digests = list({f.image_digest for f in img_rows})
+        refs = referenced_by_digest(db, digests)
+        running = running_by_digest(db, digests)
         for f in img_rows:
             rs = refs.get(f.image_digest, [])
+            hosts = sorted({(h.id, h.hostname) for _, h in running.get(f.image_digest, [])}, key=lambda x: x[1])
             image_repo_ids |= {r.repo_id for r in rs}
-            image_results.append({"finding": f, "refs": rs})
+            image_host_ids |= {host_id for host_id, _ in hosts}
+            image_results.append({"finding": f, "refs": rs, "hosts": hosts})
     image_repo_names = {
         r.github_repo_id: r.full_name
         for r in db.execute(select(Repository).where(Repository.github_repo_id.in_(list(image_repo_ids)))).scalars()
@@ -89,6 +94,6 @@ def blast_radius(
         {"q": q, "results": results, "affected_repo_count": affected_repo_count, "host_results": host_results,
          "affected_host_count": len({r["finding"].host_id for r in host_results}),
          "image_results": image_results, "image_repo_names": image_repo_names,
-         "image_affected_repo_count": len(image_repo_ids)},
+         "image_affected_repo_count": len(image_repo_ids), "image_affected_host_count": len(image_host_ids)},
         user=user,
     )

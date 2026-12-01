@@ -141,3 +141,10 @@ Telemetri: `trivy --disable-telemetry`; `crane` telemetri göndermez (ağ ölç�
 
 Kuru envanter modunda yeni dış alan adı yoktur; yalnız `IMAGE_REGISTRY_ALLOWLIST`'teki registry'ye manifest
 isteği gider (varsayılan boş). İstek içeriği denetimi (A5) bu ölçümün kapsamında değildir.
+
+## A2: çalışan imajlar (2026-12-01)
+
+Yeni dış alan adı yok. `HOST_IMAGE_SCAN_ENABLED=true` olduğunda orchestrator yalnız `IMAGE_REGISTRY_ALLOWLIST`
+registry'sine manifest ve katman isteği yapar; istekte depo adı ve digest vardır (sunucu/container adı yoktur —
+istek içeriği otomatik denetimi A5). Egress katmanında kurum registry'sinin alan adı (ve varsa ayrı blob
+alan adı) ops listesine eklenmelidir. Egress proxy üzerinden imaj çekimi A2'de yeniden ölçülmedi.

@@ -1,11 +1,13 @@
-"""Imaj CVE boru hatti (V3-2, D3-D5): digest cozumu -> cekim -> envanter -> eslestirme -> lifecycle.
+"""Imaj CVE boru hatti (V3-2 + A2, D1-D6): digest cozumu -> cekim -> envanter -> eslestirme -> lifecycle.
+Iki kaynak: repo referanslari (yaklasik) ve hostta calisan container'lar (kesin; `HOST_IMAGE_SCAN_ENABLED`).
+Anahtar = platform manifest digest'i: ayni imaj bir kez taranir, sonuc kullanan tum repo/host'lara yansir.
 
 Akis (her adim AYRI, kisa transaction'lar halinde `run_image_cycle` icinde):
-  1. resolve_refs   : repo referanslarindaki etiket -> digest (orchestrator, crane, allowlist'li)
+  1. resolve_refs   : repo referanslarindaki etiket -> digest -> platform digest (crane, allowlist'li)
   2. acquire_images : yeni digest'ler icin manifest limit kontrolu + OCI layout cekimi +
                       worker'da Trivy envanteri (imaj icerigi ENVANTERDEN SONRA SILINIR)
   3. match_images   : saklanan envanter + offline Trivy DB (imaji YENIDEN CEKMEDEN) -> bulgular
-  4. reconcile      : kullanilmayan digest'lerin bulgulari (yalniz referans toplama basariliysa) RESOLVED
+  4. reconcile      : kullanimda olmayan (core/image_usage.py) digest'lerin bulgulari RESOLVED
   5. enrich + purge : KEV/EPSS; kullanilmayan imajlarin envanter blob'unu temizle
 
 RESOLVED guvenligi: bulgu yalnizca (envanter okundu + eslestirme basarili + DB taze +
@@ -24,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, select, true
+from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from adapters.trivy_image import (
@@ -34,11 +36,12 @@ from core.image_model import (
     enrich_image_findings, ingest_image_findings, reopen_referenced, resolve_unreferenced,
 )
 from core.db import session_scope
-from core.models import Image, RepoImageRef, Repository, ScanRun
+from core.image_usage import digests_in_use, repo_digest_expr, repo_digests, running_digests
+from core.models import Image, ImageFinding, ImageInstance, RepoImageRef, Repository, ScanRun
 from core.worker_protocol import WorkerJob
 from orchestrator import registry as registry_mod
 from orchestrator.registry import (
-    DEFINITIVE_ERRORS, ERR_INSUFFICIENT_DISK, RegistryError, dir_size_bytes, parse_allowlist,
+    DEFINITIVE_ERRORS, ERR_INSUFFICIENT_DISK, ERR_RATE_LIMITED, RegistryError, dir_size_bytes, parse_allowlist,
 )
 from orchestrator.trivy_db import DbInfo, current_db, db_is_fresh
 from orchestrator.worker_runner import run_worker_job
@@ -50,6 +53,8 @@ FAILED_RETRY_HOURS = 6
 DEFINITIVE_RETRY_HOURS = 24
 ERR_SBOM_FAILED = "sbom_failed"
 ERR_PULL_FAILED = "pull_failed"
+MAX_PULL_SOURCES = 3
+_NO_LIMIT = 1 << 62
 
 
 @dataclass
@@ -71,6 +76,10 @@ class ImageCfg:
     scan_timeout: int = 600
     db_max_age_seconds: int = 72 * 3600
     unreferenced_retention_days: int = 14
+    include_host_images: bool = False  # calisan imajlar da cekilsin mi (HOST_IMAGE_SCAN_ENABLED)
+    import_enabled: bool = False  # HOST_IMAGE_SAVE_ENABLED: onayli `docker save` arsivlerini ice aktar
+    import_dir: Path = Path("/import")
+    import_max_bytes: int = 3 * 1024**3
 
     @classmethod
     def from_settings(cls, s: Any) -> "ImageCfg":
@@ -82,6 +91,8 @@ class ImageCfg:
             max_resolutions=s.image_max_resolutions_per_cycle, max_pulls=s.image_max_pulls_per_cycle,
             pull_timeout=s.image_pull_timeout_seconds, scan_timeout=s.image_scan_timeout_seconds,
             db_max_age_seconds=s.trivy_db_max_age_seconds, unreferenced_retention_days=s.image_unreferenced_sbom_retention_days,
+            include_host_images=s.host_image_scan_enabled, import_enabled=s.host_image_save_enabled,
+            import_dir=Path(s.image_import_dir), import_max_bytes=s.image_save_max_bytes,
         )
 
 
@@ -105,7 +116,8 @@ def resolve_refs(session: Session, cfg: ImageCfg, reg: Any = registry_mod) -> Di
     ).scalars().all()
     by_name: Dict[str, List[RepoImageRef]] = {}
     for r in rows:
-        if r.digest is None or r.digest_resolved_at is None or r.digest_resolved_at < cutoff:
+        stale = r.digest is None or r.digest_resolved_at is None or r.digest_resolved_at < cutoff
+        if stale or (r.platform_digest is None and r.resolve_error is None):
             by_name.setdefault(r.image_name, []).append(r)
     stats = {"names": len(by_name), "resolved": 0, "failed": 0, "deferred": 0}
     for i, (name, refs) in enumerate(by_name.items()):
@@ -114,34 +126,78 @@ def resolve_refs(session: Session, cfg: ImageCfg, reg: Any = registry_mod) -> Di
             break
         try:
             digest = reg.resolve_digest(name, cfg.allowlist, cfg.docker_config_dir)
+            platform = next((r.platform_digest for r in refs if r.digest == digest and r.platform_digest), None)
+            platform_error = None
+            if platform is None:
+                try:
+                    info = reg.check_image_limits(
+                        name, digest, cfg.allowlist, cfg.platform, _NO_LIMIT, _NO_LIMIT, cfg.docker_config_dir)
+                    platform = info.platform_digest or digest
+                except RegistryError as exc:
+                    if exc.code not in DEFINITIVE_ERRORS:
+                        raise  # etiket + platform BIRLIKTE guncellenir; yarim guncelleme bulgu kapatabilirdi
+                    platform_error = f"{exc.code}: {exc.detail}"[:300]
         except RegistryError as exc:
             stats["failed"] += 1
             for r in refs:  # bilinen digest KORUNUR (gecici hata referansi dusurmez)
                 r.resolve_error = exc.code if not exc.detail else f"{exc.code}: {exc.detail}"[:300]
+            if exc.code == ERR_RATE_LIMITED:
+                LOG.warning("Registry hiz siniri: etiket cozumu bu turda durduruldu (%d ad bekliyor)", len(by_name) - i - 1)
+                stats["deferred"] += len(by_name) - i - 1
+                break
             continue
         stats["resolved"] += 1
         now = _now()
         for r in refs:
-            r.digest, r.digest_resolved_at, r.resolve_error = digest, now, None
+            r.digest, r.platform_digest, r.digest_resolved_at, r.resolve_error = digest, platform, now, platform_error
+        if platform and platform != digest:
+            adopt_index_keyed_image(session, digest, platform)
     return stats
+
+
+def adopt_index_keyed_image(session: Session, index_digest: str, platform_digest: str) -> bool:
+    """A2 oncesi index digest'iyle anahtarlanmis imaji (envanter + bulgu gecmisi) platform digest'ine tasir;
+    aksi halde ayni bulgular 'kapandi + yeni' gorunurdu."""
+    session.flush()
+    old = session.get(Image, index_digest)
+    if old is None or session.get(Image, platform_digest) is not None:
+        return False
+    if index_digest in digests_in_use(session):
+        return False  # baska bir kaynak hala eski anahtari kullaniyor
+    copy = {c.name: getattr(old, c.name) for c in Image.__table__.columns if c.name != "digest"}
+    session.add(Image(digest=platform_digest, **copy))
+    session.execute(update(ImageFinding).where(ImageFinding.image_digest == index_digest).values(image_digest=platform_digest))
+    session.delete(old)
+    session.flush()
+    return True
 
 
 # --- 2. cekim + envanter -------------------------------------------------------------
 
 
-def _representative_ref(session: Session, digest: str) -> Optional[str]:
-    name = session.execute(
+def pull_sources(session: Session, cfg: ImageCfg, digest: str) -> List[Tuple[str, str]]:
+    """Digest'in cekilebilecegi (referans, platform) adaylari: once calisan imajin dogrulanmis deposu."""
+    out: Dict[str, str] = {}
+    if cfg.include_host_images:
+        for repo, os_name, arch in session.execute(
+            select(ImageInstance.registry_repo, ImageInstance.os, ImageInstance.arch).where(
+                ImageInstance.platform_digest == digest, ImageInstance.running.is_(True), ImageInstance.registry_repo.is_not(None)
+            ).order_by(ImageInstance.id)
+        ).all():
+            out.setdefault(repo, f"{os_name or 'linux'}/{arch or 'amd64'}")
+    for name in session.execute(
         select(RepoImageRef.image_name).where(
-            RepoImageRef.digest == digest, RepoImageRef.is_current.is_(True), RepoImageRef.image_name.is_not(None)
-        ).order_by(RepoImageRef.id).limit(1)
-    ).scalar_one_or_none()
-    return name
+            repo_digest_expr() == digest, RepoImageRef.is_current.is_(True), RepoImageRef.image_name.is_not(None)
+        ).order_by(RepoImageRef.id)
+    ).scalars().all():
+        out.setdefault(name, cfg.platform)
+    return list(out.items())[:MAX_PULL_SOURCES]
 
 
-def referenced_digests(session: Session) -> List[str]:
-    return list(session.execute(
-        select(RepoImageRef.digest).where(RepoImageRef.is_current.is_(True), RepoImageRef.digest.is_not(None)).distinct()
-    ).scalars().all())
+def acquisition_targets(session: Session, cfg: ImageCfg) -> List[str]:
+    """Cekilecek digest'ler: once hostta CALISANLAR, sonra yalniz repo referanslari."""
+    ordered = list(running_digests(session)) if cfg.include_host_images else []
+    return list(dict.fromkeys(ordered + repo_digests(session)))
 
 
 def _mark_not_assessed(img: Image, reason: str, detail: str = "") -> None:
@@ -170,7 +226,7 @@ def _due_for_attempt(img: Image, now: dt.datetime) -> bool:
 
 
 def acquire_image(session: Session, cfg: ImageCfg, digest: str, reg: Any = registry_mod, run_job: Any = run_worker_job) -> str:
-    """Donen: sonuc etiketi ('ready'|'not_assessed'|'failed'|'deferred'|'skipped')."""
+    """Donen: sonuc etiketi ('ready'|'not_assessed'|'failed'|'deferred'|'skipped'|'rate_limited')."""
     img = session.get(Image, digest)
     now = _now()
     if img is None:
@@ -179,8 +235,8 @@ def acquire_image(session: Session, cfg: ImageCfg, digest: str, reg: Any = regis
         session.flush()
     if not _due_for_attempt(img, now):
         return "skipped"
-    repo_ref = _representative_ref(session, digest)
-    if repo_ref is None:
+    sources = pull_sources(session, cfg, digest)
+    if not sources:
         return "skipped"
     cfg.store_dir.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(cfg.store_dir).free < cfg.min_free_bytes:
@@ -189,9 +245,17 @@ def acquire_image(session: Session, cfg: ImageCfg, digest: str, reg: Any = regis
 
     dest = cfg.store_dir / _hex(digest)
     try:
-        info = reg.check_image_limits(repo_ref, digest, cfg.allowlist, cfg.platform, cfg.max_bytes, cfg.max_layers, cfg.docker_config_dir)
-        img.size_bytes = info.total_bytes
-        reg.pull_oci_layout(repo_ref, digest, dest, cfg.allowlist, cfg.platform, cfg.docker_config_dir, cfg.pull_timeout)
+        for index, (repo_ref, platform) in enumerate(sources):
+            try:
+                info = reg.check_image_limits(
+                    repo_ref, digest, cfg.allowlist, platform, cfg.max_bytes, cfg.max_layers, cfg.docker_config_dir)
+                img.size_bytes = info.total_bytes
+                reg.pull_oci_layout(repo_ref, digest, dest, cfg.allowlist, platform, cfg.docker_config_dir, cfg.pull_timeout)
+                break
+            except RegistryError as exc:
+                # Ayni digest baska bir depoda da olabilir (ayna): kalici hatada siradaki aday denenir.
+                if exc.code not in DEFINITIVE_ERRORS or index == len(sources) - 1:
+                    raise
         if dir_size_bytes(dest) > int(cfg.max_bytes * 1.1):
             raise RegistryError(registry_mod.ERR_TOO_LARGE, "pulled_dir_exceeds_limit")
         result = run_job(
@@ -199,6 +263,9 @@ def acquire_image(session: Session, cfg: ImageCfg, digest: str, reg: Any = regis
             None, cfg.scan_timeout + 30,
         )
     except RegistryError as exc:
+        if exc.code == ERR_RATE_LIMITED:
+            img.last_error = f"{exc.code}: {exc.detail}"[:300]
+            return ERR_RATE_LIMITED
         if exc.code in DEFINITIVE_ERRORS:
             _mark_not_assessed(img, exc.code, exc.detail)
             return "not_assessed"
@@ -214,16 +281,21 @@ def acquire_image(session: Session, cfg: ImageCfg, digest: str, reg: Any = regis
         _mark_failed(img, f"{ERR_SBOM_FAILED}: exit={result.exit_code} {result.stderr_tail[-150:]}")
         return "failed"
     try:
-        clean = sanitize_cyclonedx(result.stdout)
+        store_inventory(img, result.stdout, "registry")
     except ValueError as exc:
         _mark_failed(img, f"{ERR_SBOM_FAILED}: {exc}")
         return "failed"
+    return "ready"
+
+
+def store_inventory(img: Image, raw_sbom: bytes, acquired_via: str) -> None:
+    """Worker'in urettigi CycloneDX'i temizleyip imaj satirina yazar (gecersizse ValueError)."""
+    clean = sanitize_cyclonedx(raw_sbom)
     img.sbom_gz = gzip.compress(clean)
     img.sbom_sha256 = hashlib.sha256(clean).hexdigest()
     img.component_count = count_sbom_components(clean)
     img.status, img.not_assessed_reason, img.last_error, img.pull_attempts = "ready", None, None, 0
-    img.pulled_at = now
-    return "ready"
+    img.acquired_via, img.pulled_at = acquired_via, _now()
 
 
 # --- 3. eslestirme -------------------------------------------------------------------
@@ -290,7 +362,7 @@ def match_image(session: Session, cfg: ImageCfg, img: Image, db: DbInfo, run_job
 
 def images_needing_match(session: Session, db: DbInfo, interval_hours: float = 6) -> List[Image]:
     cutoff = _now() - dt.timedelta(hours=interval_hours)
-    digests = referenced_digests(session)
+    digests = sorted(digests_in_use(session))
     if not digests:
         return []
     imgs = session.execute(select(Image).where(Image.digest.in_(digests), Image.status == "ready")).scalars().all()
@@ -304,13 +376,22 @@ def images_needing_match(session: Session, db: DbInfo, interval_hours: float = 6
 
 
 def reconcile(session: Session, cfg: ImageCfg) -> Dict[str, int]:
-    refd = referenced_digests(session)
+    # Iki kaynak da koruyucudur (indirilemeyen dosya / guvenilmeyen envanter onceki referansi korur),
+    # bu yuzden "kullanimda degil" bilgisi kapatmak icin yeterlidir.
+    running = running_digests(session)
+    if running:
+        session.execute(update(Image).where(Image.digest.in_(running), Image.seen_running_at.is_(None)).values(seen_running_at=_now()))
+    refd = sorted(digests_in_use(session))
+    ran = session.execute(select(Image.digest).where(Image.seen_running_at.is_not(None))).scalars().all()
     reopened = reopen_referenced(session, refd)
-    closed = resolve_unreferenced(session, refd, collection_ok=True)
+    closed = resolve_unreferenced(session, refd, collection_ok=True, ran_on_host=ran)
     cutoff = _now() - dt.timedelta(days=cfg.unreferenced_retention_days)
     purged = 0
     stale = session.execute(
-        select(Image).where(Image.sbom_gz.is_not(None), Image.digest.not_in(refd) if refd else true(), Image.updated_at < cutoff)
+        select(Image).where(
+            Image.sbom_gz.is_not(None), Image.digest.not_in(refd) if refd else true(), Image.updated_at < cutoff,
+            # arsivden ice aktarilan envanter yeniden CEKILEMEZ: bir hostta gorulduyse saklanir
+            or_(Image.acquired_via != "archive", Image.seen_running_at.is_(None)))
     ).scalars().all()
     for img in stale:
         img.sbom_gz, img.status = None, "pending"  # tekrar kullanilirsa yeniden cekilir
@@ -361,8 +442,12 @@ def run_image_cycle(
     with session_scope() as session:
         summary["backfill_enqueued"] = enqueue_image_ref_syncs(session)
         summary["resolve"] = resolve_refs(session, cfg, reg)
+    if cfg.import_enabled:
+        from orchestrator.image_import import process_imports
+
+        summary["imports"] = process_imports(cfg, run_job)
     with session_scope() as session:
-        digests = referenced_digests(session)
+        digests = acquisition_targets(session, cfg)
     acquired = {"ready": 0, "not_assessed": 0, "failed": 0, "deferred": 0, "skipped": 0}
     attempts = 0
     for digest in digests:
@@ -371,6 +456,9 @@ def run_image_cycle(
         with session_scope() as session:
             outcome = acquire_image(session, cfg, digest, reg, run_job)
         acquired[outcome] = acquired.get(outcome, 0) + 1
+        if outcome == ERR_RATE_LIMITED:
+            LOG.warning("Registry hiz siniri: bu turda baska imaj cekilmeyecek")
+            break
         if outcome in ("ready", "not_assessed", "failed"):
             attempts += 1
     summary["acquire"] = acquired

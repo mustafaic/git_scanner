@@ -5,7 +5,8 @@ GRANT'lari tasimadigi icin geri yuklemeden sonra provision araci tekrar calistir
 Rolun yapabildikleri (baska HICBIR SEY):
   * collection_jobs: SELECT; yalniz status/claimed_at/finished_at/error kolonlarinda UPDATE
   * raw_collections: INSERT (okuyamaz, degistiremez)
-  * uc SECURITY DEFINER fonksiyonu: kill-switch okuma, kendi job'una bagli audit kaydi, heartbeat
+  * dort SECURITY DEFINER fonksiyonu: kill-switch okuma, kendi job'una bagli audit kaydi, heartbeat,
+    elle calistirilan imaj arsivi alma (A2) icin audit kaydi
 """
 
 from __future__ import annotations
@@ -60,6 +61,24 @@ END
 $fn$
 """
 
+# A2: `docker save` arsivi elle alinir (job yok); eylem adlari sabit, hedef yalniz IP metni.
+_SAVE_AUDIT_FN = """
+CREATE OR REPLACE FUNCTION executor_save_audit(p_action text, p_ip text, p_detail jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $fn$
+BEGIN
+  IF p_action NOT IN ('host_image_save_start', 'host_image_save_result') THEN
+    RAISE EXCEPTION 'executor_save_audit: action not allowed';
+  END IF;
+  IF p_detail IS NULL OR jsonb_typeof(p_detail) <> 'object' OR octet_length(p_detail::text) > 2000
+     OR p_ip IS NULL OR octet_length(p_ip) > 64 THEN
+    RAISE EXCEPTION 'executor_save_audit: invalid input';
+  END IF;
+  INSERT INTO public.audit_log (actor_user_id, actor_username, action, target_type, target_id, detail)
+  VALUES (NULL, 'executor', p_action, 'host_ip', p_ip, p_detail);
+END
+$fn$
+"""
+
 _HEARTBEAT_FN = """
 CREATE OR REPLACE FUNCTION executor_heartbeat(p_detail jsonb) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $fn$
@@ -69,11 +88,14 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $fn$
 $fn$
 """
 
-_FUNCTIONS = ("executor_kill_switch()", "executor_audit(bigint, text, jsonb)", "executor_heartbeat(jsonb)")
+_FUNCTIONS = (
+    "executor_kill_switch()", "executor_audit(bigint, text, jsonb)", "executor_heartbeat(jsonb)",
+    "executor_save_audit(text, text, jsonb)",
+)
 
 
 def apply_statements() -> List[str]:
-    stmts = [CREATE_ROLE, _KILL_SWITCH_FN, _AUDIT_FN, _HEARTBEAT_FN]
+    stmts = [CREATE_ROLE, _KILL_SWITCH_FN, _AUDIT_FN, _HEARTBEAT_FN, _SAVE_AUDIT_FN]
     stmts += [
         f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {ROLE}",
         f"GRANT USAGE ON SCHEMA public TO {ROLE}",

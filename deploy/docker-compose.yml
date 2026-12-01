@@ -129,6 +129,8 @@ services:
       ADVISORY_MAX_AGE_SECONDS: ${ADVISORY_MAX_AGE_SECONDS:-172800}
       # V3-2 imaj CVE taramasi (VARSAYILAN KAPALI). Bkz. docs/RUNBOOK.md 12.
       IMAGE_SCAN_ENABLED: ${IMAGE_SCAN_ENABLED:-false}
+      # A2: sunucularda CALISAN imajlar da cekilip taransin (VARSAYILAN KAPALI).
+      HOST_IMAGE_SCAN_ENABLED: ${HOST_IMAGE_SCAN_ENABLED:-false}
       # BOS = hicbir registry'ye baglanilmaz. Kurum ici registry alan adini ops yazar.
       IMAGE_REGISTRY_ALLOWLIST: ${IMAGE_REGISTRY_ALLOWLIST:-}
       IMAGE_REGISTRY_DOCKER_CONFIG_DIR: ${IMAGE_REGISTRY_DOCKER_CONFIG_DIR:-}
@@ -284,6 +286,7 @@ services:
       # Sunucu sayfalari: mod rozeti ve gunluk toplama limiti mesaji (orchestrator ile AYNI degerler).
       HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
       HOST_DRY_INVENTORY: ${HOST_DRY_INVENTORY:-true}
+      HOST_IMAGE_SCAN_ENABLED: ${HOST_IMAGE_SCAN_ENABLED:-false}
       HOST_MIN_COLLECT_INTERVAL_HOURS: ${HOST_MIN_COLLECT_INTERVAL_HOURS:-24}
     volumes:
       - ./secrets:/run/secrets:ro

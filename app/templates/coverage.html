@@ -185,8 +185,8 @@
 
 <div class="card" id="image-coverage">
   <h3>İmaj kapsamı</h3>
-  <p class="hint">Dockerfile/compose'tan toplanan imaj referansları. Bulgu üretmeyen ama "bir şey kaçmasın" hedefinin kaçabileceği yerler.</p>
-  {% if not img.enabled_seen and not img.image_count and not img.unresolved %}
+  <p class="hint">Sunucuda çalışan imajlar ve Dockerfile/compose referansları. Bulgu üretmeyen ama "bir şey kaçmasın" hedefinin kaçabileceği yerler.</p>
+  {% if not img.enabled_seen and not img.image_count and not img.unresolved and not img.containers_total %}
   <p>İmaj taraması kapalı ya da henüz çalışmadı.</p>
   {% else %}
   <h4>UNRESOLVED_REF — çözülemeyen ARG/değişken — {{ img.unresolved | length }}</h4>
@@ -196,6 +196,11 @@
   <h4>Registry'den çözülemeyen / erişilemeyen referanslar — {{ img.unreachable | length }}</h4>
   <ul class="hint">
     {% for r in img.unreachable[:20] %}<li>{{ img.repo_names.get(r.repo_id, r.repo_id) }}: <code>{{ r.image_name }}</code> — {{ r.resolve_error | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
+  </ul>
+  <h4>Değerlendirilemeyen çalışan container'lar (NOT_ASSESSED) — {{ img.containers_not_assessed | length }} / {{ img.containers_total }}</h4>
+  <ul class="hint">
+    {% for c in img.containers_not_assessed[:50] %}<li><a href="/infra/servers/{{ c.host.id }}">{{ c.host.hostname }}</a> / <code>{{ c.inst.container_name }}</code> (<code>{{ c.inst.image_ref }}</code>) — <code>{{ c.reason }}</code> {{ c.reason | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
+    {% if img.containers_not_assessed | length > 50 %}<li>… {{ img.containers_not_assessed | length - 50 }} kayıt daha.</li>{% endif %}
   </ul>
   <h4>NOT_ASSESSED imajlar — {{ img.not_assessed | length }}</h4>
   <ul class="hint">

@@ -359,3 +359,18 @@ Kalan risk: Docker host'u ele geçiren saldırgan için ağ ayrımları geçerli
 geçirilirse anahtarların eriştiği hostlarda envanter okunabilir (shell yok); `app`/`orchestrator` ana DB
 kullanıcısıyla çalışır ve `hosts` kaydını/izinli job içeriğini değiştirebilir (pinli host anahtarı ve
 ssh-gate listesi hedefi sınırlar).
+
+## A2: çalışan imaj hattı ve isteğe bağlı imaj arşivi (2026-12-01)
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| Host → imaj çekimi | Ele geçirilmiş host registry/digest dayatır (SSRF, ad sızıntısı, kaynak tüketimi) | Yalnız allowlist'li registry; manifest çalışan imaj kimliğiyle eşleşmeli; boyut/katman limiti; tur başına çekim sınırı; bayrak varsayılan kapalı | `test_unverified_or_local_images_are_never_pulled`, E2E |
+| Kapanış mantığı | Zehirli/eksik envanterle bulguları kapattırma | Yalnız tam + gate'li envanter container durdurur; imaj değişiminde `held_digest`; doğrulama hatasında kimlik korunur; aynı imaj ID'sinde kimlik ağsız kopyalanır | `test_failed_or_untrusted_inventory_never_closes`, `test_old_digest_is_held_*`, E2E |
+| Kalan risk | Ele geçirilmiş host **şemaya uygun** sahte container listesi döndürürse o imajlar kapanır (bütünlük aracı değil) | Paket sayısı gate'i; kapanış olayı ve nedeni kayıtlı, geri gelince REOPENED | LIMITATIONS |
+| Imaj meta verisi (container adı, referans) | XSS | Autoescape; ayrıştırıcı alan regex'leri | `test_pages_separate_exact_and_approximate_sources_*` |
+| Kötü niyetli katmanlar | Traversal/symlink ile worker'dan kaçış | Analiz ağsız, salt-okunur, yetkisiz worker'da; orchestrator açmaz | E2E A2-4 |
+| `secscan-docker-save` (root) | Argüman/girdi enjeksiyonu, keyfi imaj/dosya okuma, yük | Varsayılan kurulmaz; ayrı anahtar + forced command; sudoers argümansız; `env -i`; 72 bayt sınırlı stdin, hex doğrulama; yalnız çalışan imaj; boyut + süre sınırı; `image save` dışında komut yok | E2E A2-6, A2-8 |
+| `executor.image_save` | Disk doldurma, yarım dosya, sahte çıktı | Elle çalışır + global bayrak + kill-switch; akışlı limit; `.part` + atomik taşıma; tar imzası; başlangıç/sonuç audit (rol yalnız iki eylem yazabilir) | `test_fetch_*`, `test_restricted_role_*` |
+| `image_import` volume | Executor ele geçirilirse orchestrator'a dosya sokma (yeni paylaşım) | Yalnız overlay ile var; arşiv açılmaz (extract yok); yol/tür/boyut/tekrar denetimi, imaj ID hash zinciri; yalnız admin onaylı kayıt işlenir; işlenen dosya silinir | `test_hostile_members_are_rejected`, `test_other_invalid_archives` |
+| `import_image_archive` | Yetkisiz onay | Konteyner içi CLI; aktif admin adı, çalışan container, audit. Not: CLI'ye erişen kişi admin adını beyan eder (parola sorulmaz) | `test_approval_is_refused` |
+| Hata sınıflama (düzeltildi) | Digest/port içindeki `404`/`401` rakamları kalıcı hata sayılıp imaj NOT_ASSESSED oluyordu | Durum kodu ayrı sözcük olarak aranır | `test_registry_error_classification` |

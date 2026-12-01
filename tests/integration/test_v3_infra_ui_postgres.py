@@ -170,7 +170,7 @@ def test_blast_radius_includes_images_and_their_repos(engine):
     _seed(engine)
     r = _client(engine).get("/blast-radius?q=CVE-2099-0002")
     assert r.status_code == 200 and "Docker imajları" in r.text and D1[:19] in r.text and "acme/web" in r.text
-    assert "1</strong> repo, etkilenen imajlar" in r.text
+    assert "1</strong> repo bu imajlara referans veriyor" in r.text
 
 
 def test_blast_radius_without_query_still_renders(engine):

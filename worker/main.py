@@ -71,6 +71,20 @@ def process_one_job(
         write_result(staging_dir, exit_code=result.exit_code, stdout=result.report_json or b"", stderr=result.stderr)
         return
 
+    if job.job_kind == "trivy_archive_sbom":
+        # A2: elle ice aktarilan `docker save` arsivi (orchestrator dogruladi); ayni envanter komutu.
+        if not job.image_dir or not _IMAGE_DIR_RE.match(job.image_dir):
+            write_result(staging_dir, exit_code=-8, stdout=b"", stderr=b"invalid image_dir")
+            return
+        archive = Path(image_store_dir) / f"{job.image_dir}.tar"
+        if not archive.is_file():
+            write_result(staging_dir, exit_code=-5, stdout=b"", stderr=b"image archive missing")
+            return
+        result = run_image_sbom(trivy_binary_path, str(archive), TRIVY_CACHE_DIR, timeout_seconds=IMAGE_SCAN_TIMEOUT_SECONDS)
+        LOG.info("Is tamamlandi: job_id=%s trivy_archive_sbom exit_code=%s", job.job_id, result.exit_code)
+        write_result(staging_dir, exit_code=result.exit_code, stdout=result.stdout, stderr=result.stderr)
+        return
+
     if job.job_kind == "trivy_image_sbom":
         # V3-2 D4: imaj ENVANTERI (zafiyet DB'si yok, secret/misconfig yok). Imaj dizini
         # salt-okunur volume'dan, adi katı dogrulanir (path traversal yok).

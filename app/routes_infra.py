@@ -12,11 +12,16 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.deps import get_db, render_page, require_user, templates
-from app.infra_queries import DIGEST_RE, OPEN_STATUSES, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest
+from app.infra_queries import (
+    DIGEST_RE, OPEN_STATUSES, host_counts, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest,
+    running_by_digest,
+)
+from core.config import load_settings
 from core.models import Image, ImageFinding, ImageFindingEvent, User
 from core.view_policy import image_default_view_clause
 
 router = APIRouter()
+_settings = load_settings()
 
 _REASON_LABELS = {
     "registry_not_allowed": "Registry izinli listede değil (ops IMAGE_REGISTRY_ALLOWLIST'e ekler)",
@@ -34,6 +39,23 @@ _REASON_LABELS = {
     "empty_or_multiline_value": "Değer boş/çok satırlı",
     "via_default_arg": "ARG varsayılanıyla çözüldü (build-arg gerçek değeri değiştirebilir)",
     "local_build": "LOCAL_BUILD: compose servisi imajı kendisi üretiyor (build:), registry'ye sorulmaz",
+    "rate_limited": "Registry hız sınırı (sonraki turda denenecek)",
+    "LOCAL_BUILD": "LOCAL_BUILD: imaj sunucuda üretilmiş, registry'de karşılığı yok",
+    "REGISTRY_NOT_ALLOWED": "Registry izinli listede değil (hiç bağlanılmadı)",
+    "REGISTRY_NOT_FOUND": "Registry'de bulunamadı",
+    "REGISTRY_UNVERIFIED": "Registry manifesti çalışan imajla eşleşmedi / okunamadı",
+    "PENDING_VERIFICATION": "Registry doğrulaması bekliyor",
+    "NO_IMAGE_INFO": "Sunucuda imaj bilgisi okunamadı",
+    "PENDING_SCAN": "Tarama bekliyor",
+    "SCAN_FAILED": "Tarama başarısız (tekrar denenecek)",
+    "HOST_IMAGE_SCAN_DISABLED": "Çalışan imaj taraması kapalı (HOST_IMAGE_SCAN_ENABLED)",
+    "TOO_LARGE": "Boyut limitini aşıyor",
+    "TOO_MANY_LAYERS": "Katman sayısı limiti aşıyor",
+    "PULL_FAILED": "Tekrarlanan çekim hatası",
+    "UNAUTHORIZED": "Registry yetkisi yok",
+    "NOT_FOUND": "Registry'de bulunamadı",
+    "PLATFORM_NOT_FOUND": "İstenen platform imajda yok",
+    "BAD_MANIFEST": "Manifest geçersiz",
 }
 
 
@@ -53,7 +75,7 @@ _FINDING_STATUSES = ["OPEN", "IN_PROGRESS", "REOPENED", "RESOLVED", "FALSE_POSIT
 
 @router.get("/infra")
 def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    cov = image_coverage(db)
+    cov = image_coverage(db, _settings.host_image_scan_enabled)
     totals = db.execute(
         select(
             func.count(), func.count().filter(image_default_view_clause()), func.count().filter(ImageFinding.kev.is_(True)),
@@ -78,7 +100,8 @@ def infra_images(request: Request, db: DbSession = Depends(get_db), user: User =
     cov = image_coverage(db)
     return render_page(
         request, "infra_images.html",
-        {"images": images, "refs": refs, "counts": counts, "repo_names": cov["repo_names"]},
+        {"images": images, "refs": refs, "counts": counts, "repo_names": cov["repo_names"],
+         "running": host_counts(running_by_digest(db, digests))},
         user=user,
     )
 
@@ -104,6 +127,7 @@ def infra_image_detail(request: Request, digest: str, show: str = "", db: DbSess
     return render_page(
         request, "infra_image_detail.html",
         {"image": image, "refs": refs, "findings": findings, "repo_names": cov["repo_names"], "show_all": show_all,
+         "running": running_by_digest(db, [digest]).get(digest, []),
          "hidden_count": hidden, "counts": open_counts_by_digest(db).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0})},
         user=user,
     )
@@ -127,11 +151,13 @@ def infra_findings(
     findings = db.execute(
         query.order_by(ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.first_seen_at.desc()).limit(500)
     ).scalars().all()
-    refs = referenced_by_digest(db, list({f.image_digest for f in findings}))
+    digests = list({f.image_digest for f in findings})
+    refs = referenced_by_digest(db, digests)
     cov = image_coverage(db)
     return render_page(
         request, "infra_findings.html",
         {"findings": findings, "refs": refs, "repo_names": cov["repo_names"], "status_filter": status,
+         "running": running_by_digest(db, digests),
          "statuses": _FINDING_STATUSES, "show_all": show_all, "hidden_count": hidden},
         user=user,
     )
@@ -149,6 +175,7 @@ def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depe
     cov = image_coverage(db)
     return render_page(
         request, "infra_finding_detail.html",
-        {"finding": finding, "events": events, "refs": refs, "repo_names": cov["repo_names"]},
+        {"finding": finding, "events": events, "refs": refs, "repo_names": cov["repo_names"],
+         "running": running_by_digest(db, [finding.image_digest]).get(finding.image_digest, [])},
         user=user,
     )

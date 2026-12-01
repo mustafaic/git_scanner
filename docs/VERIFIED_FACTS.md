@@ -185,3 +185,22 @@ SSH hedefleri konteyner (Debian 12 + docker.io 20.10.24; UBI 9), TLS'li yerel `r
 | A1-13 | Debian/Ubuntu destek sonu verisi `distro-info-data`; RHEL 8/9/10 Red Hat lifecycle API; RHEL 6/7 emeklilik tarihleri 2020-11-30 / 2024-06-30 | DOKÜMAN | salsa.debian.org/debian/distro-info-data ; access.redhat.com/product-life-cycles/api/v1/products ; RHBA-2020:5274 ; RHBA-2024:4113 |
 | A1-14 | Migration 0013 downgrade→upgrade; downgrade rolü kaldırıyor; `alembic check` farkı yalnız 0013 öncesinden kalan indekslerde | AMPİRİK | |
 | A1-15 | Proxy imajı `ubuntu/squid@sha256:6a097f68…e029` (Squid 6.13) non-root, read-only, cap_drop ALL ile çalışıyor | AMPİRİK | |
+
+## A2 doğrulamaları — 2026-12-01
+
+Ortam: izole compose projesi; TLS'li `registry:2`; hedef = ayrıcalıklı Debian 12 konteyneri (docker.io, classic
+store) + sshd + toplayıcı; gerçek executor/ssh-gate, crane 0.22.1, ağsız worker'da Trivy 0.76.2 (DB UpdatedAt
+2026-11-30). **Gerçek sunucu değil.**
+
+| # | Bulgu | Yöntem | Kaynak |
+|---|---|---|---|
+| A2-1 | Çok mimarili repo etiketi (index) ile sunucuda çalışan tek platform imajı aynı platform digest'ine çözüldü: tek `images` satırı, tek çekim | AMPİRİK | |
+| A2-2 | `debian:11-slim` çalışan imajı: 96 bileşen, 417 bulgu (A0 spike ile aynı sayı) | AMPİRİK | |
+| A2-3 | SSH kapalıyken yeniden deploy → hiçbir kapanış; registry kapalıyken → `pending`, eski digest korundu; registry dönünce 417 `IMAGE_NOT_RUNNING`; geri alma → 417 `REOPENED` | AMPİRİK | |
+| A2-4 | Katmanında `../` ve mutlak yollu üyeler, `/etc/passwd` ve `/proc` symlink'leri, XSS'li `package.json` olan imaj (registry'den, repo referansıyla): tarama başarılı, `lodash 4.17.4` için 9 bulgu, worker `/tmp`'de dosya oluşmadı (rootfs salt-okunur, ağ yok) | AMPİRİK | |
+| A2-5 | `crane`: olmayan digest/depo → `not_found`; kapalı port → `transient`; arm64 tek platform manifesti `--platform linux/arm64` ile çekildi | AMPİRİK | |
+| A2-6 | `docker save`: çalışmayan/olmayan imaj reddedildi; stdin'e geçersiz/enjeksiyonlu/100 KB girdi `invalid_image_id`; istenen uzak komut çalışmadı; toplama anahtarıyla çıktı `not_an_archive`; geçerli yerel imaj alındı, admin onayı + içe aktarma, `/import` boş kaldı, audit tam | AMPİRİK | |
+| A2-7 | Docker 29.10.1 (containerd store) `docker save`: `blobs/`, `index.json`, `manifest.json`; imaj ID doğrulaması kabul, yanlış ID ret; ağsız Trivy `--input` 15 bileşen | AMPİRİK | |
+| A2-8 | `install.sh --with-image-save` (Debian 12): aynı anahtar ve eksik bayrak reddi; sudo yalnız argümansız wrapper; bayraksız yeniden kurulum wrapper+sudoers'ı kaldırdı; `--uninstall` sonrası `/etc`, `/usr/local`, `/var/lib` farkı yok | AMPİRİK | |
+| A2-9 | Migration 0014 downgrade→upgrade; `alembic check` farkı yalnız eski indekslerde | AMPİRİK | |
+| A2-10 | Toplama/kaydetme oturumları sonrası hedef konteynerde (init'siz) `secscanner`'a ait ölü (zombi) `sshd` kayıtları kaldı; toplayıcı kaynaklı yeni dosya görülmedi (`/var/lib/docker`, `/var/log`, `/run` hariç tarandı) | AMPİRİK | |
