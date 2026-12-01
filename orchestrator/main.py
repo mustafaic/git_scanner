@@ -48,8 +48,11 @@ from core.notifications import (
     SmtpSettings,
     TeamsSettings,
     build_daily_digest_summary,
+    parse_domains,
     record_and_maybe_send,
     record_and_maybe_send_teams,
+    smtp_from_config,
+    split_recipients,
 )
 from core.settings_store import NOTIFICATIONS_KEY, TEAMS_KEY, get_setting
 from orchestrator.canary import record_canary_result, run_canary
@@ -138,15 +141,18 @@ def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Li
     Ikisi de yoksa (varsayilan) bildirim gonderimi TAMAMEN devre disi --
     core.notifications.record_and_maybe_send zaten None/bos ile no-op."""
     notif = get_setting(session, NOTIFICATIONS_KEY, default={}) or {}
-    if not notif.get("email_enabled") or not settings.smtp_host or not settings.smtp_from_address:
+    if not notif.get("email_enabled"):
         return None, []
-    recipients = [r for r in notif.get("recipients", []) if r]
+    smtp_settings = smtp_from_config(settings)
+    if smtp_settings is None:
+        return None, []
+    recipients, rejected = split_recipients(
+        [r for r in notif.get("recipients", []) if r], parse_domains(settings.smtp_allowed_recipient_domains))
+    if rejected:
+        LOG.warning(
+            "%d e-posta alicisi SMTP_ALLOWED_RECIPIENT_DOMAINS disinda: gonderilmeyecek", len(rejected))
     if not recipients:
         return None, []
-    smtp_settings = SmtpSettings(
-        host=settings.smtp_host, port=settings.smtp_port, use_tls=settings.smtp_use_tls,
-        from_address=settings.smtp_from_address, username=settings.smtp_username, password=settings.smtp_password,
-    )
     return smtp_settings, recipients
 
 

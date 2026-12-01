@@ -20,7 +20,7 @@ from app.deps import get_db, render_page, require_admin
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.config import load_settings
 from core.models import User
-from core.notifications import send_teams_message
+from core.notifications import parse_domains, send_teams_message, split_recipients
 from core.settings_store import (
     DEFAULT_NOTIFICATIONS,
     DEFAULT_TEAMS,
@@ -104,6 +104,7 @@ def _settings_context(db: DbSession) -> dict:
         "default_sla_days": DEFAULT_SLA_DAYS,
         "teams": {**teams, "webhook_configured": bool(teams.get("webhook_url_encrypted"))},
         "teams_crypto_ready": _settings.teams_encryption_key_path is not None,
+        "mail_domains": parse_domains(_settings.smtp_allowed_recipient_domains),
     }
 
 
@@ -151,6 +152,16 @@ def update_notifications(
     _csrf: None = Depends(require_csrf),
 ):
     recipient_list = [r.strip() for r in recipients.replace("\n", ",").split(",") if r.strip()]
+    domains = parse_domains(_settings.smtp_allowed_recipient_domains)
+    if domains:
+        rejected = split_recipients(recipient_list, domains)[1]
+        if rejected:
+            return render_page(
+                request, "settings.html",
+                {**_settings_context(db), "error": "İzinli alan adı dışında ya da geçersiz alıcı: "
+                 f"{', '.join(rejected[:5])}. İzinli: {', '.join(domains)}"},
+                user=user, status_code=400,
+            )
     value = {"email_enabled": email_enabled, "recipients": recipient_list}
     set_setting(db, NOTIFICATIONS_KEY, value, updated_by_user_id=user.id)
     record_audit(db, user, "settings_notifications_updated", "settings", NOTIFICATIONS_KEY, {"email_enabled": email_enabled, "recipient_count": len(recipient_list)})

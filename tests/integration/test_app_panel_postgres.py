@@ -712,6 +712,22 @@ def test_update_sla_settings_rejects_non_positive_values(client, engine):
     assert resp.status_code == 400
 
 
+def test_notification_recipients_outside_allowed_domains_are_rejected(client, engine, monkeypatch):
+    import app.routes_settings as routes_settings
+
+    monkeypatch.setattr(routes_settings._settings, "smtp_allowed_recipient_domains", "corp.example")
+    _make_admin(engine)
+    _login(client, "admin", ADMIN_PASSWORD)
+    csrf = _csrf_token(client)
+    response = client.post(
+        "/settings/notifications",
+        data={"email_enabled": "true", "recipients": "a@corp.example, b@gmail.com", "csrf_token": csrf})
+    assert response.status_code == 400 and "b@gmail.com" in response.text
+    ok = client.post(
+        "/settings/notifications", data={"email_enabled": "true", "recipients": "a@corp.example", "csrf_token": csrf})
+    assert ok.status_code == 200
+
+
 def test_update_notification_settings_persists_recipients_and_is_audited(client, engine):
     _make_admin(engine)
     _login(client, "admin", ADMIN_PASSWORD)

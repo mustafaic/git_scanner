@@ -21,7 +21,7 @@ Veritabanları: Trivy DB 2026-12-01 13:06 UTC, Grype DB 2026-12-01 06:28 UTC.
 | 1 | `sudo-rs` `requiretty` ayarını tanımıyor: kurulum sudoers adımında duruyor ve hostta yarım kurulum bırakıyordu | Düzeltildi: doğrulama değişiklikten önce, gerekirse ayarsız satır |
 | 2 | Oturum açılışı (`pam_motd`, masaüstü kullanıcı servisleri) tarama hesabının ev dizinine dosya yazıyordu ("hostta yeni dosya kalmaz" ölçütü sağlanmıyordu) | Düzeltildi: ev dizini root'a ait, hesap yazamaz |
 | 3 | İçinde tek bir `.jar` olan imaj (örn. `nginx:1.24`) **hiç taranamıyordu** (`--skip-java-db-update cannot be specified on the first run`) | Düzeltildi: Java arşivleri atlanır, arayüzde yazar (LIMITATIONS 92) |
-| 4 | containerd imaj deposunda yerel build imaj registry imajından ayırt edilemiyor; `docker.io` izinliyse **yerel imaj adı Docker Hub'a gidiyor** | **Açık** — karar gerekiyor (LIMITATIONS 93) |
+| 4 | containerd imaj deposunda yerel build imaj registry imajından ayırt edilemiyor; `docker.io` izinliyse **yerel imaj adı Docker Hub'a gidiyor** | Karar: yalnız iç registry; kod değişmedi (LIMITATIONS 93) |
 | 5 | `coreutils-from` (Ubuntu 25.10+ geçiş paketi) için 2 yanlış "yaması var" bulgusu (Grype ikili ad eşleşmesi) | Açık — bilinen yanlış alarm (LIMITATIONS 94) |
 
 ## Senaryolar
@@ -51,7 +51,14 @@ Yük ölçümü: [IMPACT_REPORT.md](IMPACT_REPORT.md). Doğruluk: [ACCURACY.md](
 
 ## Doğrulanmayanlar
 
-- RHEL ailesi, iç registry, gerçek sunucu yükü, SMTP / Teams.
+- RHEL ailesi, iç registry, gerçek sunucu yükü, gerçek kurum posta sunucusu, Teams.
 - Linux çekirdek bulgularının doğruluğu.
 - Ubuntu 26.04'te yakalama oranı (referans veride o anda bekleyen düzeltme yoktu).
 - Güncellenen kurulum betiği RHEL ailesinde ve eski sudo sürümlerinde yeniden denenmedi.
+
+## Lab sonrası kararlar (2026-12-01)
+
+- Yalnız iç registry: lab `.env`'inden `docker.io` kaldırıldı (hata 4 için kod değişmedi).
+- E-posta bağlandı ve güvenli hale getirildi (sertifika doğrulaması, alıcı alan adı kısıtı, parola dosyası):
+  [RUNBOOK.md](RUNBOOK.md) §17. Sahte TLS sunucusuyla uçtan uca denendi.
+- K2 (aksiyon grupları) eklenmeyecek.

@@ -12,10 +12,14 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 import smtplib
+import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
-from typing import Any, Dict, List, Optional
+from email.utils import formatdate, make_msgid
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -47,6 +51,47 @@ class SmtpSettings:
     from_address: str
     username: Optional[str] = None
     password: Optional[str] = None
+    implicit_tls: bool = False
+    ca_file: Optional[str] = None
+
+
+_ADDRESS_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@([A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*)$")
+
+
+def parse_domains(value: str) -> List[str]:
+    return [d.strip().lower() for d in (value or "").split(",") if d.strip()]
+
+
+def split_recipients(recipients: Iterable[str], domains: Iterable[str]) -> Tuple[List[str], List[str]]:
+    """(izinli, reddedilen). Yalniz yalin adres; alan adi TAM eslesir (alt alan adi ayrica yazilir)."""
+    allowed_domains = set(domains)
+    allowed: List[str] = []
+    rejected: List[str] = []
+    for address in recipients:
+        match = _ADDRESS_RE.fullmatch(address)
+        (allowed if match and match.group(1).lower() in allowed_domains else rejected).append(address)
+    return allowed, rejected
+
+
+def smtp_from_config(config: Any) -> Optional[SmtpSettings]:
+    """Sunucu config'inden SMTP ayari. Eksik/okunamayan ayarda None (e-posta kapali) ve acik log."""
+    if not config.smtp_host or not config.smtp_from_address:
+        return None
+    password = config.smtp_password
+    if config.smtp_password_file:
+        try:
+            password = Path(config.smtp_password_file).read_text(encoding="utf-8").rstrip("\r\n")
+        except (OSError, UnicodeDecodeError):
+            LOG.error("SMTP_PASSWORD_FILE okunamadi: %s (e-posta devre disi)", config.smtp_password_file)
+            return None
+    if config.smtp_username and not password:
+        LOG.error("SMTP_USERNAME var ama parola yok (e-posta devre disi)")
+        return None
+    return SmtpSettings(
+        host=config.smtp_host, port=config.smtp_port, use_tls=config.smtp_use_tls,
+        from_address=config.smtp_from_address, username=config.smtp_username or None, password=password or None,
+        implicit_tls=config.smtp_implicit_tls, ca_file=config.smtp_ca_file or None,
+    )
 
 
 @dataclass
@@ -84,16 +129,29 @@ def send_email(smtp_settings: SmtpSettings, to_address: str, subject: str, body:
     bir SMTP sunucusu olmadan dogrulama, kullanici karari: bkz. konusma
     gecmisi/ASSUMPTIONS.md)."""
     register_secret(smtp_settings.password)
+    credentials = bool(smtp_settings.username and smtp_settings.password)
+    encrypted = smtp_settings.use_tls or smtp_settings.implicit_tls
+    if credentials and not encrypted:
+        raise ValueError("smtp_password_without_tls: parola sifresiz baglantida gonderilmez")
     message = EmailMessage()
     message["Subject"] = subject
     message["From"] = smtp_settings.from_address
     message["To"] = to_address
+    message["Date"] = formatdate()
+    # Alan adi gonderen adresinden: konteyner adi disari yazilmaz.
+    message["Message-ID"] = make_msgid(domain=smtp_settings.from_address.rpartition("@")[2] or "localhost")
     message.set_content(body)
 
-    with smtplib.SMTP(smtp_settings.host, smtp_settings.port, timeout=15) as client:
-        if smtp_settings.use_tls:
-            client.starttls()
-        if smtp_settings.username and smtp_settings.password:
+    # smtplib'in varsayilani sertifika DOGRULAMAZ; baglam her zaman acikca verilir.
+    context = ssl.create_default_context(cafile=smtp_settings.ca_file) if encrypted else None
+    if smtp_settings.implicit_tls:
+        connection = smtplib.SMTP_SSL(smtp_settings.host, smtp_settings.port, timeout=15, context=context)
+    else:
+        connection = smtplib.SMTP(smtp_settings.host, smtp_settings.port, timeout=15)
+    with connection as client:
+        if smtp_settings.use_tls and not smtp_settings.implicit_tls:
+            client.starttls(context=context)
+        if credentials:
             client.login(smtp_settings.username, smtp_settings.password)
         client.send_message(message)
 

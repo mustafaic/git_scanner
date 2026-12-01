@@ -257,3 +257,10 @@ Ortam: izole compose projesi; hedefler konteyner (Debian 12 + Docker deposundan 
 | LAB-4 | Trivy 0.76.2: `.jar/.war/.ear/.par` (büyük-küçük harf fark etmez) varsa `--skip-java-db-update` ile imaj envanteri başarısız; `--skip-files` glob'u ile başarılı (`nginx:1.24`: 142 `deb` bileşeni) | AMPİRİK (ağsız worker konteyneri) | |
 | LAB-5 | `nginx:1.24` uçtan uca: 983 bulgu, 241 yaması olan, işletim sistemi Debian 11.9 EOL | AMPİRİK | |
 | LAB-6 | Ubuntu 26.04 uutils ortamında toplayıcı ve eşleştirme çalışıyor (722 paket, geçersiz satır 0) | AMPİRİK | |
+
+## E-posta doğrulamaları — 2026-12-01
+
+| # | Bulgu | Yöntem | Kaynak |
+|---|---|---|---|
+| MAIL-1 | Python 3.12 `smtplib.SMTP.starttls()` bağlam verilmezse `ssl._create_stdlib_context()` kullanır: `verify_mode=CERT_NONE`, `check_hostname=False` | AMPİRİK (`python:3.12-slim`) | |
+| MAIL-2 | STARTTLS + AUTH zorunlu sahte sunucuya (aiosmtpd 1.4.6) test postası, günlük özet ve host anahtarı uyarısı ulaştı; CA verilmeden `SSLCertVerificationError`, yanlış parolada 535 | AMPİRİK (lab) | |

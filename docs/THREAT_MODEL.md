@@ -427,3 +427,13 @@ engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator i�
 | `sudo-rs` | Argümansız komut kısıtı `""` ile uygulanıyor (argümanlı çağrı reddedildi) | Ubuntu 26.04 VM |
 | Java arşivlerini atlama | Kapsam boşluğu; imaj sayfalarında yazılı | `test_java_archives_are_skipped_so_one_jar_cannot_fail_the_whole_image_inventory` |
 | **Açık risk:** containerd deposu + genel registry izni | Yerel imaj adı genel registry'ye sızar. Varsayılan (boş izinli liste) güvenli | Lab'da `registry_unverified`; LIMITATIONS 93 |
+
+## Kurum içi e-posta (2026-12-01)
+
+| Tehdit | Savunma | Doğrulama |
+|---|---|---|
+| Araya girme: `smtplib` varsayılanı sertifika doğrulamaz | Her TLS bağlantısında doğrulayan bağlam; kapatma ayarı yok | `test_tls_always_verifies_the_server_certificate`; lab: CA'sız gönderim reddedildi |
+| Parolanın açık gitmesi | TLS yoksa gönderim reddedilir | `test_password_is_never_sent_without_tls` |
+| Verinin dış adrese gitmesi (panelden alıcı ekleme) | Sunucu config'inde alan adı izin listesi; boş = gönderim yok; panel de reddeder | `test_recipients_are_limited_to_configured_domains`, `test_notification_recipients_outside_allowed_domains_are_rejected` |
+| Parolanın sızması | Dosyadan okunur, yalnız orchestrator'da; compose parola değişkeni taşımaz; log maskeleme | `test_compose_wires_smtp_to_orchestrator_without_a_plaintext_password`; lab: loglarda yok |
+| İzinli listedeki sunucunun kendisi | İçerik varlık / paket / CVE adı taşır: yalnız kurum içi SMTP (operatör sorumluluğu) | |

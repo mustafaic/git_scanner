@@ -142,7 +142,13 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     smtp_username: Optional[str] = None
     smtp_password: Optional[str] = None
+    smtp_password_file: Optional[str] = None  # tercih edilen yol (Docker secret/dosya); doluysa SMTP_PASSWORD yok sayilir
     smtp_from_address: Optional[str] = None
+    smtp_implicit_tls: bool = False  # true = baglanti bastan TLS (genelde 465); false = SMTP_USE_TLS ile STARTTLS
+    smtp_ca_file: Optional[str] = None  # kurum ici CA (PEM); bos = sistem CA'lari. Sertifika dogrulamasi KAPATILAMAZ.
+    # Virgullu alan adlari (tam eslesme). BOS = e-posta GONDERILMEZ: bildirim varlik/paket/CVE adi tasir ve
+    # yalniz kurum adreslerine gidebilir. Panelden degistirilemez.
+    smtp_allowed_recipient_domains: str = ""
 
     # Asama 3: panel oturum cerezi (master_prompt.md 5 "Oturum cerezi
     # HttpOnly + Secure + SameSite"). `Secure` HTTPS gerektirir -- yerel

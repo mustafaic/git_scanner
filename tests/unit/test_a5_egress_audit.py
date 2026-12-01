@@ -83,7 +83,7 @@ def test_every_outbound_call_site_is_known_to_the_audit():
         "orchestrator/refs.py", "orchestrator/sync.py", "orchestrator/triggers.py",
     }
     # EGRESS_REPORT.md A5'te "denetim disi" olarak aciklananlar.
-    outside = {"app/routes_settings.py", "watchdog/main.py", "tools/dependabot_compare.py"}
+    outside = {"app/routes_settings.py", "watchdog/main.py", "tools/dependabot_compare.py", "tools/send_test_email.py"}
     pattern = re.compile(r"^\s*(?:import|from)\s+(?:httpx|requests|smtplib|aiohttp|urllib3|urllib\.request|http\.client)\b",
                          re.MULTILINE)
     found = set()

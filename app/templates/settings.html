@@ -26,6 +26,11 @@
 <div class="card">
   <h3>İç e-posta bildirimleri</h3>
   <p class="hint">Varsayılan KAPALI (master_prompt.md 5: "kanallar admin tarafından açılıp kapatılır, varsayılan kapalı"). SMTP sunucu adresi/kimlik bilgisi sunucu config'inde (env) kalır, burada SADECE açık/kapalı ve alıcı listesi var.</p>
+  {% if mail_domains %}
+  <p class="hint">İzinli alıcı alan adları: <strong>{{ mail_domains | join(", ") }}</strong></p>
+  {% else %}
+  <div class="flash flash-error">Sunucuda SMTP_ALLOWED_RECIPIENT_DOMAINS boş: e-posta gönderilmez. Bkz. RUNBOOK.md §17.</div>
+  {% endif %}
   <form method="post" action="/settings/notifications">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="checkbox-row"><input type="checkbox" name="email_enabled" value="true" {% if notifications.email_enabled %}checked{% endif %}> E-posta bildirimlerini etkinleştir</label>

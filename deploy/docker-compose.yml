@@ -173,6 +173,17 @@ services:
       # kullanir (bkz. deploy/secrets/README.md "repo_token_encryption_key").
       REPO_TOKEN_ENCRYPTION_KEY_PATH: ${REPO_TOKEN_ENCRYPTION_KEY_PATH:-/run/secrets/repo_token_encryption_key}
       PANEL_BASE_URL: ${PANEL_BASE_URL:-}
+      # Kurum ici e-posta (VARSAYILAN KAPALI: host/gonderen/izinli alan adi bos). Bkz. docs/RUNBOOK.md 17.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      SMTP_IMPLICIT_TLS: ${SMTP_IMPLICIT_TLS:-false}
+      SMTP_CA_FILE: ${SMTP_CA_FILE:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      # Parola .env'e YAZILMAZ: deploy/secrets/smtp_password dosyasi, yol /run/secrets/smtp_password.
+      SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
+      SMTP_ALLOWED_RECIPIENT_DOMAINS: ${SMTP_ALLOWED_RECIPIENT_DOMAINS:-}
     volumes:
       - ./secrets:/run/secrets:ro
       - staging:/staging
@@ -291,6 +302,8 @@ services:
       # bkz. orchestrator servisindeki ayni degiskenin yorumu -- app burada
       # SIFRELER (form submit), orchestrator cozup kullanir.
       REPO_TOKEN_ENCRYPTION_KEY_PATH: ${REPO_TOKEN_ENCRYPTION_KEY_PATH:-/run/secrets/repo_token_encryption_key}
+      # Ayarlar sayfasi alicilari bu alan adlarina gore denetler (SMTP kimligi app'e VERILMEZ).
+      SMTP_ALLOWED_RECIPIENT_DOMAINS: ${SMTP_ALLOWED_RECIPIENT_DOMAINS:-}
       # Sunucu sayfalari: mod rozeti ve gunluk toplama limiti mesaji (orchestrator ile AYNI degerler).
       HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
       HOST_DRY_INVENTORY: ${HOST_DRY_INVENTORY:-true}

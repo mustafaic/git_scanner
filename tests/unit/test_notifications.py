@@ -15,7 +15,10 @@ from core.notifications import (  # noqa: E402
     SmtpSettings,
     build_daily_digest_summary,
     build_minimal_teams_text,
+    parse_domains,
     send_email,
+    smtp_from_config,
+    split_recipients,
     send_teams_message,
     should_notify_critical_sca,
     should_notify_new_secret,
@@ -84,12 +87,84 @@ def test_send_email_skips_login_without_credentials():
 def test_send_email_password_is_registered_for_log_redaction():
     from core import logging_setup
 
-    settings = SmtpSettings(host="h", port=25, use_tls=False, from_address="f", username="u", password="SuperSecretSmtpPw123")
+    settings = SmtpSettings(host="h", port=25, use_tls=True, from_address="f", username="u", password="SuperSecretSmtpPw123")
     with patch("core.notifications.smtplib.SMTP") as mock_smtp:
         client = MagicMock()
         mock_smtp.return_value.__enter__.return_value = client
         send_email(settings, "owner@internal", "subject", "body")
     assert logging_setup._redact("password=SuperSecretSmtpPw123") == "password=***REDACTED***"
+
+
+def test_tls_always_verifies_the_server_certificate():
+    import ssl
+
+    settings = SmtpSettings(host="smtp.corp.example", port=587, use_tls=True, from_address="scanner@corp.example")
+    with patch("core.notifications.smtplib.SMTP") as mock_smtp:
+        client = MagicMock()
+        mock_smtp.return_value.__enter__.return_value = client
+        send_email(settings, "owner@corp.example", "s", "b")
+    context = client.starttls.call_args.kwargs["context"]
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+    message = client.send_message.call_args[0][0]
+    assert message["Date"] and message["Message-ID"].endswith("@corp.example>")
+
+
+def test_implicit_tls_uses_smtp_ssl_with_verification_and_no_starttls():
+    import ssl
+
+    settings = SmtpSettings(host="smtp.corp.example", port=465, use_tls=True, from_address="s@corp.example", implicit_tls=True)
+    with patch("core.notifications.smtplib.SMTP_SSL") as mock_ssl, patch("core.notifications.smtplib.SMTP") as plain:
+        client = MagicMock()
+        mock_ssl.return_value.__enter__.return_value = client
+        send_email(settings, "owner@corp.example", "s", "b")
+    plain.assert_not_called()
+    client.starttls.assert_not_called()
+    assert mock_ssl.call_args.kwargs["context"].verify_mode == ssl.CERT_REQUIRED
+
+
+def test_password_is_never_sent_without_tls():
+    settings = SmtpSettings(host="h", port=25, use_tls=False, from_address="s@corp.example", username="u",
+                            password="unit-test-smtp-password-002")
+    with patch("core.notifications.smtplib.SMTP") as mock_smtp, pytest.raises(ValueError, match="without_tls"):
+        send_email(settings, "owner@corp.example", "s", "b")
+    mock_smtp.assert_not_called()
+
+
+def test_recipients_are_limited_to_configured_domains():
+    domains = parse_domains(" Corp.Example , alt.corp.example ")
+    allowed, rejected = split_recipients(
+        ["a@corp.example", "b@ALT.corp.example", "c@gmail.com", "d@evil-corp.example", "e@corp.example.evil.com",
+         "f@x.corp.example", "Ad <g@corp.example>", "h@corp.example\r\nBcc: x@gmail.com", "i@gmail.com@corp.example", ""],
+        domains)
+    assert allowed == ["a@corp.example", "b@ALT.corp.example"] and len(rejected) == 8
+    assert split_recipients(["a@corp.example"], parse_domains("")) == ([], ["a@corp.example"])
+
+
+def test_smtp_config_reads_password_file_and_fails_closed(tmp_path):
+    from core.config import Settings
+
+    base = dict(database_url="postgresql://unused", smtp_host="smtp.corp.example", smtp_from_address="s@corp.example")
+    secret = tmp_path / "smtp_password"
+    secret.write_text("unit-test-smtp-password-003\n", encoding="utf-8")
+    built = smtp_from_config(Settings(**base, smtp_username="u", smtp_password_file=str(secret), smtp_password="env-ignored"))
+    assert built.password == "unit-test-smtp-password-003"
+    assert smtp_from_config(Settings(**base, smtp_username="u", smtp_password_file=str(tmp_path / "yok"))) is None
+    assert smtp_from_config(Settings(**base, smtp_username="u")) is None
+    assert smtp_from_config(Settings(**{**base, "smtp_host": ""})) is None
+    assert smtp_from_config(Settings(**base)).username is None
+
+
+def test_compose_wires_smtp_to_orchestrator_without_a_plaintext_password():
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[2] / "deploy" / "docker-compose.yml").read_text(encoding="utf-8")
+    orchestrator = compose.split("\n  orchestrator:\n", 1)[1].split("\n  worker:\n", 1)[0]
+    for name in ("SMTP_HOST", "SMTP_PORT", "SMTP_USE_TLS", "SMTP_IMPLICIT_TLS", "SMTP_CA_FILE", "SMTP_USERNAME",
+                 "SMTP_PASSWORD_FILE", "SMTP_FROM_ADDRESS", "SMTP_ALLOWED_RECIPIENT_DOMAINS"):
+        assert f"{name}:" in orchestrator, name
+    assert "SMTP_PASSWORD:" not in compose
+    app = compose.split("\n  app:\n", 1)[1].split("\n  watchdog:\n", 1)[0]
+    assert "SMTP_ALLOWED_RECIPIENT_DOMAINS:" in app and "SMTP_PASSWORD_FILE:" not in app
 
 
 def test_send_teams_message_posts_messagecard_payload():

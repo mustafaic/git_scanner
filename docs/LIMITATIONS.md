@@ -285,7 +285,8 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     digest'e bağlıdır: yeni imaj aynı zafiyeti taşıyorsa yeni, açık bulgu oluşur.
 83. İmaj/sunucu bulgularında **SLA tarihi ve sahip bazlı yönlendirme yok** (yalnız repo bulgularında).
 84. Dışa aktarma 20 000, API 1 000 satırla sınırlıdır (sayfalama yok).
-85. Aksiyon grupları ("X→Y N bulguyu kapatır") eklenmedi (K2 onaysız).
+85. Aksiyon grupları ("X→Y N bulguyu kapatır") eklenmedi. **Karar (2026-12-01):** K2 eklenmeyecek (özellik
+    2026-11-11'de kullanıcı isteğiyle kaldırılmıştı; istenirse ayrıca ele alınır).
 
 ## A5 ile gelen sınırlar (2026-12-01)
 
@@ -310,10 +311,16 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     registry imajından ayırt edilemez. İzinli listede `docker.io` varsa öneksiz yerel imaj adı Docker Hub'a
     sorulur (lab'da gözlendi). **Şirket kurulumunda `docker.io` ya da başka bir genel registry eklemeyin.**
     Yerel build yalnız klasik depoda (boş `RepoDigests`) kesin ayrılır ([IMAGE_SPIKE.md](IMAGE_SPIKE.md) §3).
-    İzinli listede yalnız iç registry varsa dışarı ad gitmez.
+    İzinli listede yalnız iç registry varsa dışarı ad gitmez. **Karar (2026-12-01):** yalnız iç registry
+    kullanılacak; kod değişikliği yapılmadı. Genel registry eklenecekse önce koruma yazılmalı.
 94. **Ubuntu 25.10+ `coreutils-from` geçiş paketleri:** Grype, `coreutils` ikili adını GNU coreutils
     kaydıyla eşleştirip düzeltilmiş sistemde de "yaması var" diyebilir (lab: 2 yanlış bulgu).
 95. **Masaüstü servisleri kurulu hostlarda** tarama girişi `systemd --user` servislerini başlatır (oturum
     kapanınca durur), `/dev/shm` altında geçici dosya oluşabilir ve ev dizinine yazamayan servisler günlüğe
     hata yazar. `secscanner` için kullanıcı yöneticisi maskelenmez.
 96. **Yeni yayımlanan düzeltmeler** veritabanı güncellenene kadar "yama yok" görünür.
+97. **E-posta yeniden deneme:** altyapı uyarıları gönderilemezse sonraki döngüde yeniden denenir; SCA /
+    secret anlık bildirimleri ve günlük özet yeniden **denenmez** (hata loglanır, kayıt "gönderildi" gibi
+    durur).
+98. **E-posta kimlik doğrulaması** yalnız kullanıcı + parola ya da kimliksiz relay'dir (OAuth2 yok). Gerçek
+    kurum posta sunucusunda denenmedi.

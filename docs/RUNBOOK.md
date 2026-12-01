@@ -444,3 +444,50 @@ servislerini de başlatır.
 
 RHEL ailesi pilotu §13.6 doğrulaması bitmeden prod'da çalıştırılmaz (`RHEL_VALIDATED=false`).
 
+## 17. Kurum içi e-posta
+
+Varsayılan kapalı. E-posta **varlık, paket ve CVE adı taşır**: yalnız kurum içi SMTP ve kurum adresleri.
+
+### 17.1 BT ekibinden istenecekler
+
+Sunucu adı ve port; güvenlik türü (STARTTLS, genelde 587 / 25; ya da baştan TLS, genelde 465); kimlik
+doğrulama gerekiyor mu (kullanıcı + parola) yoksa scanner sunucusunun IP'sine relay izni mi; gönderen adresi;
+sertifika kurum içi CA'dan ise CA dosyası (PEM). Yalnız parola ya da kimliksiz relay desteklenir (OAuth2 yok).
+
+### 17.2 Ayar
+
+`deploy/.env`:
+
+```
+SMTP_HOST=mail.sirket.com.tr
+SMTP_PORT=587
+SMTP_USE_TLS=true
+SMTP_IMPLICIT_TLS=false
+SMTP_FROM_ADDRESS=scanner@sirket.com.tr
+SMTP_ALLOWED_RECIPIENT_DOMAINS=sirket.com.tr
+# kimlik dogrulama varsa:
+SMTP_USERNAME=scanner
+SMTP_PASSWORD_FILE=/run/secrets/smtp_password
+# kurum ici CA varsa:
+SMTP_CA_FILE=/run/secrets/smtp_ca.pem
+PANEL_BASE_URL=https://panel.sirket.com.tr
+```
+
+Parolayı `deploy/secrets/smtp_password` dosyasına yazın (dosya izni 0400; `.env`'e ve sohbete yazmayın).
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d app orchestrator
+docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_test_email.py --to ad@sirket.com.tr
+```
+
+Sonra panelde *Ayarlar → İç e-posta bildirimleri*: etkinleştirin, alıcıları yazın.
+
+| Hata | Anlamı |
+|---|---|
+| `SSLCertVerificationError` | CA tanınmıyor (`SMTP_CA_FILE`) ya da `SMTP_HOST` sertifikadaki adla aynı değil. Doğrulama kapatılamaz |
+| `smtp_password_without_tls` | Parola şifresiz bağlantıda gönderilmez |
+| `SMTPAuthenticationError` | Kullanıcı / parola yanlış ya da sunucu bu yöntemi kabul etmiyor |
+| `TimeoutError` / `ConnectionRefusedError` | Ağ ya da port; güvenlik duvarı |
+| "izinli alan adı" | `SMTP_ALLOWED_RECIPIENT_DOMAINS` (tam eşleşme; alt alan adları ayrıca yazılır) |
+
+`docker-compose.egress.yml` katmanı açıkken SMTP çalışmaz (§14).
