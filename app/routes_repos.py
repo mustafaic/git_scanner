@@ -123,8 +123,8 @@ def list_repositories(request: Request, db: DbSession = Depends(get_db), user: U
 @router.post("/repositories/add")
 def add_repository(
     request: Request,
-    repo: str = Form(...),
-    token: str = Form(...),
+    repo: str = Form(""),
+    token: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
@@ -234,7 +234,7 @@ def trigger_repository(
 @router.post("/repositories/{repo_id}/exclude")
 def exclude_repository(
     repo_id: int,
-    reason: str = Form(...),
+    reason: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),

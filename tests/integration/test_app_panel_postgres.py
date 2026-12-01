@@ -1073,6 +1073,22 @@ def test_repositories_remove_credential_and_dismiss_require_admin(client, engine
 
 # --- Stage 4 part 6: A3/A10 tarama dahil/haric politikasi + viewer tetikleme ---
 
+def test_empty_form_fields_reach_app_validation_instead_of_a_framework_422(client, engine):
+    """Yeni FastAPI surumleri zorunlu form alanindaki bos metni "eksik" sayar (422 JSON); alanlar varsayilanli
+    tanimlanir ki uygulamanin kendi hata sayfasi calissin."""
+    _make_admin(engine)
+    _login(client, "admin", ADMIN_PASSWORD)
+    csrf = _csrf_token(client)
+    for path, data in (
+        ("/users", {"username": "", "password": "", "role": "viewer"}), ("/tokens", {"name": ""}),
+        ("/repositories/add", {"repo": "", "token": ""}), ("/findings/999999/status", {"new_status": ""}),
+        ("/login", {"username": "", "password": ""}),
+    ):
+        response = client.post(path, data={**data, "csrf_token": csrf}, follow_redirects=False)
+        assert response.status_code != 422, path
+        assert response.status_code in (400, 401, 404), (path, response.status_code)
+
+
 def test_admin_excludes_and_reincludes_repo_blocking_trigger_meanwhile(client, engine):
     admin_id = _make_admin(engine)
     from sqlalchemy.orm import sessionmaker

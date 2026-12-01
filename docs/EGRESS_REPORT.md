@@ -204,3 +204,8 @@ görülmedi (Teams dahil).
 - Gerçek registry kimlik doğrulaması ve katman indirme (sahte registry katman vermez), GHES.
 - Executor → sunucu SSH (internet değil; A1 bölümü).
 - Denetim, kodun gönderdiğini gösterir; ağ seviyesinde engelleme `docker-compose.egress.yml` iledir.
+
+## Sürüm güncellemesinden sonra (2026-12-01)
+
+FastAPI / Starlette / PyJWT / OSV-Scanner güncellemesinden sonra denetim yeniden çalıştırıldı: **GEÇTİ**, 51 istek,
+9 alan adı, ihlal 0.

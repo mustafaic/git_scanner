@@ -357,7 +357,7 @@ def export_host_findings_json(status: str = "", db: DbSession = Depends(get_db),
 
 @router.post("/infra/host-findings/{finding_id}/status")
 def update_host_finding_status(
-    finding_id: int, new_status: str = Form(...), reason: str = Form(""), db: DbSession = Depends(get_db),
+    finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
     user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
 ):
     finding = db.get(HostFinding, finding_id)

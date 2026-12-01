@@ -11,7 +11,7 @@
 
 {% if q %}
 {% if inventory %}
-<div class="card" id="inventory-search">
+<section class="card" id="inventory-search">
   <h3>Envanterde kurulu (zafiyet bilgisinden bağımsız)</h3>
   <p class="hint">Son toplanan envanterlerde adı eşleşen paketler. Sürüm karşılaştırması yapılmaz: etkilenip etkilenmediğini sürüme bakarak doğrulayın. <strong>{{ inventory.host_count }}</strong> sunucu, <strong>{{ inventory.image_count }}</strong> imaj.</p>
   {% if inventory.hosts_without_inventory %}<p class="text-danger">Envanteri olmayan (aranamayan) sunucu: {% for h in inventory.hosts_without_inventory[:10] %}{{ h.hostname }}{% if not loop.last %}, {% endif %}{% endfor %}{% if inventory.hosts_without_inventory | length > 10 %} +{{ inventory.hosts_without_inventory | length - 10 }}{% endif %}</p>{% endif %}
@@ -51,7 +51,7 @@
     </tbody>
   </table>
   </div>
-</div>
+</section>
 {% endif %}
 <h3 id="repo-blast">Repolar</h3>
 <p><strong>{{ affected_repo_count }}</strong> repo etkileniyor, <strong>{{ results | length }}</strong> bulgu eşleşti.</p>

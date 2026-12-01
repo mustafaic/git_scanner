@@ -40,7 +40,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # sunucusuyla MISMATCH: pg_dump 17 "SET transaction_timeout" gibi 16'da
 # TANINMAYAN GUC'lar yazar, pg_restore "ignored errors" ile GECER ama bu
 # garanti degil -- client/server surumu AYNI tutuluyor, kural 11).
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates gnupg lsb-release curl \
+# Taban imajdan sonra yayimlanan dagitim guvenlik yamalari (build aninda).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends git ca-certificates gnupg lsb-release curl \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
     && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
@@ -50,7 +51,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt requirements-dev.txt ./
-RUN pip install --no-cache-dir -r requirements-dev.txt
+# Kurulumdan sonra pip kaldirilir: calisma aninda paket yoneticisi yok (saldiri yuzeyi + acik).
+RUN pip install --no-cache-dir -r requirements-dev.txt && pip uninstall -y pip
 
 # /import (istege bagli imaj arsivi volume'u): executor (uid 10002) yazar, orchestrator okur/siler.
 RUN install -d -o 10002 -g 10002 -m 0750 /import

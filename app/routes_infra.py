@@ -214,7 +214,7 @@ def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depe
 
 @router.post("/infra/findings/{finding_id}/status")
 def update_image_finding_status(
-    finding_id: int, new_status: str = Form(...), reason: str = Form(""), db: DbSession = Depends(get_db),
+    finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
     user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
 ):
     finding = db.get(ImageFinding, finding_id)

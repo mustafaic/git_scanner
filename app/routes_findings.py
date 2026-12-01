@@ -103,7 +103,7 @@ def finding_detail(request: Request, finding_id: int, db: DbSession = Depends(ge
 @router.post("/findings/{finding_id}/status")
 def update_finding_status(
     finding_id: int,
-    new_status: str = Form(...),
+    new_status: str = Form(""),
     reason: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),

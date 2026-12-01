@@ -324,3 +324,9 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     durur).
 98. **E-posta kimlik doğrulaması** yalnız kullanıcı + parola ya da kimliksiz relay'dir (OAuth2 yok). Gerçek
     kurum posta sunucusunda denenmedi.
+99. **Envanterde paket arama** yalnız ad eşleştirir (sürüm karşılaştırması yok), her varlığın son
+    envanterine bakar, 200 satırda kesilir; imajlarda Java kütüphaneleri yoktur.
+100. **Listelenemeyen runtime uyarısı** paket envanterinden çıkarılır: betikle kurulan (paketsiz) k3s,
+    nerdctl vb. fark edilmez.
+101. **Analiz sayfaları** tüm önem derecelerini sayar; bulgu listelerinin varsayılan görünümü (CVSS ≥ 7 /
+    KEV) daha az satır gösterir. 90 günlük eğilim yeniden açılmaları geçmişe yansıtmaz.

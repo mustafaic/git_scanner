@@ -2,9 +2,12 @@ FROM python:3.12-slim
 
 WORKDIR /srv
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Taban imajdan sonra yayimlanan dagitim guvenlik yamalari (build aninda).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Kurulumdan sonra pip kaldirilir: calisma aninda paket yoneticisi yok (saldiri yuzeyi + acik).
+RUN pip install --no-cache-dir -r requirements.txt && pip uninstall -y pip
 
 COPY core ./core
 # core.image_model / core.engine_union motor sonuc tiplerini adapters'tan alir (A2'den beri; eksikti).

@@ -264,3 +264,12 @@ Ortam: izole compose projesi; hedefler konteyner (Debian 12 + Docker deposundan 
 |---|---|---|---|
 | MAIL-1 | Python 3.12 `smtplib.SMTP.starttls()` bağlam verilmezse `ssl._create_stdlib_context()` kullanır: `verify_mode=CERT_NONE`, `check_hostname=False` | AMPİRİK (`python:3.12-slim`) | |
 | MAIL-2 | STARTTLS + AUTH zorunlu sahte sunucuya (aiosmtpd 1.4.6) test postası, günlük özet ve host anahtarı uyarısı ulaştı; CA verilmeden `SSLCertVerificationError`, yanlış parolada 535 | AMPİRİK (lab) | |
+
+## Güncelleme doğrulamaları — 2026-12-01
+
+| # | Bulgu | Yöntem | Kaynak |
+|---|---|---|---|
+| UPD-1 | Güncellemeden önce kendi imajlarımızda PyJWT 2.10.1 (kritik), Starlette 0.41.3, python-multipart 0.0.17 açıkları; güncellemeden sonra Python paketlerinde yamalı açık yok | AMPİRİK (Trivy 0.76.2, ağsız) | |
+| UPD-2 | FastAPI 0.165.0 zorunlu form alanındaki boş metni eksik sayıp 422 döndürüyor | AMPİRİK (test) | https://pypi.org/project/fastapi/0.165.0/ |
+| UPD-3 | OSV-Scanner 2.7.1: SHA256 resmî dosyadan; canary uçtan uca başarılı | AMPİRİK | https://github.com/google/osv-scanner/releases/tag/v2.7.1 |
+| UPD-4 | Compose profilleri: `docker compose config --services` yalnız platform servislerini listeliyor | AMPİRİK | |

@@ -4,10 +4,10 @@
 # indirmeleri yalnizca build sirasinda, runtime'da paket yoneticisi yok).
 
 FROM python:3.12-slim AS downloader
-ARG OSV_SCANNER_VERSION=v2.7.0
+ARG OSV_SCANNER_VERSION=v2.7.1
 # PINLI + CHECKSUM DOGRULAMALI (bkz. docs/VERIFIED_FACTS.md): resmi
-# SHA256SUMS dosyasindan alindi (2026-11-08).
-ARG OSV_SCANNER_SHA256=160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b
+# osv-scanner_SHA256SUMS dosyasindan alindi (v2.7.1, 2026-12-01).
+ARG OSV_SCANNER_SHA256=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
 ARG GITLEAKS_VERSION=8.30.1
 ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 # V3-1 (hibrit Hat A): Trivy YALNIZ envanter icin (bkz. adapters/trivy.py).
@@ -32,8 +32,11 @@ RUN curl -sL -o grype.tar.gz "https://github.com/anchore/grype/releases/download
 
 FROM python:3.12-slim
 # gitleaks `git log` cagirir (git CLI gerekli, bkz. docs/VERIFIED_FACTS.md).
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+# Taban imajdan sonra yayimlanan dagitim guvenlik yamalari (build aninda).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 RUN groupadd -r worker && useradd -r -g worker -u 10001 worker
+# Kurulumdan sonra pip kaldirilir: calisma aninda paket yoneticisi yok (saldiri yuzeyi + acik).
+RUN pip uninstall -y pip
 WORKDIR /srv
 COPY --from=downloader /dl/osv-scanner /usr/local/bin/osv-scanner
 COPY --from=downloader /dl/gitleaks /usr/local/bin/gitleaks

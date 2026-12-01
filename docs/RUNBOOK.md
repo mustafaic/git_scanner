@@ -140,6 +140,17 @@ yöneticisinde) yedekleyin.
    çekmek bunu zorlar (`orchestrator/secret_scan.py::full_rescan` mantığı).
 5. `docker compose build --no-cache worker` + yeniden deploy.
 
+**Platformun kendi bağımlılıkları (üç ayda bir ve kritik duyuruda):**
+
+1. `docker compose -f deploy/docker-compose.yml build --pull --no-cache` (taban imaj + dağıtım yamaları).
+2. Kendi imajlarınızı tarayın (worker imajı, ağsız, yerel Trivy DB): `docker save deploy-app:latest -o app.tar`,
+   sonra `trivy image --input app.tar --scanners vuln ...` (bayraklar `adapters/trivy_image.py`; `.jar` atlanır).
+3. Açığı olan Python paketini `requirements.txt`'de, aracı Dockerfile'da (resmî SHA256 ile) güncelleyin.
+4. Testler, canary (`system_heartbeats` içinde `canary`) ve dış trafik denetimi (§16.1).
+
+`docker compose up -d` yalnız platform servislerini başlatır; `backup` / `restore` ve test servisleri
+profillidir, adıyla çalıştırılır (`run --rm backup`).
+
 ## 8. Sorun giderme
 
 | Belirti | Olası neden | Kontrol |
@@ -436,9 +447,7 @@ paket için bulgu.
 
 Notlar: `pilot-check.sh` SSH üzerinden `sudo sh -s` ile çalışır; parolasız sudo yoksa betiği `/tmp`'ye
 kopyalayıp `ssh -t` ile çalıştırın. `footprint` dosya taraması disk yükü yaratır: yük örneklemesi bittikten
-sonra çalıştırın. Servisleri adlarıyla başlatın
-(`up -d postgres app orchestrator worker executor ssh-gate watchdog`); yalın `up` yedek / geri yükleme / test
-servislerini de başlatır.
+sonra çalıştırın.
 
 ### 16.4 RHEL
 
@@ -491,3 +500,18 @@ Sonra panelde *Ayarlar → İç e-posta bildirimleri*: etkinleştirin, alıcıla
 | "izinli alan adı" | `SMTP_ALLOWED_RECIPIENT_DOMAINS` (tam eşleşme; alt alan adları ayrıca yazılır) |
 
 `docker-compose.egress.yml` katmanı açıkken SMTP çalışmaz (§14).
+
+## 18. Panel sayfaları
+
+| Sayfa | İçerik |
+|---|---|
+| `/` Özet | Repo, Docker imajı ve sunucu için ayrı özet; sağlık sorunu varsa uyarı |
+| `/analytics/repos`, `/images`, `/servers` | Ayrıntılı analiz, 90 günlük eğilim, SLA, öncelikli bulgular |
+| `/health` Sistem sağlığı | Servis / döngü durumu, veri tazeliği, iş kuyruğu, kill-switch |
+| `/coverage` | Taranamayanlar |
+| `/blast-radius` | Zafiyet ya da paket: etkilenenler; paket adında kurulu envanter |
+
+Sağlık sayfasının gecikme eşikleri watchdog ile aynıdır (`core/health.py`: 2 × periyot + 1 saat). `app` ve
+`orchestrator` aynı periyot ayarlarını almalıdır (compose bunu yapar).
+
+Sunucu kaydı *Sunucu → Düzenle* ile değiştirilir; host anahtarı değişiyorsa beklenen parmak izi zorunludur.

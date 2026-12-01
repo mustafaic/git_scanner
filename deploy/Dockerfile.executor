@@ -2,11 +2,13 @@
 # HTTP CONNECT ProxyCommand) + core/executor kodu. Worker/orchestrator/app'te anahtar YOKTUR. Anahtarlar
 # imaja GOMULMEZ (deploy/executor-secrets/ssh-keys -> /run/ssh-keys, bkz. docs/RUNBOOK.md 13).
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-client netcat-openbsd && rm -rf /var/lib/apt/lists/*
+# Taban imajdan sonra yayimlanan dagitim guvenlik yamalari (build aninda).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends openssh-client netcat-openbsd && rm -rf /var/lib/apt/lists/*
 RUN groupadd -r executor -g 10002 && useradd -r -g executor -u 10002 executor
 WORKDIR /srv
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Kurulumdan sonra pip kaldirilir: calisma aninda paket yoneticisi yok (saldiri yuzeyi + acik).
+RUN pip install --no-cache-dir -r requirements.txt && pip uninstall -y pip
 COPY core ./core
 COPY executor ./executor
 # /import: yalniz docker-compose.image-save.yml ile volume baglanir (varsayilan kullanilmaz).

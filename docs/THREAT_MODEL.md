@@ -437,3 +437,12 @@ engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator i�
 | Verinin dış adrese gitmesi (panelden alıcı ekleme) | Sunucu config'inde alan adı izin listesi; boş = gönderim yok; panel de reddeder | `test_recipients_are_limited_to_configured_domains`, `test_notification_recipients_outside_allowed_domains_are_rejected` |
 | Parolanın sızması | Dosyadan okunur, yalnız orchestrator'da; compose parola değişkeni taşımaz; log maskeleme | `test_compose_wires_smtp_to_orchestrator_without_a_plaintext_password`; lab: loglarda yok |
 | İzinli listedeki sunucunun kendisi | İçerik varlık / paket / CVE adı taşır: yalnız kurum içi SMTP (operatör sorumluluğu) | |
+
+## Özet, analiz, sağlık, envanter arama ve sunucu düzenleme (2026-12-01)
+
+| Yüzey | Risk | Savunma | Doğrulama |
+|---|---|---|---|
+| `/health` (viewer görür) | Servis / sunucu durumu bilgisi | Oturum zorunlu; yalnız ad, durum, hata kodu (sır, yol, IP yok) | `test_health_page_flags_stale_failed_and_disabled_components` |
+| Analiz sayfaları ve grafik verisi | Güvenilmeyen adlarla XSS | Jinja autoescape; SVG'ye yalnız sayı; imleç metni `textContent` | `test_category_analytics_pages_show_their_own_findings_and_escape_names` |
+| Envanter araması | Büyük / bozuk SBOM ile bellek tüketimi, XSS | Açılmış boyut sınırı, sonuç sınırı, tür denetimi, autoescape; sürüm yorumu yok | `test_package_search_lists_installed_hosts_and_images_without_any_finding`, `test_unreadable_inventory_is_reported_not_hidden` |
+| Sunucu düzenleme | Pinli anahtar / IP değiştirerek bağlantıyı yönlendirme | Yalnız admin + CSRF; anahtar değişiminde parmak izi zorunlu; bekleyen işler iptal; eski / yeni değer audit'te | `test_server_edit_keeps_history_and_requires_confirmation_for_a_new_host_key` |
