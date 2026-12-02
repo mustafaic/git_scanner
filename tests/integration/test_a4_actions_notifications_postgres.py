@@ -24,12 +24,13 @@ pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL ayarli de
 from adapters.trivy_image import ParsedVuln  # noqa: E402
 from core import auth, infra_notifications  # noqa: E402
 from core.image_model import host_fix_fn, ingest_host_findings, ingest_image_findings, resolve_unreferenced  # noqa: E402
-from core.infra_notifications import infra_digest_counts, notify_infra  # noqa: E402
+from core.digest import build_digest, digest_counts  # noqa: E402
+from core.infra_notifications import notify_infra  # noqa: E402
 from core.models import (  # noqa: E402
-    ApiToken, AuditLog, Finding, Host, HostFinding, HostFindingEvent, Image, ImageFinding, ImageFindingEvent, ImageInstance,
+    ApiToken, AuditLog, Finding, Host, HostFinding, HostFindingEvent, HostScan, Image, ImageFinding, ImageFindingEvent, ImageInstance,
     NotificationLog, Repository, User,
 )
-from core.notifications import SmtpSettings, TeamsSettings, build_daily_digest_summary  # noqa: E402
+from core.notifications import SmtpSettings, TeamsSettings  # noqa: E402
 
 NOW = dt.datetime.now(dt.timezone.utc)
 DIGEST = "sha256:" + "d" * 64
@@ -293,15 +294,74 @@ def test_host_key_mismatch_alerts_once_per_day_and_sanitises_untrusted_text(sess
     assert len(outbox["email"]) == 2
 
 
-def test_digest_gets_infrastructure_counts_only_when_enabled(session):
+def _repo_finding(session, vuln_id, score, status="OPEN", resolved_at=None):
+    if session.get(Repository, 5) is None:
+        session.add(Repository(github_repo_id=5, owner="acme", name="web", full_name="acme/web", default_branch="main",
+                               visibility="private"))
+        session.flush()
+    session.add(Finding(repo_id=5, lockfile_path="package-lock.json", ecosystem="npm", package_name=f"pkg-{vuln_id}", version="1",
+                        canonical_vulnerability_id=vuln_id, aliases=[], verification_status="VERIFIED", severity_cvss_score=score,
+                        lifecycle_status=status, resolved_at=resolved_at))
+    session.commit()
+
+
+def test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open(session):
+    since = NOW - dt.timedelta(hours=24)
+    _repo_finding(session, "GHSA-1", 9.8)                                   # acik
+    _repo_finding(session, "GHSA-2", 7.0)                                   # acik (sinir dahil)
+    _repo_finding(session, "GHSA-3", 6.9)                                   # 7 alti: sayilmaz
+    _repo_finding(session, "GHSA-4", None)                                  # skor yok: sayilmaz
+    _repo_finding(session, "GHSA-5", 8.0, "RESOLVED", NOW - dt.timedelta(hours=2))    # pencerede kapandi
+    _repo_finding(session, "GHSA-6", 8.0, "RESOLVED", NOW - dt.timedelta(days=3))     # pencere disi
     host = _host(session)
-    _host_findings(session, host, [_vuln("CVE-2099-1")])
-    _host_findings(session, host, [])
-    counts = infra_digest_counts(session, NOW - dt.timedelta(hours=1))
-    assert (counts["new"], counts["resolved"], counts["collect_failed"]) == (1, 1, 0)
-    with_infra = build_daily_digest_summary({"new": 0}, infra=counts)["body"]
-    assert "Altyapı (imaj/sunucu):" in with_infra and "CVE-2099-1" not in with_infra and "web-01" not in with_infra
-    assert "Altyapı" not in build_daily_digest_summary({"new": 0})["body"]
+    _host_findings(session, host, [_vuln("CVE-2099-1", 9.8, "openssl"), _vuln("CVE-2099-2", 5.0, "zlib"),
+                                   _vuln("CVE-2099-3", 7.5, "curl")])
+    _host_findings(session, host, [_vuln("CVE-2099-2", 5.0, "zlib")])      # openssl + curl kapandi
+    _image_findings(session, [_vuln("CVE-2099-4", 8.8, "nginx")], host=host)
+    counts = digest_counts(session, since, images=True, servers=True)
+    assert counts["repos"] == {"closed": 1, "open": 2}
+    assert counts["servers"] == {"closed": 2, "open": 0}
+    assert counts["images"] == {"closed": 0, "open": 1}
+    assert digest_counts(session, since, images=False, servers=False)["images"] is None
+    body = build_digest(counts, panel_url="https://panel.example")["body"]
+    assert body.splitlines()[2:5] == ["Repolar", "  Kapanan: 1", "  Hâlâ açık: 2"] and "CVSS 7 ve üzeri" in body
+    assert "pkg-" not in body and "openssl" not in body and "web-01" not in body and "CVE-" not in body and "GHSA" not in body
+
+
+def test_digest_reports_what_could_not_be_scanned(session):
+    host = _host(session)
+    session.add(HostScan(host_id=host.id, status="collect_failed", started_at=NOW))
+    session.add(Image(digest=DIGEST, status="ready"))
+    session.add(ImageInstance(host_id=host.id, container_name="web", runtime="docker", image_ref="r/web:1", image_id=DIGEST,
+                              platform_digest=None, origin="unknown", repo_digests=[], running=True))
+    session.commit()
+    counts = digest_counts(session, NOW - dt.timedelta(hours=24), images=True, servers=True)
+    body = build_digest(counts)["body"]
+    assert "Taranamadı (temiz sayılmaz): 1 sunucu toplaması başarısız, 1 çalışan container değerlendirilemedi" in body
+    assert "Taranamadı" not in build_digest(digest_counts(session, NOW + dt.timedelta(hours=1), images=False, servers=False))["body"]
+
+
+def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session, monkeypatch):
+    from core import notifications
+    from orchestrator import main as orchestrator_main
+
+    mails, teams_msgs = [], []
+    monkeypatch.setattr(notifications, "send_email", lambda smtp, to, subject, body: mails.append((to, subject, body)))
+    monkeypatch.setattr(notifications, "send_teams_message", lambda url, title, body: teams_msgs.append((title, body)))
+    for name, value in (("image_scan_enabled", True), ("host_scan_enabled", True), ("panel_base_url", "https://panel.corp.example")):
+        monkeypatch.setattr(orchestrator_main.settings, name, value)
+    teams = TeamsSettings("https://teams.example/x", {"daily_digest": True})
+    _repo_finding(session, "GHSA-1", 9.8)
+    send = lambda **kw: (orchestrator_main._send_daily_digest(session, SMTP, ["sec@corp.example"], teams, **kw), session.commit())
+
+    send()
+    send()
+    assert len(mails) == 1 and len(teams_msgs) == 1
+    assert mails[0][2] == teams_msgs[0][1] and "Repolar\n  Kapanan: 0\n  Hâlâ açık: 1" in mails[0][2]
+    assert mails[0][2].rstrip().endswith("Panel: https://panel.corp.example/")
+    send(force=True)
+    send(force=True)
+    assert len(mails) == 3 and len(teams_msgs) == 3  # elle gonderim her seferinde ayri mesaj
 
 
 def test_orchestrator_notification_failure_does_not_break_the_cycle(session, monkeypatch):

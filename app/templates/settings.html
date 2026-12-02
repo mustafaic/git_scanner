@@ -41,6 +41,13 @@
   <p class="hint">Teams webhook entegrasyonu için aşağıdaki "Microsoft Teams bildirimleri" kartına bakın.</p>
 </div>
 
+<div class="card" id="digest-preview">
+  <h3>Günlük özet önizlemesi</h3>
+  <p class="hint">E-posta ve Teams'e günde bir kez aynı sade metin gider: yalnız CVSS 7 ve üzeri açıkların son {{ digest_hours }} saatte kapananları ve hâlâ açık olanları. Repo, paket, CVE ya da sunucu adı içermez. Bugünkü verilerle şöyle görünür:</p>
+  <p><strong>{{ digest_preview.subject }}</strong></p>
+  <pre class="digest-preview">{{ digest_preview.body }}</pre>
+</div>
+
 <div class="card">
   <h3>Microsoft Teams bildirimleri</h3>
   <p class="hint">Teams kanalınızda bir "Incoming Webhook" bağlayıcısı oluşturup URL'sini buraya yapıştırın. Webhook URL'si sunucuda şifreli saklanır, kaydedildikten sonra bir daha ekranda gösterilmez. Mesaj içeriği her zaman minimaldir (sayılar + panel linki) -- repo/paket/CVE/secret detayı Teams'e asla gönderilmez.</p>

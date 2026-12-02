@@ -682,6 +682,9 @@ def test_settings_page_shows_defaults_when_unset(client, engine):
     resp = client.get("/settings")
     assert resp.status_code == 200
     assert 'value="1"' in resp.text  # kev varsayilani
+    # Gunluk ozet onizlemesi: ayni core/digest.py, yalniz CVSS >= 7 sayilari
+    assert 'id="digest-preview"' in resp.text and "Yalnızca CVSS 7 ve üzeri açıklar." in resp.text
+    assert "Kapanan: 0" in resp.text and "Hâlâ açık:" in resp.text
 
 
 def test_update_sla_settings_persists_and_is_audited(client, engine):

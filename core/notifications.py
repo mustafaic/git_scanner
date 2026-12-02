@@ -287,31 +287,3 @@ def record_and_maybe_send(
         except Exception:  # noqa: BLE001 - bir alicinin SMTP hatasi digerlerini durdurmamali
             LOG.exception("Bildirim gonderilemedi: event=%s recipient=%s", event_type, recipient)
     return sent_count
-
-
-def build_daily_digest_summary(
-    counts: Dict[str, int], as_of: Optional[dt.date] = None, infra: Optional[Dict[str, int]] = None,
-) -> Dict[str, Any]:
-    """Saf metin uretimi -- sayilari DB'den CAGIRAN taraf toplar (bkz.
-    orchestrator/main.py), bu fonksiyon sadece konsolide ozet metnini
-    kurar (master_prompt.md 6: 'Bulgu basina mesaj yok, konsolide')."""
-    as_of = as_of or dt.datetime.now(dt.timezone.utc).date()
-    subject = f"Günlük özet ({as_of.isoformat()})"
-    lines = [
-        f"Yeni bulgu: {counts.get('new', 0)}",
-        f"Kapanan: {counts.get('resolved', 0)}",
-        f"Yeniden açılan: {counts.get('reopened', 0)}",
-        f"Başarısız tarama: {counts.get('failed_scans', 0)}",
-        f"KEV'e yeni giren: {counts.get('new_kev', 0)}",
-    ]
-    if infra is not None:  # imaj + sunucu hatti acik (yalniz sayilar)
-        lines += [
-            "Altyapı (imaj/sunucu):",
-            f"  Yeni bulgu: {infra.get('new', 0)}",
-            f"  Kapanan: {infra.get('resolved', 0)}",
-            f"  Yeniden açılan: {infra.get('reopened', 0)}",
-            f"  KEV'e yeni giren: {infra.get('new_kev', 0)}",
-            f"  Başarısız sunucu toplaması: {infra.get('collect_failed', 0)}",
-            f"  Değerlendirilemeyen çalışan container: {infra.get('not_assessed_containers', 0)}",
-        ]
-    return {"subject": subject, "body": "\n".join(lines)}

@@ -330,3 +330,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     nerdctl vb. fark edilmez.
 101. **Analiz sayfaları** tüm önem derecelerini sayar; bulgu listelerinin varsayılan görünümü (CVSS ≥ 7 /
     KEV) daha az satır gösterir. 90 günlük eğilim yeniden açılmaları geçmişe yansıtmaz.
+102. **Günlük özet yalnız CVSS ≥ 7 sayar.** Skoru olmayan ya da 7'nin altında olup KEV'de bulunan bulgu özete
+    girmez (anlık bildirim ve analiz sayfaları bunları ayrıca gösterir). "Kapanan" son
+    `DAILY_JOBS_INTERVAL_HOURS` saatte RESOLVED olanlardır; yanlış pozitif / kabul edilen risk kapanış sayılmaz.
+    "Hâlâ açık" baseline bulguları da içerir. Özet "yeni bulgu" sayısını vermez (sade tutuldu).

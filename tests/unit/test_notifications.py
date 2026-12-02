@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from core.notifications import (  # noqa: E402
     SmtpSettings,
-    build_daily_digest_summary,
     build_minimal_teams_text,
     parse_domains,
     send_email,
@@ -260,12 +259,17 @@ def test_build_minimal_teams_text_never_includes_package_or_cve_details():
     assert "https://scanner.internal/secrets" in result2["text"]
 
 
-def test_build_daily_digest_summary_consolidated_single_message():
-    """master_prompt.md 6: 'Bulgu basina mesaj yok, konsolide'."""
+def test_daily_digest_is_one_simple_message_with_closed_and_open_counts_only():
+    """master_prompt.md 6: 'Bulgu basina mesaj yok, konsolide'; yalniz CVSS >= 7, kategori basina iki sayi."""
     import datetime as dt
 
-    result = build_daily_digest_summary({"new": 3, "resolved": 1, "new_kev": 1}, as_of=dt.date(2026, 1, 1))
+    from core.digest import build_digest
+
+    counts = {"repos": {"closed": 3, "open": 12}, "images": None, "servers": {"closed": 0, "open": 40},
+              "not_scanned": {"repo_scans": 0}}
+    result = build_digest(counts, as_of=dt.date(2026, 1, 1), panel_url="https://scanner.internal/")
     assert result["subject"] == "Günlük özet (2026-01-01)"
-    assert "Yeni bulgu: 3" in result["body"]
-    assert "KEV'e yeni giren: 1" in result["body"]
-    assert "\n" in result["body"]  # tek mesaj, cok satir -- bulgu basina ayri mesaj degil
+    assert result["body"].splitlines() == [
+        "Yalnızca CVSS 7 ve üzeri açıklar.", "", "Repolar", "  Kapanan: 3", "  Hâlâ açık: 12",
+        "", "Sunucular", "  Kapanan: 0", "  Hâlâ açık: 40", "", "Panel: https://scanner.internal/"]
+    assert "Docker" not in result["body"] and "Taranamadı" not in result["body"]  # kapali kategori ve bos uyari yok

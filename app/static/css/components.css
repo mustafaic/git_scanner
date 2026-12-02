@@ -260,6 +260,7 @@ td code.secret, td .badge { font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
 .text-danger { color: var(--danger-text); }
 .hint { color: var(--muted); font-size: 0.85rem; }
+.digest-preview { background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 36rem; }
 .checkbox-row { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0.2rem 0 0.2rem; }
 .checkbox-list { display: flex; flex-direction: column; gap: 0.1rem; margin: 0.3rem 0 0.5rem; }
 .input-sm { max-width: 120px; }

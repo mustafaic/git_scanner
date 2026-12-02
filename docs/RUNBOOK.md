@@ -501,6 +501,24 @@ Sonra panelde *Ayarlar → İç e-posta bildirimleri*: etkinleştirin, alıcıla
 
 `docker-compose.egress.yml` katmanı açıkken SMTP çalışmaz (§14).
 
+### Günlük özet (e-posta ve Teams)
+
+Günde bir kez (`DAILY_JOBS_INTERVAL_HOURS`) tek, sade mesaj gider. İçeriği: yalnız **CVSS 7 ve üzeri**
+açıklar; Repolar, Docker imajları ve Sunucular için ayrı ayrı "Kapanan" (son 24 saatte kapanan) ve
+"Hâlâ açık". Repo / paket / CVE / sunucu adı yoktur. Bir kategori taranmıyorsa (imaj ve sunucu hattı
+kapalı) satırı hiç yazılmaz; son pencerede taranamayan bir şey varsa tek bir "Taranamadı (temiz sayılmaz)"
+satırı eklenir.
+
+```bash
+# bugünkü verilerle nasıl görüneceğini yazdırır (göndermez)
+docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py
+# panelde açık olan kanallara (e-posta, Teams "Günlük özet" olayı) hemen gönderir, otomatik özetin yerine geçmez
+docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py --send
+```
+
+Aynı önizleme panelde *Ayarlar → Günlük özet önizlemesi* kartında görünür. Teams için *Ayarlar → Microsoft
+Teams bildirimleri*: webhook'u kaydedin, "Günlük özet" olayını açın, "Test mesajı gönder" ile deneyin.
+
 ## 18. Panel sayfaları
 
 | Sayfa | İçerik |

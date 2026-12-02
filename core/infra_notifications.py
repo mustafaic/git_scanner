@@ -17,12 +17,12 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from core.models import (
-    Host, HostFinding, HostFindingEvent, HostScan, ImageFinding, ImageFindingEvent, ImageInstance, NotificationLog,
+    Host, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent, ImageInstance, NotificationLog,
 )
 from core.notifications import (
     CHANNEL_EMAIL, CHANNEL_TEAMS, TEAMS_RECIPIENT, SmtpSettings, TeamsSettings, send_email, send_teams_message,
@@ -208,27 +208,3 @@ def notify_infra(
         EVENT_HOST_KEY_MISMATCH: send_batch(
             session, EVENT_HOST_KEY_MISMATCH, host_key_items(session), smtp, recipients, teams, panel_base_url),
     }
-
-
-def infra_digest_counts(session: Session, since: dt.datetime) -> Dict[str, int]:
-    """Gunluk ozetin altyapi satirlari (yalniz sayi: Teams'e de gidebilir)."""
-    counts = {"new": 0, "resolved": 0, "reopened": 0, "new_kev": 0}
-    for model, event_model in ((ImageFinding, ImageFindingEvent), (HostFinding, HostFindingEvent)):
-        def total(*where: Any) -> int:
-            return session.execute(select(func.count()).select_from(model).where(*where)).scalar_one()
-
-        counts["new"] += total(model.first_seen_at >= since, model.baseline.is_(False))
-        counts["resolved"] += total(model.resolved_at >= since)
-        counts["new_kev"] += total(model.first_seen_at >= since, model.baseline.is_(False), model.kev.is_(True))
-        counts["reopened"] += session.execute(
-            select(func.count(func.distinct(event_model.finding_id)))
-            .where(event_model.event_type == "REOPENED", event_model.created_at >= since)
-        ).scalar_one()
-    counts["collect_failed"] = session.execute(
-        select(func.count()).select_from(HostScan).where(HostScan.status == "collect_failed", HostScan.started_at >= since)
-    ).scalar_one()
-    counts["not_assessed_containers"] = session.execute(
-        select(func.count()).select_from(ImageInstance)
-        .where(ImageInstance.running.is_(True), ImageInstance.platform_digest.is_(None))
-    ).scalar_one()
-    return counts

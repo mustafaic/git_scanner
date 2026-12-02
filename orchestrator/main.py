@@ -27,8 +27,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
+from core.digest import build_digest, digest_counts
 from core.enrichment import enrich_findings
-from core.infra_notifications import infra_digest_counts, notify_infra
+from core.infra_notifications import notify_infra
 from core.logging_setup import configure_logging
 from core.metrics import (
     GITHUB_RATE_LIMIT_REMAINING,
@@ -40,14 +41,13 @@ from core.metrics import (
 )
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.models import (
-    DEFAULT_REF, Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun, SystemHeartbeat,
+    DEFAULT_REF, Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, SystemHeartbeat,
 )
 from core.notifications import (
     CHANNEL_EMAIL,
     EVENT_DAILY_DIGEST,
     SmtpSettings,
     TeamsSettings,
-    build_daily_digest_summary,
     parse_domains,
     record_and_maybe_send,
     record_and_maybe_send_teams,
@@ -450,50 +450,31 @@ def _poll_loop() -> None:
 
 def _send_daily_digest(
     session: Any, smtp_settings: Optional[SmtpSettings], notify_recipients: List[str],
-    teams_settings: Optional[TeamsSettings] = None,
+    teams_settings: Optional[TeamsSettings] = None, *, force: bool = False,
 ) -> None:
-    """master_prompt.md 6: 'Diger yeni bulgular, kapananlar, REOPENED ->
-    Gunluk ozet'; 'Bulgu basina mesaj yok, konsolide'. dedup_key=gun bazli
-    -> ayni gun icin ikinci bir cagri (ör. daily_jobs_loop'un erken tekrar
-    tetiklenmesi) idempotent olarak ATLANIR (core.notifications)."""
+    """master_prompt.md 6: 'Bulgu basina mesaj yok, konsolide'. Icerik sade: kategori basina CVSS >= 7
+    'Kapanan' / 'Hala acik' sayilari (core/digest.py). dedup_key=gun bazli -> ayni gun icin ikinci cagri
+    idempotent ATLANIR; `force` (yalniz tools/send_daily_digest.py, sunum/deneme) anahtara zaman ekler."""
     if not (smtp_settings and notify_recipients) and not teams_settings:
         return
     window_start = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=settings.daily_jobs_interval_hours)
-    counts = {
-        "new": session.execute(
-            select(func.count()).select_from(Finding).where(Finding.first_seen_at >= window_start, Finding.baseline.is_(False))
-        ).scalar_one(),
-        "resolved": session.execute(
-            select(func.count()).select_from(Finding).where(Finding.resolved_at >= window_start)
-        ).scalar_one(),
-        "reopened": session.execute(
-            select(func.count()).select_from(Finding).where(Finding.lifecycle_status == "REOPENED", Finding.updated_at >= window_start)
-        ).scalar_one(),
-        "failed_scans": session.execute(
-            select(func.count()).select_from(ScanRun).where(ScanRun.status.in_(["failed", "partial"]), ScanRun.started_at >= window_start)
-        ).scalar_one(),
-        "new_kev": session.execute(
-            select(func.count()).select_from(Finding).where(Finding.kev.is_(True), Finding.first_seen_at >= window_start, Finding.baseline.is_(False))
-        ).scalar_one(),
-    }
-    infra_enabled = settings.image_scan_enabled or settings.host_scan_enabled
-    digest = build_daily_digest_summary(
-        counts, infra=infra_digest_counts(session, window_start) if infra_enabled else None)
-    today = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    counts = digest_counts(
+        session, window_start, images=settings.image_scan_enabled or settings.host_image_scan_enabled,
+        servers=settings.host_scan_enabled)
+    digest = build_digest(counts, panel_url=settings.panel_base_url or None)
+    now = dt.datetime.now(dt.timezone.utc)
+    dedup_key = f"daily_digest:{now.date().isoformat()}"
+    if force:
+        dedup_key += f":manual:{now.strftime('%H%M%S%f')}"
     record_and_maybe_send(
-        session, event_type=EVENT_DAILY_DIGEST, dedup_key=f"daily_digest:{today}", channel=CHANNEL_EMAIL,
+        session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key, channel=CHANNEL_EMAIL,
         recipients=notify_recipients, subject=digest["subject"], body=digest["body"], smtp_settings=smtp_settings,
     )
     if teams_settings:
-        # Gunluk ozet zaten konsolide/sayisal (repo/paket/CVE adi yok) --
-        # docs/THREAT_MODEL.md 9 "minimal icerik" kuralini dogal olarak
-        # karsilar, ayrica bir ozetleme fonksiyonuna gerek yok.
-        teams_text = digest["body"]
-        if settings.panel_base_url:
-            teams_text = f"{teams_text}\n\nPanel: {settings.panel_base_url.rstrip('/')}/"
+        # Ozet yalniz sayi icerir (repo/paket/CVE adi yok): docs/THREAT_MODEL.md 9 "minimal icerik" kurali.
         record_and_maybe_send_teams(
-            session, event_type=EVENT_DAILY_DIGEST, dedup_key=f"daily_digest:{today}",
-            title=digest["subject"], text=teams_text, teams_settings=teams_settings,
+            session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key,
+            title=digest["subject"], text=digest["body"], teams_settings=teams_settings,
         )
 
 

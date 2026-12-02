@@ -446,3 +446,11 @@ engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator i�
 | Analiz sayfaları ve grafik verisi | Güvenilmeyen adlarla XSS | Jinja autoescape; SVG'ye yalnız sayı; imleç metni `textContent` | `test_category_analytics_pages_show_their_own_findings_and_escape_names` |
 | Envanter araması | Büyük / bozuk SBOM ile bellek tüketimi, XSS | Açılmış boyut sınırı, sonuç sınırı, tür denetimi, autoescape; sürüm yorumu yok | `test_package_search_lists_installed_hosts_and_images_without_any_finding`, `test_unreadable_inventory_is_reported_not_hidden` |
 | Sunucu düzenleme | Pinli anahtar / IP değiştirerek bağlantıyı yönlendirme | Yalnız admin + CSRF; anahtar değişiminde parmak izi zorunlu; bekleyen işler iptal; eski / yeni değer audit'te | `test_server_edit_keeps_history_and_requires_confirmation_for_a_new_host_key` |
+
+## Günlük özet bildirimi (2026-12-02)
+
+| Yüzey | Risk | Savunma | Doğrulama |
+|---|---|---|---|
+| Günlük özet metni (e-posta + Teams) | Varlık / paket / CVE adı sızması | `core/digest.py` yalnız sayı üretir; ad alanı almaz | `test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open` |
+| `tools/send_daily_digest.py --send` | Alıcı listesini / kanalı aşan gönderim | Panelde açık kanal ve izinli alan adı kuralları aynen geçerli; `force` yalnız dedup anahtarına zaman ekler | `test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced` |
+| "Hâlâ açık: 0" yanlış güvence | Taranmayan alan temiz sanılır | Kapalı kategori yazılmaz; taranamayan varsa uyarı satırı | `test_digest_reports_what_could_not_be_scanned` |
