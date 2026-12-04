@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% from "_macros.html" import confirm_action, engine_badges %}
+{% block title %}{{ host.hostname }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>{{ host.hostname }}</h2>
+  <div class="page-actions"><a class="btn" href="/infra/servers">Sunucular</a></div>
+</div>
+{% if rhel_blocked %}<div class="flash flash-error">RHEL kapısı kapalı (<code>RHEL_NOT_VALIDATED</code>): bu prod sunucuda paket zafiyet eşleştirmesi YAPILMIYOR. Gerçek RHEL lab doğrulaması onaylanmadan açılmaz.</div>
+{% elif rhel_unverified %}<div class="flash flash-error">RHEL sonuçları DOĞRULANMADI (lab doğrulaması bekliyor).</div>{% endif %}
+{% if latest and (latest.details or {}).get('unsupported_runtime') %}<div class="flash flash-error">NOT_ASSESSED (UNSUPPORTED_RUNTIME): {{ latest.details.unsupported_runtime | runtime_reason }}.</div>{% endif %}
+{% if kill.stopped %}<div class="flash flash-error">Tüm sunucu taramaları kill-switch ile DURDURULDU.</div>{% endif %}
+{% if dry %}<div class="flash flash-ok">Kuru envanter modu: yalnız envanter toplanır. Zafiyet eşleştirmesi, bulgu üretimi ve imaj çekimi YOK.</div>{% endif %}
+
+<div class="card">
+  <div class="table-wrap">
+  <table class="kv">
+    <tbody>
+      <tr><td>IP : port</td><td>{{ host.ip }} : {{ host.ssh_port }}</td></tr>
+      <tr><td>SSH kullanıcısı / anahtar referansı</td><td>{{ host.ssh_user }} / <code>{{ host.credential_ref }}</code></td></tr>
+      <tr><td>Pinli host anahtarı (parmak izi)</td><td><code>{{ host.host_key_fingerprint }}</code></td></tr>
+      <tr><td>Ortam / sahip</td><td>{{ host.environment }} / {{ host.owner or '-' }}</td></tr>
+      <tr><td>Tarama sıklığı</td><td>{{ host.scan_frequency_hours }} saat · {% if host.enabled %}aktif{% else %}devre dışı{% endif %}</td></tr>
+      <tr><td>Bakım penceresi (UTC)</td><td>{{ host.maintenance_window or 'yok (her saat)' }}</td></tr>
+      <tr><td>İşletim sistemi / kernel</td><td>{{ host.os_pretty or host.os_id or '-' }}{% if host.eosl or eol_state == 'eol' %} <span class="badge badge-warning">EOL: bu host için sonuçlar güvenilir değil</span>{% elif eol_state == 'unknown' %} <span class="badge badge-warning">EOL_UNKNOWN</span>{% endif %}{% if eol_date %} <span class="muted">destek sonu {{ eol_date }}</span>{% endif %} / {{ host.kernel or '-' }}</td></tr>
+      <tr><td>Container runtime / imaj envanteri</td><td>{{ host.runtime or '-' }}{% if host.runtime_version %} <span class="muted">{{ host.runtime_version }}</span>{% endif %} / {{ host.image_inventory_status or '-' }}</td></tr>
+      <tr><td>Toplayıcı şeması</td><td>{{ host.collector_version or '-' }}{% if host.collector_version and host.collector_version < current_collector %} <span class="badge badge-warning">eski toplayıcı: güncelleyin</span>{% endif %}</td></tr>
+      <tr><td>Son toplama</td><td>{% if host.last_collect_at %}{{ host.last_collect_at | ts }} — {{ host.last_collect_status }}{% if host.last_collect_error %} ({{ host.last_collect_error }}){% endif %}{% else %}-{% endif %}</td></tr>
+      <tr><td>Son başarılı tarama</td><td>{% if host.last_success_scan_at %}{{ host.last_success_scan_at | ts }}{% else %}-{% endif %}</td></tr>
+    </tbody>
+  </table>
+  </div>
+  {% if user.role == "admin" %}
+  <div class="row-actions">
+    <a class="btn" href="/infra/servers/{{ host.id }}/edit">Düzenle</a>
+    <form method="post" action="/infra/servers/{{ host.id }}/scan-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">Şimdi tara</button></form>
+    <form method="post" action="/infra/servers/{{ host.id }}/toggle"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">{% if host.enabled %}Devre dışı bırak{% else %}Etkinleştir{% endif %}</button></form>
+    {{ confirm_action(id="delete-host", action="/infra/servers/" ~ host.id ~ "/delete", csrf_token=csrf_token, trigger_label="Sunucuyu sil",
+         title="Sunucu silinsin mi?", body=host.hostname ~ " kaydı, taramaları ve bulguları silinir. Hedefteki toplayıcıyı ve authorized_keys satırını ayrıca kaldırmanız gerekir.",
+         confirm_label="Sunucuyu sil") }}
+  </div>
+  {% endif %}
+</div>
+
+{% if latest %}
+<div class="card">
+  <h3>Son tarama ({{ latest.status }})</h3>
+  <p class="hint">Paket: {{ latest.package_count }} · yok sayılan eski kernel paketi: {{ latest.ignored_kernel_count }} · 3. parti (NOT_ASSESSED): {{ latest.third_party_count }}
+    {% if latest.details and latest.details.get('partial_reasons') %}· <strong>PARTIAL nedeni: {{ latest.details.get('partial_reasons') | join(', ') }}</strong> — hiçbir bulgu kapatılmadı{% endif %}</p>
+  {% if latest.gate_reason and user.role == "admin" %}
+  <p class="hint">Bu envanter sanity gate'e takıldı (<code>{{ latest.gate_reason }}</code>) ve sonraki taramalar için taban sayılmıyor. Değişiklik beklenen bir değişiklikse (temizlik, OS geçişi) kabul edin.</p>
+  {% call confirm_action(id="accept-inventory", action="/infra/servers/" ~ host.id ~ "/accept-inventory", csrf_token=csrf_token, trigger_label="Envanteri taban olarak kabul et",
+       title="Envanter taban olarak kabul edilsin mi?", body="Sonraki taramalar bu envanterle karşılaştırılır; tarama modunda bu envanterde görünmeyen bulgular kapatılabilir. İşlem audit log'a yazılır.",
+       confirm_label="Kabul et") %}<input type="hidden" name="scan_id" value="{{ latest.id }}">{% endcall %}
+  {% endif %}
+  {% set runtime = (latest.details or {}).get('runtime_components') or [] %}
+  {% set unassessed = (latest.details or {}).get('runtime_unassessed') or [] %}
+  {% if runtime or unassessed %}
+  <h4>Container runtime paketleri (üçüncü parti)</h4>
+  <ul class="hint">
+    {% for c in runtime %}<li><code>{{ c.package }}</code> {{ c.version }} — üst sürüm {{ c.upstream }} ile yaklaşık eşleştirilir</li>{% endfor %}
+    {% for u in unassessed %}<li><code>{{ u.package }}</code> {{ u.version }} — NOT_ASSESSED: {{ u.reason }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if latest.third_party_packages %}
+  <h4>Vendor veritabanında karşılığı olmayan paketler (dağıtım motorlarıyla taranmadı)</h4>
+  <ul class="hint">{% for p in latest.third_party_packages[:30] %}<li><code>{{ p.name }}</code> {{ p.version }} — {{ p.reason }}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if containers %}
+<div class="card" id="containers">
+  <h3>Çalışan container'lar ({{ containers | length }})</h3>
+  <div class="table-wrap">
+  <table class="wrap-cells">
+    <thead><tr><th class="col-num">#</th><th>Container</th><th>İmaj referansı</th><th>Kaynak</th><th>Tarama</th><th>Boyut (sıkıştırılmış)</th><th>Son görülme</th></tr></thead>
+    <tbody>
+      {% for row in containers %}
+      {% set c = row.inst %}
+      <tr><td class="col-num">{{ loop.index }}</td><td>{{ c.container_name }}</td><td><code>{{ c.image_ref }}</code><div class="muted">{{ c.image_id[:19] }}…</div></td>
+        <td><span class="badge {% if c.origin == 'registry_verified' %}badge-success{% else %}badge-warning{% endif %}">{{ c.origin }}</span></td>
+        <td>{% if row.reason %}<span class="badge badge-warning" title="{{ row.reason | image_reason }}">NOT_ASSESSED: {{ row.reason }}</span>{% if row.image %} <a href="/infra/images/{{ row.image.digest }}">imaj</a>{% endif %}
+          {% else %}{% set n = image_counts.get(row.image.digest) %}<a href="/infra/images/{{ row.image.digest }}">{{ n.open if n else 0 }} açık bulgu</a>{% if n and n.kev %} <span class="badge sev-critical">KEV {{ n.kev }}</span>{% endif %}{% endif %}</td>
+        <td>{% if c.size_bytes %}{{ '%.1f' | format(c.size_bytes / 1048576) }} MiB{% else %}-{% endif %}</td><td><span class="ts">{{ c.last_seen_at | ts }}</span></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <h3>Bulgular</h3>
+  {% if show_all %}<p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/infra/servers/{{ host.id }}">Varsayılan görünüme dön</a></p>
+  {% elif hidden_count %}<p class="hint"><strong>{{ hidden_count }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/servers/{{ host.id }}?show=all">Hepsini göster</a></p>{% endif %}
+  <div class="table-wrap">
+  <table class="wrap-cells">
+    <thead><tr><th class="col-num">#</th><th>Kaynak paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th></tr></thead>
+    <tbody>
+      {% for f in findings %}
+      <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ f.package_name }}</a></td>
+        <td>{{ f.version }}</td><td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+        <td>{{ f.severity_cvss_score | severity_badge }}</td>
+        <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
+        <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{% if f.fix_note == 'fix_requires_esm' %} <span class="badge badge-warning" title="Düzeltme yalnız Ubuntu Pro/ESM deposunda">ESM gerekli</span>{% endif %}</td>
+        <td>{{ engine_badges(f) }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8">Bu görünümde bulgu yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Tarama geçmişi</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Zaman</th><th>Durum</th><th>Paket</th><th>Hata</th></tr></thead>
+    <tbody>
+      {% for s in scans %}<tr><td>{{ s.started_at | ts }}</td><td>{{ s.status }}</td><td>{{ s.package_count if s.package_count is not none else '-' }}</td><td>{{ s.error or '' }}</td></tr>
+      {% else %}<tr><td colspan="4">Henüz tarama yok.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

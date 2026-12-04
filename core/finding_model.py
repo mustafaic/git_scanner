@@ -32,7 +32,7 @@ from univers.versions import (
 )
 
 from adapters.osv_scanner import NormalizedPackageMatch, NormalizedVulnerability
-from core.models import Finding, FindingEvent, FindingSource
+from core.models import DEFAULT_REF, Finding, FindingEvent, FindingSource
 from core.lockfile_parser import (
     ECOSYSTEM_CARGO,
     ECOSYSTEM_GO,
@@ -68,6 +68,27 @@ ECOSYSTEM_VERSION_CLASS: Dict[str, Any] = {
     ECOSYSTEM_NUGET: NugetVersion,
     ECOSYSTEM_RUBYGEMS: RubygemsVersion,
 }
+
+
+_PEP503_SEPARATORS = re.compile(r"[-_.]+")
+
+
+def normalize_name_for_ecosystem(ecosystem: str, name: str) -> str:
+    """Hat A (lockfile_parser) ve Hat B (OSV-Scanner) ayni paket icin FARKLI
+    ad temsilleri uretebilir (V3-0 B2: OSV-Scanner PyPI adlarini PEP 503'e
+    indirir -- 'Django' -> 'django' --, Pipfile.lock ise yazildigi gibi
+    tutar; birebir string anahtari eslesmeyince bulgu SESSIZCE dusuyordu).
+    SADECE korelasyon anahtari icin kullanilir; depolanan ad degismez."""
+    if ecosystem == ECOSYSTEM_PYPI:
+        return _PEP503_SEPARATORS.sub("-", name).lower()
+    if ecosystem in (ECOSYSTEM_NUGET, ECOSYSTEM_PACKAGIST):
+        return name.lower()
+    return name
+
+
+def component_key(ecosystem: str, name: str, version: str) -> Tuple[str, str, str]:
+    """Hat A bileseni ile Hat B eslesmesini baglayan TEK korelasyon anahtari."""
+    return (ecosystem, normalize_name_for_ecosystem(ecosystem, name), normalize_version_for_ecosystem(ecosystem, version))
 
 
 def normalize_version_for_ecosystem(ecosystem: str, version: str) -> str:
@@ -215,6 +236,7 @@ def ingest_lockfile_findings(
     scan_run_status: str,
     built_findings: List["BuiltFinding"],
     is_baseline: bool,
+    ref: str = DEFAULT_REF,
 ) -> Tuple[Dict[str, int], List[Finding]]:
     """Bir lockfile'in TUM bilesenlerinden uretilen BuiltFinding listesini
     upsert eder ve RESOLVED/REOPENED reconciliation'ini yapar.
@@ -240,6 +262,7 @@ def ingest_lockfile_findings(
         existing = session.execute(
             select(Finding).where(
                 Finding.repo_id == repo_id,
+                Finding.ref == ref,
                 Finding.lockfile_path == lockfile_path,
                 Finding.purl == bf.purl,
                 Finding.version == bf.version,
@@ -250,6 +273,7 @@ def ingest_lockfile_findings(
         if existing is None:
             finding = Finding(
                 repo_id=repo_id,
+                ref=ref,
                 lockfile_path=lockfile_path,
                 ecosystem=bf.ecosystem,
                 purl=bf.purl,
@@ -332,6 +356,7 @@ def ingest_lockfile_findings(
         stale_findings = session.execute(
             select(Finding).where(
                 Finding.repo_id == repo_id,
+                Finding.ref == ref,
                 Finding.lockfile_path == lockfile_path,
                 Finding.lifecycle_status.in_(_OPEN_LIKE_STATUSES),
             )

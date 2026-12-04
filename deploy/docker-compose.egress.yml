@@ -1,0 +1,43 @@
+# Egress kisitlamasi (ISTEGE BAGLI katman; onerilen uretim kurulumu):
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.egress.yml up -d
+# Orchestrator yalniz `egress-internal` (internetsiz) aginda kalir; disari TEK yol egress-proxy'dir.
+# SINIRLAR (docs/RUNBOOK.md 14): SMTP e-posta bu modda CALISMAZ (HTTP proxy SMTP tasimaz);
+# orchestrator 8080 portu host'a yayinlanamaz; `app` ve `watchdog` bu katmanin disindadir.
+services:
+  egress-proxy:
+    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    entrypoint: ["squid"]
+    command: ["-N", "-f", "/etc/squid/egress.conf"]
+    user: "13:13"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - ./proxy/egress.conf:/etc/squid/egress.conf:ro
+      - ${EGRESS_ALLOW_DIR:-./proxy/egress-allow}:/etc/squid/egress:ro
+    restart: unless-stopped
+    networks: [egress-internal, egress-external]
+
+  orchestrator:
+    environment:
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,postgres
+      no_proxy: localhost,127.0.0.1,postgres
+    depends_on:
+      egress-proxy:
+        condition: service_started
+    networks: !override [egress-internal]
+    ports: !reset []
+
+  postgres:
+    networks: [egress-internal]
+
+networks:
+  egress-internal:
+    internal: true
+  egress-external:

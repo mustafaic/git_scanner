@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import engine_badges, status_form %}
+{% block title %}İmaj bulgusu{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>{{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h2>
+  <div class="page-actions"><a class="btn" href="/infra/findings">İmaj bulguları</a></div>
+</div>
+<div class="card">
+  <div class="table-wrap">
+  <table class="kv">
+    <tbody>
+      <tr><td>İmaj</td><td><a href="/infra/images/{{ finding.image_digest }}"><code>{{ finding.image_digest }}</code></a></td></tr>
+      <tr><td>Paket</td><td>{{ finding.package_name }} {{ finding.version }} <span class="muted">({{ finding.pkg_class }} / {{ finding.pkg_type }})</span></td></tr>
+      <tr><td>Durum</td><td><span class="badge badge-{{ finding.lifecycle_status }}">{{ finding.lifecycle_status }}</span>{% if finding.resolved_reason %} <span class="muted">{{ finding.resolved_reason }}</span>{% endif %}</td></tr>
+      <tr><td>CVSS</td><td>{{ finding.severity_cvss_score | severity_badge }}{% if finding.severity_source %} <span class="muted">kaynak: {{ finding.severity_source }}</span>{% endif %}{% if finding.severity_label %} · vendor etiketi: {{ finding.severity_label }}{% endif %}</td></tr>
+      <tr><td>Risk</td><td>{% if finding.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ finding.epss_score | epss_badge }}</td></tr>
+      <tr><td>Fix</td><td>{{ finding.fix_status | fix_status_label(finding.fix_version) }}{% if finding.vendor_status %} <span class="muted">vendor durumu: {{ finding.vendor_status }}</span>{% endif %}</td></tr>
+      <tr><td>Veri kaynağı</td><td>{{ finding.data_source or '-' }}</td></tr>
+      <tr><td>Motorlar</td><td>{{ engine_badges(finding) }}{% if finding.engine_conflict %} <span class="muted">{{ finding.engine_conflict }}</span>{% endif %}</td></tr>
+      <tr><td>İlk / son görülme</td><td>{{ finding.first_seen_at | ts }} / {{ finding.last_seen_at | ts }}</td></tr>
+    </tbody>
+  </table>
+  </div>
+</div>
+<div class="card" id="affected-hosts">
+  <h3>Etkilenen sunucular <span class="badge badge-success">kaynak: sunucuda çalışan / kesin</span></h3>
+  <ul>
+    {% for c, h in running %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — container <code>{{ c.container_name }}</code> (<code>{{ c.image_ref }}</code>)</li>
+    {% else %}<li>Bu imajı çalıştıran (bilinen) container yok.</li>{% endfor %}
+  </ul>
+</div>
+<div class="card">
+  <h3>Referans veren repolar <span class="badge badge-neutral">kaynak: repo / yaklaşık</span></h3>
+  <ul>
+    {% for r in refs %}<li>{{ repo_names.get(r.repo_id, r.repo_id) }} — {{ r.path }}:{{ r.line_no }} <code>{{ r.image_name }}</code></li>
+    {% else %}<li>Bu imaja referans veren repo yok.</li>{% endfor %}
+  </ul>
+</div>
+{% if user.role == "admin" %}
+{{ status_form("/infra/findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token) }}
+{% endif %}
+<div class="card">
+  <h3>Olay geçmişi</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Zaman</th><th>Olay</th><th>Geçiş</th><th>Kim</th><th>Neden</th></tr></thead>
+    <tbody>
+      {% for e in events %}
+      <tr><td>{{ e.created_at | ts }}</td><td>{{ e.event_type }}</td><td>{{ e.from_status or '-' }} → {{ e.to_status or '-' }}</td><td>{{ e.actor }}</td><td>{{ e.reason or '' }}</td></tr>
+      {% else %}
+      <tr><td colspan="5">Olay yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_charts.html" import stat, donut, hbar_card, trend_card, sla_card, analytics_nav %}
+{% block title %}Repo analizi{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>Repo analizi</h2>
+</div>
+{{ analytics_nav("/analytics/repos") }}
+
+<form method="get" action="/analytics/repos" class="filter-bar">
+  <label for="owner">Sahip/ekip filtresi</label>
+  <select name="owner" id="owner" class="auto-submit">
+    <option value="" {% if not owner_filter %}selected{% endif %}>Tümü</option>
+    {% for o in all_owners %}
+    <option value="{{ o }}" {% if owner_filter == o %}selected{% endif %}>{{ o }}</option>
+    {% endfor %}
+  </select>
+</form>
+
+<div class="stat-grid animate-in">
+  {{ stat(data.open, "Açık SCA bulgusu", "primary", href="/findings") }}
+  {{ stat(data.kev, "KEV (aktif sömürülen)", "alert", title="CISA KEV: aktif olarak sömürülen zafiyetler listesi") }}
+  {{ stat(data.epss_high, "Yüksek istismar olasılığı (EPSS ≥ %10)", "alert") }}
+  {{ stat(data.overdue, "SLA'sı geçmiş bulgu", "alert") }}
+  {{ stat(needs_review, "İnceleme gerektiren", "alert") }}
+  {{ stat(open_secrets, "Açık secret bulgusu", "alert", href="/secrets") }}
+</div>
+
+<div class="donut-row">
+  {{ donut(severity_donut, "Önem derecesi dağılımı", "açık bulgu", "Şu an açık bulgu yok.") }}
+  {{ donut(fix_donut, "Yama durumu dağılımı", "açık bulgu", "Şu an açık bulgu yok.") }}
+</div>
+
+{{ trend_card("Son 90 günde açık bulgu sayısı", trend, "Henüz trend gösterecek kadar veri yok.") }}
+{{ sla_card(sla_rows) }}
+{{ hbar_card("En riskli 10 repo (açık critical + high + KEV)", top_repos, "Açık critical/high bulgusu olan repo yok.") }}
+
+<div class="analytics-grid">
+  {{ hbar_card("Ekosistem dağılımı (açık SCA bulgusu)", ecosystems, "Açık bulgu yok.") }}
+  {{ hbar_card("Secret kural tipi dağılımı (açık secret bulgusu)", secret_rules, "Açık secret bulgusu yok.") }}
+</div>
+
+<div class="card" id="priority">
+  <h3>Öncelikli repo bulguları</h3>
+  <p class="hint">Sıra: KEV, sonra CVSS, sonra yenilik. Yeni rozeti, bu sayfaya son bakışınızdan sonra görülen bulguları gösterir.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th></th><th>Repo</th><th>Paket</th><th>Zafiyet</th><th>CVSS</th><th>KEV</th><th>Durum</th></tr></thead>
+    <tbody>
+      {% for f in priority %}
+      <tr class="row-link" data-href="/findings/{{ f.id }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td>{% if f.id in new_ids %}<span class="badge badge-OPEN">YENİ</span>{% endif %}</td>
+        <td>{{ priority_repo_names.get(f.repo_id, f.repo_id) }}{% if f.ref != '@default' %} <span class="badge">{{ f.ref }}</span>{% endif %}</td>
+        <td><a class="row-link-target" href="/findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
+        <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+        <td>{{ f.severity_cvss_score | severity_badge }}</td>
+        <td>{% if f.kev %}<span class="badge sev-critical" title="CISA KEV: aktif olarak sömürülüyor">⚠️ KEV</span>{% endif %}</td>
+        <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8">Aksiyon gereken bulgu yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

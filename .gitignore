@@ -7,6 +7,11 @@
 *.key
 deploy/secrets/*
 !deploy/secrets/README.md
+# executor-secrets: icerik alt .gitignore'larla disarida tutulur (yalniz README + bos dizin isaretleri).
+deploy/executor-secrets/*
+!deploy/executor-secrets/README.md
+!deploy/executor-secrets/ssh-keys/
+!deploy/executor-secrets/db/
 
 # Python
 __pycache__/
@@ -17,6 +22,8 @@ venv/
 *.egg-info/
 
 # Tool outputs (may contain company data)
+/docs/INVENTORY_REPORT.md
+/graphify-out/
 inventory.csv
 inventory_summary.json
 *.inventory.json
@@ -42,3 +49,6 @@ Thumbs.db
 # Geliştirme sırasında kullanılan görev brief'i/prompt dosyası -- ürün
 # kodu veya dokümantasyonu değil.
 /design.md
+
+# A5 dis trafik denetimi ciktilari
+deploy/egress-audit/out/

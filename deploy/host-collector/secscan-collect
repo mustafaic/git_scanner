@@ -1,0 +1,89 @@
+#!/bin/sh
+# secscan-collect (schema 2) -- SALT-OKUNUR envanter toplayici.
+#
+# Hedefte /usr/local/sbin/secscan-collect (root:root 0755) olarak kurulur ve authorized_keys'te
+# FORCED COMMAND olarak baglanir (install.sh). Yetkisiz `secscanner` hesabiyla calisir.
+#
+# KURALLAR (degistirmeyin):
+#   * ARGUMAN VE SSH_ORIGINAL_COMMAND TAMAMEN YOK SAYILIR.
+#   * Yalniz asagidaki SABIT komutlar calisir; ag erisimi, dosya yazma, kurma, servis degisikligi YOK.
+#   * Her komut dusuk oncelikli (nice 19, mumkunse ionice idle) ve zaman asimlidir (SIGTERM).
+#   * Cikti stdout'a yazilir ve 8 MiB ile sinirlidir; kesilen cikti `[end]` tasimaz -> REDDEDILIR.
+#   * Tek yetki yukseltme: argumansiz `secscan-docker-list` wrapper'i (sudoers'ta yalniz o yol).
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+LC_ALL=C
+export LC_ALL
+umask 077
+
+CMD_TIMEOUT=60
+MAX_OUTPUT_BYTES=8388608
+WRAPPER=/usr/local/sbin/secscan-docker-list
+
+if ionice -c3 true >/dev/null 2>&1; then IONICE="ionice -c3"; else IONICE=""; fi
+
+# $IONICE bilerek tirnaksiz: bos ya da iki sabit sozcuk.
+run() { $IONICE nice -n 19 timeout "$CMD_TIMEOUT" "$@"; }
+
+{
+  echo "SCANNER-COLLECT 2"
+
+  echo "[os-release]"
+  for f in /etc/os-release /usr/lib/os-release; do
+    if [ -r "$f" ]; then
+      grep -E '^(ID|ID_LIKE|VERSION_ID|VERSION_CODENAME|PRETTY_NAME)=' "$f"
+      break
+    fi
+  done
+
+  echo "[kernel]"
+  uname -r
+
+  pkg_status=127
+  if command -v dpkg-query >/dev/null 2>&1 && [ -r /var/lib/dpkg/status ]; then
+    echo "[packages-dpkg]"
+    run dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t${db:Status-Abbrev}\t${Maintainer}\n' 2>/dev/null
+    pkg_status=$?
+  elif command -v rpm >/dev/null 2>&1; then
+    echo "[packages-rpm]"
+    run rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\t%{VENDOR}\n' 2>/dev/null
+    pkg_status=$?
+  fi
+
+  # Paket sorgusu yarida kaldiysa (zaman asimi, kilit) envanter EKSIKTIR: sunucu reddeder.
+  echo "[status]"
+  echo "packages=$pkg_status"
+
+  echo "[runtime]"
+  kind=none
+  version=""
+  if command -v docker >/dev/null 2>&1; then
+    kind=docker
+    version=$(run docker --version 2>/dev/null | head -n 1)
+    case "$version" in *[Pp]odman*) kind=podman ;; esac
+  elif command -v podman >/dev/null 2>&1; then
+    kind=podman
+    version=$(run podman --version 2>/dev/null | head -n 1)
+  fi
+  echo "kind=$kind"
+  echo "version=$version"
+
+  echo "[containers]"
+  if [ "$kind" = none ]; then
+    echo "status=not_applicable"
+  else
+    listing=""
+    if command -v sudo >/dev/null 2>&1 && [ -x "$WRAPPER" ]; then
+      # -n: parola sorma; -k: onbellekli kimlik kullanma/guncelleme
+      listing=$(run sudo -n -k "$WRAPPER" 2>/dev/null)
+    fi
+    if [ -n "$listing" ]; then
+      printf '%s\n' "$listing"
+    else
+      echo "status=no_docker_access"
+    fi
+  fi
+
+  echo "[end]"
+} | head -c "$MAX_OUTPUT_BYTES"

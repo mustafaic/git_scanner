@@ -85,3 +85,19 @@ def test_daily_open_counts_opened_and_closed_same_day_never_counted():
 
 def test_daily_open_counts_empty_window_returns_empty_list():
     assert daily_open_counts([], dt.date(2026, 1, 1), 0) == []
+
+
+def test_trend_series_share_one_zero_based_scale():
+    small = trend_polyline_points([1, 2], width=100.0, height=100.0, padding=0.0, peak=10)
+    big = trend_polyline_points([10, 10], width=100.0, height=100.0, padding=0.0, peak=10)
+    assert [float(p.split(",")[1]) for p in small.split(" ")] == [90.0, 80.0]
+    assert [float(p.split(",")[1]) for p in big.split(" ")] == [0.0, 0.0]
+    flat_zero = trend_polyline_points([0, 0], width=100.0, height=100.0, padding=0.0)
+    assert [float(p.split(",")[1]) for p in flat_zero.split(" ")] == [100.0, 100.0]
+
+
+def test_daily_open_counts_accepts_grouped_weights():
+    start = dt.date(2026, 1, 1)
+    counts = daily_open_counts([(start, None), (start, dt.date(2026, 1, 2))], start, 3, weights=[5, 2])
+    assert counts == [7, 5, 5]
+

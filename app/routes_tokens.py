@@ -35,12 +35,21 @@ def list_tokens(request: Request, db: DbSession = Depends(get_db), user: User = 
 @router.post("/tokens")
 def create_token(
     request: Request,
-    name: str = Form(...),
+    name: str = Form(""),
     expires_in_days: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_user),
     _csrf: None = Depends(require_csrf),
 ):
+    name = name.strip()
+    if not 1 <= len(name) <= 200:  # kolon siniri; adsiz token sonradan ayirt edilemez
+        tokens = db.execute(
+            select(ApiToken).where(ApiToken.user_id == user.id).order_by(ApiToken.created_at.desc())
+        ).scalars().all()
+        return render_page(
+            request, "api_tokens.html",
+            {"tokens": tokens, "new_raw_token": None, "flash_error": "Token adı zorunlu (en çok 200 karakter)."},
+            user=user, status_code=400)
     expires_at = None
     if expires_in_days.strip():
         try:

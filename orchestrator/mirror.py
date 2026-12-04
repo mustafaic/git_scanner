@@ -13,6 +13,8 @@ import gzip
 import hashlib
 import io
 import logging
+import os
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -65,9 +67,17 @@ def sync_osv_ecosystem_db(
     if response.status_code != 200:
         return MirrorSyncResult(source, False, error=f"HTTP {response.status_code}")
 
+    # V3-0 B3: (1) gecerli bir zip degilse mevcut DB'nin ustune YAZMA (yarim/
+    # bozuk indirme worker'in okudugu dosyayi bozmasin); (2) gecici dosyaya
+    # yazip os.replace ile ATOMIK degistir (worker salt-okunur mount'tan
+    # esanli okurken yarim dosya gormez).
+    if not zipfile.is_zipfile(io.BytesIO(response.content)):
+        return MirrorSyncResult(source, False, error="invalid_zip")
     target_dir = db_cache_dir / "osv-scalibr" / ecosystem
     target_dir.mkdir(parents=True, exist_ok=True)
-    (target_dir / "all.zip").write_bytes(response.content)
+    tmp_path = target_dir / "all.zip.tmp"
+    tmp_path.write_bytes(response.content)
+    os.replace(tmp_path, target_dir / "all.zip")
     checksum = hashlib.sha256(response.content).hexdigest()
     return MirrorSyncResult(source, True, item_count=len(response.content), checksum=checksum)
 

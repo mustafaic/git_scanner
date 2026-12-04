@@ -71,9 +71,11 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 
 ## Bilinen tasarım sınırlamaları (davranış, bug değil)
 
-14. **Sadece varsayılan dal (default branch) taranır.** Diğer dallardaki
-    zafiyetler/secret'lar hiç görünmez (`app/templates/coverage.html`
-    "Bilinen kör noktalar" bölümünde panelde de gösterilir).
+14. **Varsayılan olarak yalnızca default branch taranır** (V3-1 R2 ile
+    güncellendi). `EXTRA_REFS_BRANCH_PATTERNS` / `EXTRA_REFS_LAST_TAGS`
+    ile ek branch/tag taranabilir; yapılandırılmazsa diğer dallardaki
+    zafiyetler görünmez (Coverage "Bilinen kör noktalar"da gösterilir).
+    Secret taraması ek ref'ler için YOK (zaten tüm geçmişi tarar).
 15. **"Lockfile'sız repo" sinyali gürültülü.** `orchestrator/extraction.py`
     bir repoda hiç lockfile bulamadığında `details.files=[]` yazar; bu,
     "repo'da lockfile eksik" ile "repo'nun hiç bağımlılığı yok" durumlarını
@@ -127,3 +129,208 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     "App'e geçir" gibi bir buton YOK; admin'in token'ı yeniden eklemesi
     (aynı "+ Proje Ekle" formuyla) veya doğrudan veritabanında
     `discovered_via='github_app'` yapması gerekir.
+
+## V3-1 ile gelen sınırlar (2026-11-24)
+
+25. **Ek ref taraması saatlik REST yoklamasıdır** (varsayılan dal gibi GraphQL toplu
+    yoklama değil): ek ref'teki commit en geç `EXTRA_REFS_CHECK_INTERVAL_MINUTES` (60 dk)
+    sonra görülür. Repo başına üst sınır 10 ref. "Son N tag" sıralaması GitHub'ın
+    belgelenmemiş `/tags` sırasına değil, sayısal sürüm anahtarına dayanır
+    (ASSUMPTIONS #20). Bir ref'in ilk taraması baseline'dır (bildirim yok). Ek ref
+    bulguları `findings.ref` ile ayrıdır; aynı CVE iki ref'te iki ayrı bulgudur. Ek
+    ref'ler için per-repo yapılandırma arayüzü YOK (yalnızca global env; `repo_refs`
+    tablosu yalnız izleme durumu tutar).
+26. **Hibrit Hat A: pnpm'de yalnızca-dev bağımlılıklar envantere girmez** (Trivy
+    `--include-dev-deps` pnpm'i desteklemiyor, V3-1'de doğrulandı). `requirements.txt`'te
+    yalnız `==` ile sabitlenmiş satırlar envantere girer; sabitlenmemişler R4'e/Coverage'a gider.
+    Yalnızca pnpm-lock.yaml, requirements.txt, uv.lock eklendi; pdm.lock, bun.lock,
+    packages.config, pom.xml vb. doğrulanmadığı için Coverage "tanınmayan manifest"te kalır.
+27. **R4 manifest eşleşmesi dardır:** yalnız `package.json` (lockfile'sız) ve
+    `requirements.txt` (sabitlenmemiş satırlar); pyproject.toml/Cargo.toml/composer.json/
+    Gemfile için kısıt çıkarılmaz (Coverage'da "lockfile'sız manifest" olarak görünür). Sonuç
+    asla VERIFIED değildir. Kısıt/advisory ayrıştırılamazsa **Needs Review** üretilir
+    (onaylı politika) → belirsiz kısıtların çok olduğu repolarda gürültü beklenir. `!=`
+    dışlamaları yok sayılır (muhafazakâr: fazladan Needs Review olabilir, kaçırma olmaz).
+    Hat B döngüsünde çalışır; manifest bulgularının KEV/EPSS zenginleştirmesi mirror
+    döngüsünde (≤ mirror aralığı) uygulanır ve bildirim üretmez.
+28. **R6 varsayılan görünüm davranış değişikliğidir:** v2'de `/findings` tüm açık
+    bulguları gösteriyordu; artık CVSS ≥ 7, KEV veya skorsuz olanlar gösterilir, gizlenen
+    sayı ekranda yazılır ve `?show=all` ile açılır. Dışa aktarımlar (CSV/JSON/API) etkilenmez;
+    Dashboard sayaçları/Analitik hâlâ tüm açık bulguları sayar.
+29. **Canary yalnızca OSV-Scanner yolunu (npm sentetik paketi) + DB ingest'i doğrular:**
+    Trivy envanter yolunu, manifest eşleşmesini ve ek ref yolunu doğrulamaz; ayrıca
+    mirror'daki GERÇEK DB'nin bozuk olduğunu yakalamaz (izole DB kullanır; onu B3 kapısı
+    ve Coverage tazelik tablosu izler).
+30. **KEV'e sonradan girme bildirim üretmez:** `KEV_ADDED` olayı kaydedilir ve bulgunun
+    öncelik/SLA'sı güncellenir, ama "kritik anlık bildirim" yalnız YENİ oluşan bulgu için
+    tetiklenir (v2 davranışı korundu).
+31. **R1 ikinci eşleştirme motoru (Trivy) etkin DEĞİL.** Trivy yalnız envanter için
+    kullanılıyor; iki motorun birleştirilmesi (`scan_sources.engine`, confidence,
+    çelişki gösterimi) gerçek repo ölçümü ve onay beklediği için yazılmadı
+    (`tools/engine_union.py` ölçüm aracı hazır).
+32. **NuGet/Packagist ad normalizasyonu (küçük harf) gerçek OSV çıktısıyla DOĞRULANMADI**
+    (yalnız PyPI için B2 deneyle yeniden üretildi); `unmatched_vulnerable_packages` güvenlik
+    ağı herhangi bir uyuşmazlığı Coverage'da gösterir.
+## V3-2 ile gelen sınırlar (2026-11-24)
+
+33. **İmaj taraması varsayılan KAPALI** (`IMAGE_SCAN_ENABLED=false`). Açılana kadar Dockerfile/compose
+    referansı toplanmaz, registry'ye ve Trivy DB mirror'ına bağlanılmaz.
+34. **Yalnız varsayılan dal.** Ek ref'lerde (R2) imaj referansı toplanmaz. `COPY --from=<imaj>` /
+    `RUN --mount=from=<imaj>` ile kullanılan harici imajlar toplanmaz (ASSUMPTIONS #26).
+35. **Build-arg/`.env` görünmez:** varsayılan ARG ile çözülen referanslar dağıtılan imajdan farklı
+    olabilir (`via_default_arg` rozeti). Çözülemeyenler Coverage'da UNRESOLVED_REF.
+36. **Repo referansları tek platform** (`IMAGE_PLATFORM`, varsayılan linux/amd64, ASSUMPTIONS #24); çalışan
+    imajlar container'ın kendi OS/mimarisiyle çekilir (A2).
+37. **Registry allowlist:** listede olmayan registry'ye HİÇ bağlanılmaz → o imajlar NOT_ASSESSED
+    (`registry_not_allowed`). Bu bir SSRF savunmasıdır; kurumsal registry'yi ops ekler.
+    **Gizlilik notu:** çözülen imajın adı (`acme/app:1.2`) o registry'ye gider — Docker Hub izinli ise
+    Docker Hub'a özel namespace adları da gider. Özel imajlar için yalnız kurum içi registry'yi listeleyin.
+38. **Bildirim ve dışa aktarma** imaj bulguları için A4'te eklendi (sınırları #79–84).
+39. **A1 "aksiyon grupları" sayfası 2026-11-11'de kullanıcı kararıyla kaldırılmıştı** (THREAT_MODEL madde 1:
+    komut ipucu üretimi yok). V3 brief'indeki "base imaj X→Y N bulguyu kapatır" bu yüzden YAPILMADI;
+    onun yerine imaj başına "yeniden build ile kapanabilir (yama mevcut)" ve "düzeltme yok" sayıları
+    gösterilir. Hedef tag (Y) önerilmez: tag sıralaması için güvenilir bir kaynak yok.
+40. **Disk:** `image_store` için sert kota yok; savunma = çekim öncesi manifest boyut/katman limiti,
+    `IMAGE_MIN_FREE_BYTES` boş yer koşulu, çekim sonrası dizin boyutu kontrolü, worker `/tmp` 2 GB,
+    iş zaman aşımı. Sıkıştırılmamış katman bombası ancak zaman aşımı/tmpfs ile sınırlanır
+    (`trivy --max-image-size` deneysel olduğu için kullanılmadı). Trivy DB (1.8 GB) iki sürümle ≈ 3.6 GB.
+41. **Ubuntu ESM / vendor-ESM:** imajlarda da ESM'ye bağlı düzeltmeler görünmez (ASSUMPTIONS #18);
+    EOL tabanlı imajlar Coverage'da işaretlenir ("sonuçlar eksik olabilir").
+42. **Orchestrator tek süreç varsayımı** (staging kilidi, ASSUMPTIONS #27).
+43. **İmaj envanteri DB'de** (gzip CycloneDX, temizlenmiş; imaj başına ~5-250 KB). Kullanılmayan imajların
+    envanteri 14 gün sonra silinir; yeniden kullanılırsa yeniden çekilir.
+## V3-3 ile gelen sınırlar (2026-11-24)
+
+44. **Sunucu taraması varsayılan KAPALI** (`HOST_SCAN_ENABLED=false`); açılmadan önce SOC bildirimi, scanner IP allowlist'i ve yazılı onay (RUNBOOK §13).
+45. **Desteklenen OS:** yalnız Debian, Ubuntu, RHEL (spike ile doğrulananlar). CentOS/Rocky/Alma/Oracle/SUSE/Alpine host'lar NOT_ASSESSED (`os_unsupported`).
+    **RHEL doğruluğu gerçek RHEL'de ölçülmedi** (ASSUMPTIONS #30); Vuls/OpenSCAP çapraz kontrolü YAPILMADI (lab VM gerekir).
+46. **3. parti paket tespiti sezgiseldir:** ad listesi (docker-ce, containerd.io, mongodb-org*…) + sürüm eki (pgdg, nodesource, ~codename) + RPM vendor.
+    Rastgele PPA/özel depo paketi dpkg'de TESPİT EDİLEMEZ ve distro advisory'siyle (yanlış) eşleşebilir (apt origin verisi toplanmıyor).
+    Maintainer-alan adı yöntemi %12 yanlış pozitif verdiği için REDDEDİLDİ.
+47. **Docker engine/containerd/runc (S5):** A3'te uygulandı (onaylı); sınırları #71–73.
+48. **Kernel:** yalnız çalışan kernel'in paketleri taranır; eski kernel paketleri gürültü olmasın diye atlanır (sayısı taramada gösterilir).
+    Canlı yama (livepatch/kpatch) durumu BİLİNMEZ → livepatch'li host'ta kernel bulgusu fazla raporlanabilir.
+49. **Ubuntu ESM kuralı sentetik testli** (VERIFIED_FACTS #27); ESM'ye bağlı düzeltmeler çoğunlukla zaten DB'de görünmez (EOL rozeti şart).
+50. **Sanity gate muhafazakârdır (A1):** paket sayısı eşik dışı veya OS ailesi değişimi PARTIAL olur ve taban
+    değişmez; meşru büyük değişimde admin "Envanteri taban olarak kabul et" demedikçe o sunucuda bulgu kapanmaz.
+    Eşik içinde kademeli küçülme (her turda <%50) kapıya takılmaz.
+51. **Executor tek makine, tek süreç.** Ağ kısıtı compose'ta `ssh-gate` ile uygulanır (izinli IP/port); Docker host
+    ele geçirilirse geçerli değildir → kurum güvenlik duvarında ikinci kısıt gerekir. Executor ayrı, kısıtlı DB
+    rolü kullanır; `app`, `orchestrator`, `watchdog` hâlâ ana DB kullanıcısıyla bağlanır.
+52. **Bildirim, dışa aktarma, elle durum** sunucu bulguları için A4'te eklendi (sınırları #79–84).
+
+## A1 ile gelen sınırlar (2026-12-01)
+
+53. **Gerçek sunucuda denenmedi.** SSH, wrapper, sudo, ssh-gate ve kurulum betiği konteyner hedeflerde sınandı.
+54. **Toplayıcı bütünlük aracı değildir:** ele geçirilmiş host temiz envanter döndürebilir. Güncellenmiş ama
+    yeniden başlatılmamış servisin bellekteki eski kütüphanesi görülmez.
+55. **Rootless Podman** container'ları görünmez (wrapper root'un runtime'ını okur) ve ayrıca işaretlenmez.
+    Podman'da rootful desteklenir (konteynerde sınandı).
+56. **Kill-switch** süren SSH oturumunu keser; hostta başlamış paket sorgusu kendi zaman aşımına (≤60 sn),
+    wrapper ≤40 sn'ye kadar sürebilir. Wrapper çıktısı 40 sn / 500 container sınırında `partial` olur.
+57. **EOL tablosu** statiktir (`core/data/eol.json`, as-of 2026-12-01); yenilemek elle (`tools/generate_eol_table.py`).
+    RHEL 6/7 tarihleri resmi emeklilik duyurusundan elle eklenir (lifecycle API'si döndürmüyor).
+58. **EL6** denenemedi (konteyner imajı bu çekirdekte çalışmadı); `/etc/os-release` olmadığı için büyük olasılıkla
+    `os_not_detected` olur.
+59. **Egress katmanı** isteğe bağlıdır; SMTP'yi taşımaz, `app`/`watchdog`'u kapsamaz (RUNBOOK §14).
+60. **RHEL kapısı** A3'te eklendi (#74).
+
+## A2 ile gelen sınırlar (2026-12-01)
+
+61. **Kapanış gecikmesi:** `IMAGE_NOT_RUNNING` günlük toplama + 6 saatlik imaj döngüsünden sonra görünür.
+62. **Muhafazakâr açık kalma:** ulaşılamayan, devre dışı ya da envanteri sürekli `partial` olan sunucunun son
+    bilinen imajları "çalışıyor" sayılır (Coverage'da sunucu bayat görünür).
+63. Container adı **ve** runtime depolama biçimi aynı anda değişirse bir kapanış + yeniden açılış olabilir.
+64. Yalnız registry'de doğrulanan imaj taranır; yerel build, izinsiz registry, doğrulanamayan → NOT_ASSESSED.
+65. **Geri çekilen (withdrawn) advisory** ayrı gerekçeyle değil `not_present_in_latest_successful_scan` ile
+    kapanır (Trivy çıktısı ayırt etmiyor).
+66. **LRU yok:** imaj içeriği/arşivi taramadan hemen sonra silinir; envanter yaşa göre temizlenir.
+67. **Çekim kuyruğu:** döngü başına `IMAGE_MAX_PULLS_PER_CYCLE` (5); çok imajlı ilk açılış günler sürebilir.
+68. **`docker save` yolu:** elle çalışır, panelde yok; içe aktarma sonraki imaj döngüsünü bekler; katman içerikleri
+    imaj ID'sine karşı hash'lenmez (yalnız config/manifest zinciri) — ele geçirilmiş host yanlış içerik
+    gönderebilir; executor sunucu bazında onayı denetlemez (kapı: hosta ayrı kurulum + ayrı anahtar + global
+    bayrak; onay içe aktarmada). Aynı imaj ID'si başka sunucuda çalışıyorsa envanter ona da uygulanır.
+69. "Taban imaj X→Y" önerisi yok (K2 onaysız).
+
+## A3 ile gelen sınırlar (2026-12-01)
+
+70. **Birleşimin doğruluğu (precision) ölçülmedi.** Tek motorun bulduğu kayıtlar vendor tracker'ıyla
+    doğrulanmadı; panelde "yalnız Grype / yalnız Trivy" olarak ayrılır. EOL Ubuntu'da bulguların neredeyse
+    tamamı yalnız Grype'tandır (çoğu `WONT_FIX`).
+71. **Runtime paketleri yaklaşık eşleştirilir** (üst sürüm ↔ Go modülü): dağıtım dışı paketin geri taşınan
+    yaması sürüm numarasına yansımazsa fazla, modül adı değişirse eksik bulgu olabilir. Kesinlik ölçülmedi.
+72. **Docker Engine ≥ 29:** bazı OSV Go kayıtlarında üst sınır yok; düzeltilmiş sürümde de eşleşir
+    (ölçüm: 29.10.1 için 5 bulgu, 29.3.1'de düzeltilen CVE-2026-34040 dahil). "Üst sınır yok: doğrulayın"
+    etiketlenir; büyük olasılıkla yanlış alarmdır.
+73. **containerd.io içindeki runc** sürümü paket meta verisinden bilinemez → NOT_ASSESSED. Eşlenmeyen
+    paketler: `docker-ce-rootless-extras`, `docker-scan-plugin`, semver'e çevrilemeyen sürümler.
+74. **RHEL:** gerçek RHEL'de doğrulanmadı. Prod'da kapalı (`RHEL_VALIDATED=false`); non-prod'da çalışır ve
+    "doğrulanmadı" etiketlenir. Abonelik/EUS/content-set ayrımı yok; EUS düzeltme kanalı kapalıdır.
+75. **Grype NVD (CPE) eşleşmeleri alınmaz** (backport'u yok sayar). Alpine'da bu yüzden Grype yalnız Alpine
+    güvenlik verisindeki kayıtları ekler; CPE ile bulunacak düzeltilmemiş kayıtlar görünmez.
+76. **Motor kapatılırsa** (`GRYPE_ENABLED=false`) ya da kalıcı bozulursa, onun bildirdiği bulgular açık kalır
+    ve taramalar `partial` olur; elle kapatma yok.
+77. **Disk/egress:** Grype DB ~3.5 GB × 2 sürüm; yeni dış alan adı `grype.anchore.io`.
+78. Eski ikili-paket bazlı sunucu bulguları migration 0015 ile birleştirilir; geri alınamaz (yedek).
+
+## A4 ile gelen sınırlar (2026-12-01)
+
+79. **Anlık bildirim yalnız** baseline olmayan, CVSS ≥ 9 ya da KEV imaj/sunucu bulguları ve host anahtarı
+    uyuşmazlığı içindir; diğerleri günlük özette sayı olarak yer alır. Pencere 48 saattir: kanal daha geç
+    açılırsa eski bulgular bildirilmez.
+80. **Baseline:** sunucunun ve imajın ilk eklenişi sessizdir. Daha önce envanteri alınmış bir sunucuya
+    kurulan yeni imaj bildirilir. Repo referansından gelen yeni digest (etiket değişimi) bildirilmez.
+81. Bir mesajda en çok 50 satır listelenir; kalanı "panelde" olarak sayılır ve tekrar gönderilmez.
+82. **Elle durum** tek tek bulgu içindir (toplu işlem yok); `ACCEPTED_RISK` süresizdir. İmaj bulgusunda durum
+    digest'e bağlıdır: yeni imaj aynı zafiyeti taşıyorsa yeni, açık bulgu oluşur.
+83. İmaj/sunucu bulgularında **SLA tarihi ve sahip bazlı yönlendirme yok** (yalnız repo bulgularında).
+84. Dışa aktarma 20 000, API 1 000 satırla sınırlıdır (sayfalama yok).
+85. Aksiyon grupları ("X→Y N bulguyu kapatır") eklenmedi. **Karar (2026-12-01):** K2 eklenmeyecek (özellik
+    2026-11-11'de kullanıcı isteğiyle kaldırılmıştı; istenirse ayrıca ele alınır).
+
+## A5 ile gelen sınırlar (2026-12-01)
+
+86. **Pilot yapılmadı:** gerçek sunucuda etki, iz ve doğruluk ölçülmedi ([IMPACT_REPORT.md](IMPACT_REPORT.md)).
+87. **Doğruluk ölçümü** açık Debian/Ubuntu konteyner imajları ve dağıtım verisiyle sınırlıdır: çekirdek,
+    RHEL ailesi, Alpine, dil paketleri, 3. parti depolar ölçülmedi ([ACCURACY.md](ACCURACY.md)).
+88. **Ubuntu 20.04:** yalnız genişletilmiş destekte (ESM) düzeltilen kayıtlar panelde "düzeltilmeyecek" ya da
+    yamasız görünür; düzeltme Ubuntu Pro ile alınabilir. Bu kayıtları yalnız ikinci motor (Grype) bulur
+    (ölçümde 83'ün 56'sı).
+89. **`linux-libc-dev`** için ölçümde Grype bulgu üretmedi; bu paketin bulguları yalnız Trivy'dendir ve
+    sayıca baskındır (bir Python imajında 10 000'den fazla).
+90. **Dış trafik denetimi** orchestrator'ın HTTP(S) yollarını kapsar. SMTP, panel "Teams testi", watchdog
+    ping'i, yedek kayıt aynaları ve gerçek registry/GHES kimlik akışları denetim dışıdır.
+91. **Pilot iz denetimi** belirli dizinleri, tarama kullanıcısının süreç/dosyalarını, Docker olaylarını (son
+    256; canlı kayıt `events` ile) ve sistem günlüğünü kapsar; bütünlük izleme aracı değildir.
+
+## Lab pilotunda görülen sınırlar (2026-12-01)
+
+92. **İmajlardaki Java arşivleri taranmaz** (JAR/WAR/EAR/PAR atlanır; Java veritabanı indirilmez). Bu
+    kütüphaneler için "bulgu yok" temiz demek değildir.
+93. **containerd imaj deposu** (Docker 29+ varsayılanı): yerel build imajın da `RepoDigests` kaydı vardır ve
+    registry imajından ayırt edilemez. İzinli listede `docker.io` varsa öneksiz yerel imaj adı Docker Hub'a
+    sorulur (lab'da gözlendi). **Şirket kurulumunda `docker.io` ya da başka bir genel registry eklemeyin.**
+    Yerel build yalnız klasik depoda (boş `RepoDigests`) kesin ayrılır ([IMAGE_SPIKE.md](IMAGE_SPIKE.md) §3).
+    İzinli listede yalnız iç registry varsa dışarı ad gitmez. **Karar (2026-12-01):** yalnız iç registry
+    kullanılacak; kod değişikliği yapılmadı. Genel registry eklenecekse önce koruma yazılmalı.
+94. **Ubuntu 25.10+ `coreutils-from` geçiş paketleri:** Grype, `coreutils` ikili adını GNU coreutils
+    kaydıyla eşleştirip düzeltilmiş sistemde de "yaması var" diyebilir (lab: 2 yanlış bulgu).
+95. **Masaüstü servisleri kurulu hostlarda** tarama girişi `systemd --user` servislerini başlatır (oturum
+    kapanınca durur), `/dev/shm` altında geçici dosya oluşabilir ve ev dizinine yazamayan servisler günlüğe
+    hata yazar. `secscanner` için kullanıcı yöneticisi maskelenmez.
+96. **Yeni yayımlanan düzeltmeler** veritabanı güncellenene kadar "yama yok" görünür.
+97. **E-posta yeniden deneme:** altyapı uyarıları gönderilemezse sonraki döngüde yeniden denenir; SCA /
+    secret anlık bildirimleri ve günlük özet yeniden **denenmez** (hata loglanır, kayıt "gönderildi" gibi
+    durur).
+98. **E-posta kimlik doğrulaması** yalnız kullanıcı + parola ya da kimliksiz relay'dir (OAuth2 yok). Gerçek
+    kurum posta sunucusunda denenmedi.
+99. **Envanterde paket arama** yalnız ad eşleştirir (sürüm karşılaştırması yok), her varlığın son
+    envanterine bakar, 200 satırda kesilir; imajlarda Java kütüphaneleri yoktur.
+100. **Listelenemeyen runtime uyarısı** paket envanterinden çıkarılır: betikle kurulan (paketsiz) k3s,
+    nerdctl vb. fark edilmez.
+101. **Analiz sayfaları** tüm önem derecelerini sayar; bulgu listelerinin varsayılan görünümü (CVSS ≥ 7 /
+    KEV) daha az satır gösterir. 90 günlük eğilim yeniden açılmaları geçmişe yansıtmaz.
+102. **Günlük özet yalnız CVSS ≥ 7 sayar.** Skoru olmayan ya da 7'nin altında olup KEV'de bulunan bulgu özete
+    girmez (anlık bildirim ve analiz sayfaları bunları ayrıca gösterir). "Kapanan" son
+    `DAILY_JOBS_INTERVAL_HOURS` saatte RESOLVED olanlardır; yanlış pozitif / kabul edilen risk kapanış sayılmaz.
+    "Hâlâ açık" baseline bulguları da içerir. Özet "yeni bulgu" sayısını vermez (sade tutuldu).

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_charts.html" import stat, donut, hbar_card, trend_card, sla_card, analytics_nav %}
+{% block title %}Docker analizi{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>Docker imaj analizi</h2>
+  <div class="page-actions"><a class="btn" href="/infra/images">İmaj listesi</a><a class="btn" href="/infra/findings">İmaj bulguları</a></div>
+</div>
+{{ analytics_nav("/analytics/images") }}
+
+<div class="stat-grid animate-in">
+  {{ stat(data.open, "Açık imaj bulgusu", "primary", href="/infra/findings?show=all") }}
+  {{ stat(data.kev, "KEV (aktif sömürülen)", "alert") }}
+  {{ stat(data.epss_high, "Yüksek istismar olasılığı (EPSS ≥ %10)", "alert") }}
+  {{ stat(data.patchable, "Yeniden build ile kapanabilir") }}
+  {{ stat(data.overdue, "SLA'sı geçmiş bulgu", "alert") }}
+</div>
+<div class="stat-grid">
+  {{ stat(image_count, "Kullanımdaki imaj") }}
+  {{ stat(ready, "Envanteri çıkarılan imaj") }}
+  {{ stat(containers, "Çalışan container") }}
+  {{ stat(not_assessed, "Taranamayan container", "alert", href="/coverage#image-coverage") }}
+  {{ stat(eosl, "EOL tabanlı imaj", "alert") }}
+</div>
+
+<div class="donut-row">
+  {{ donut(severity_donut, "Önem derecesi dağılımı", "açık bulgu", "Şu an açık imaj bulgusu yok.") }}
+  {{ donut(fix_donut, "Yama durumu dağılımı", "açık bulgu", "Şu an açık imaj bulgusu yok.") }}
+</div>
+
+{{ trend_card("Son 90 günde açık imaj bulgusu", trend, "Henüz trend gösterecek kadar veri yok.") }}
+{{ sla_card(sla_rows) }}
+
+<div class="card">
+  <h3>En riskli 10 imaj</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>İmaj</th><th>Critical + High + KEV</th><th>Açık</th><th>KEV</th><th>Yaması olan</th><th>Sunucu / container</th></tr></thead>
+    <tbody>
+      {% for r in image_rows %}
+      <tr class="row-link" data-href="/infra/images/{{ r.digest }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="/infra/images/{{ r.digest }}">{{ r.label }}</a></td>
+        <td>{{ r.high }}</td><td>{{ r.open }}</td><td>{{ r.kev }}</td><td>{{ r.patch }}</td>
+        <td>{% if r.containers %}{{ r.hosts }} / {{ r.containers }}{% else %}<span class="muted">çalışmıyor</span>{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">Açık bulgusu olan imaj yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="analytics-grid">
+  {{ hbar_card("En çok bulgu taşıyan paketler", packages, "Açık bulgu yok.") }}
+  {{ hbar_card("Taban işletim sistemi (kullanımdaki imajlar)", os_dist, "İmaj verisi yok.") }}
+  {{ hbar_card("Taranamayan container nedenleri", reasons, "Taranamayan container yok.") }}
+  {{ hbar_card("Bulguyu bildiren motor", engines, "Açık bulgu yok.", hint="Yalnız tek motorun bildirdiği bulgular elle doğrulanmaya daha açıktır.") }}
+</div>
+<p class="hint">Java arşivleri (JAR/WAR/EAR/PAR) taranmaz; imajlardaki Java kütüphaneleri bu sayılarda yoktur.</p>
+
+<div class="card" id="priority">
+  <h3>Öncelikli imaj bulguları</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>Paket</th><th>Zafiyet</th><th>CVSS</th><th>KEV</th><th>Fix</th><th>İmaj</th></tr></thead>
+    <tbody>
+      {% for f in priority %}
+      <tr class="row-link" data-href="/infra/findings/{{ f.id }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="/infra/findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
+        <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+        <td>{{ f.severity_cvss_score | severity_badge }}</td>
+        <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %}</td>
+        <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
+        <td><code>{{ f.image_digest[7:19] }}</code></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">Aksiyon gereken bulgu yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

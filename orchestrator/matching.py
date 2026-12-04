@@ -21,7 +21,7 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -31,11 +31,13 @@ from core.finding_model import (
     STATUS_RESOLVED,
     BuiltFinding,
     build_findings_for_component,
+    component_key,
     ingest_lockfile_findings,
     normalize_version_for_ecosystem,
 )
 from core.lockfile_parser import ParsedComponent
-from core.models import AdvisoryMirrorSync, ComponentSnapshot, Finding, ScanRun
+from core.enrichment import enrich_findings
+from core.models import DEFAULT_REF, AdvisoryMirrorSync, ComponentSnapshot, Finding, ScanRun
 from core.notifications import (
     CHANNEL_EMAIL,
     EVENT_CRITICAL_SCA_FINDING,
@@ -51,6 +53,7 @@ from core.worker_protocol import (
     clear_staging,
     is_result_ready,
     read_result,
+    serialized_staging,
     stage_input_file,
     write_job,
 )
@@ -63,9 +66,10 @@ WORKER_POLL_INTERVAL_SECONDS = 0.3
 REQUIRED_FRESH_SOURCES = ("kev", "epss")
 
 
+@serialized_staging
 def run_osv_scan_job(
     staging_dir: Path, binary_path: str, db_cache_dir: str, input_filename: str, content: bytes,
-    timeout_seconds: int = WORKER_JOB_TIMEOUT_SECONDS,
+    timeout_seconds: int = WORKER_JOB_TIMEOUT_SECONDS, db_profile: Optional[str] = None,
 ) -> Tuple[int, List[NormalizedPackageMatch]]:
     """Worker'a bir 'osv_scan' isi verir (dosya tabanli protokol uzerinden,
     gercek calistirmada worker/main.py bunu isler). Donen: (exit_code, matches)."""
@@ -73,7 +77,7 @@ def run_osv_scan_job(
 
     clear_staging(staging_dir)
     stage_input_file(staging_dir, input_filename, content)
-    write_job(staging_dir, WorkerJob(job_id=str(uuid.uuid4()), job_kind="osv_scan", input_filename=input_filename))
+    write_job(staging_dir, WorkerJob(job_id=str(uuid.uuid4()), job_kind="osv_scan", input_filename=input_filename, db_profile=db_profile))
 
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
@@ -87,12 +91,19 @@ def run_osv_scan_job(
     raise RuntimeError(f"Worker osv_scan zaman asimi: {input_filename}")
 
 
-def is_advisory_data_fresh(session: Session, max_age_seconds: int) -> bool:
+def required_fresh_sources(ecosystems: Optional[Iterable[str]] = None) -> List[str]:
+    """V3-0 B3: v2'de yalniz KEV/EPSS zorunluydu; OSV ekosistem DB'si bayat
+    olsa bile 'taze' gorunuyordu. Artik kullanilan HER ekosistemin
+    `osv-<ekosistem>` kaynagi de zorunlu (kullanilmayan ekosistem engellemez)."""
+    return [*REQUIRED_FRESH_SOURCES, *(f"osv-{e}" for e in sorted(set(ecosystems or [])))]
+
+
+def is_advisory_data_fresh(session: Session, max_age_seconds: int, ecosystems: Optional[Iterable[str]] = None) -> bool:
     """master_prompt.md 3.3/4.6: senkron basarisiz/bayatsa hicbir bulgu
-    kapanmaz. Zorunlu kaynaklarin (KEV, EPSS) HER BIRI icin en son BASARILI
-    senkron max_age_seconds icinde olmali."""
+    kapanmaz. Zorunlu kaynaklarin (KEV, EPSS + ilgili OSV ekosistemleri)
+    HER BIRI icin en son BASARILI senkron max_age_seconds icinde olmali."""
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=max_age_seconds)
-    for source in REQUIRED_FRESH_SOURCES:
+    for source in required_fresh_sources(ecosystems):
         latest = session.execute(
             select(func.max(AdvisoryMirrorSync.synced_at)).where(
                 AdvisoryMirrorSync.source == source, AdvisoryMirrorSync.succeeded.is_(True)
@@ -101,6 +112,13 @@ def is_advisory_data_fresh(session: Session, max_age_seconds: int) -> bool:
         if latest is None or latest < cutoff:
             return False
     return True
+
+
+def current_ecosystems(session: Session, repo_id: Optional[int] = None) -> List[str]:
+    stmt = select(ComponentSnapshot.ecosystem).where(ComponentSnapshot.is_current.is_(True)).distinct()
+    if repo_id is not None:
+        stmt = stmt.where(ComponentSnapshot.repo_id == repo_id)
+    return list(session.execute(stmt).scalars().all())
 
 
 def _notify_critical_sca_findings(
@@ -154,11 +172,12 @@ def run_immediate_match(
     smtp_settings: Optional[SmtpSettings] = None,
     notify_recipients: Optional[List[str]] = None,
     teams_settings: Optional[TeamsSettings] = None,
+    ref: str = DEFAULT_REF,
 ) -> ScanRun:
     """Bir repo'nun TEK bir degisen lockfile'i icin anlik eslestirme
     (master_prompt.md 3.3: "commit sonrasi aninda eslestirme")."""
     scan_run = ScanRun(
-        run_type="immediate_match", repo_id=repo_id, lockfile_path=lockfile_path,
+        run_type="immediate_match", repo_id=repo_id, ref=ref, lockfile_path=lockfile_path,
         lockfile_blob_sha=lockfile_blob_sha, scanner_name="osv-scanner", status="success",
     )
     session.add(scan_run)
@@ -182,18 +201,19 @@ def run_immediate_match(
 
     components = session.execute(
         select(ComponentSnapshot).where(
-            ComponentSnapshot.repo_id == repo_id, ComponentSnapshot.lockfile_path == lockfile_path,
-            ComponentSnapshot.is_current.is_(True),
+            ComponentSnapshot.repo_id == repo_id, ComponentSnapshot.ref == ref,
+            ComponentSnapshot.lockfile_path == lockfile_path, ComponentSnapshot.is_current.is_(True),
         )
     ).scalars().all()
 
-    matches_by_key = {
-        (m.ecosystem, m.name, normalize_version_for_ecosystem(m.ecosystem, m.version)): m for m in matches
-    }
+    matches_by_key = {component_key(m.ecosystem, m.name, m.version): m for m in matches}
+    unmatched = find_unmatched_vulnerable_packages(
+        matches, {component_key(c.ecosystem, c.name, c.version) for c in components}
+    )
 
     built: List[BuiltFinding] = []
     for comp in components:
-        key = (comp.ecosystem, comp.name, normalize_version_for_ecosystem(comp.ecosystem, comp.version))
+        key = component_key(comp.ecosystem, comp.name, comp.version)
         match = matches_by_key.get(key)
         if match is None or not match.vulnerabilities:
             continue
@@ -205,11 +225,33 @@ def run_immediate_match(
     # DB bayatsa Hat B basariyla calismis olsa da bulgu KAPATILAMAZ (4.6);
     # ingest_lockfile_findings'e "success" DISINDA bir durum veririz.
     ingest_status = "success" if db_is_fresh else "needs_review"
-    stats, created_findings = ingest_lockfile_findings(session, repo_id, lockfile_path, scan_run.id, ingest_status, built, is_baseline)
+    stats, created_findings = ingest_lockfile_findings(session, repo_id, lockfile_path, scan_run.id, ingest_status, built, is_baseline, ref=ref)
+    # B1: KEV/EPSS bildirimden ONCE baglanmali (should_notify_critical_sca finding.kev'e bakar).
+    enrich_findings(session, [f.id for f in created_findings])
     _notify_critical_sca_findings(session, created_findings, smtp_settings, notify_recipients, teams_settings)
-    scan_run.details = {**stats, "db_fresh": db_is_fresh}
+    scan_run.details = {**stats, "db_fresh": db_is_fresh, **_unmatched_details(unmatched)}
     scan_run.finished_at = dt.datetime.now(dt.timezone.utc)
     return scan_run
+
+
+UNMATCHED_SAMPLE_LIMIT = 20
+
+
+def find_unmatched_vulnerable_packages(matches: List[NormalizedPackageMatch], component_keys: set) -> List[str]:
+    """V3-0 B2 guvenlik agi: OSV-Scanner'in bildirdigi ZAFIYETLI bir paketin
+    envanterde karsiligi yoksa (ad/surum temsili uyusmazligi) bulgu sessizce
+    dusmesin -- scan_runs.details'e yazilir, Coverage'da gorunur."""
+    out = []
+    for m in matches:
+        if m.vulnerabilities and component_key(m.ecosystem, m.name, m.version) not in component_keys:
+            out.append(f"{m.ecosystem}:{m.name}@{m.version}")
+    return out
+
+
+def _unmatched_details(unmatched: List[str]) -> Dict[str, Any]:
+    if not unmatched:
+        return {}
+    return {"unmatched_vulnerable_packages": len(unmatched), "unmatched_sample": unmatched[:UNMATCHED_SAMPLE_LIMIT]}
 
 
 def build_synthetic_sbom(components: List[Tuple[str, str, str, Optional[str]]]) -> bytes:
@@ -241,12 +283,12 @@ def run_daily_match(
     ).scalars().all()
 
     unique_components: Dict[Tuple[str, str, str], Optional[str]] = {}
-    groups: Dict[Tuple[int, str], List[ComponentSnapshot]] = {}
+    groups: Dict[Tuple[int, str, str], List[ComponentSnapshot]] = {}
     for comp in all_current:
         norm_version = normalize_version_for_ecosystem(comp.ecosystem, comp.version)
         key = (comp.ecosystem, comp.name, norm_version)
         unique_components.setdefault(key, comp.purl)
-        groups.setdefault((comp.repo_id, comp.lockfile_path), []).append(comp)
+        groups.setdefault((comp.repo_id, comp.ref, comp.lockfile_path), []).append(comp)
 
     if not unique_components:
         scan_run.details = {"unique_components": 0}
@@ -269,16 +311,17 @@ def run_daily_match(
         scan_run.finished_at = dt.datetime.now(dt.timezone.utc)
         return scan_run
 
-    matches_by_key = {
-        (m.ecosystem, m.name, normalize_version_for_ecosystem(m.ecosystem, m.version)): m for m in matches
-    }
+    matches_by_key = {component_key(m.ecosystem, m.name, m.version): m for m in matches}
+    unmatched = find_unmatched_vulnerable_packages(
+        matches, {component_key(e, n, v) for (e, n, v) in unique_components}
+    )
 
     totals = {"created": 0, "updated": 0, "resolved": 0, "reopened": 0}
     ingest_status = "success" if db_is_fresh else "needs_review"
-    for (repo_id, lockfile_path), comps in groups.items():
+    for (repo_id, comp_ref, lockfile_path), comps in groups.items():
         built: List[BuiltFinding] = []
         for comp in comps:
-            key = (comp.ecosystem, comp.name, normalize_version_for_ecosystem(comp.ecosystem, comp.version))
+            key = component_key(comp.ecosystem, comp.name, comp.version)
             match = matches_by_key.get(key)
             if match is None or not match.vulnerabilities:
                 continue
@@ -286,11 +329,12 @@ def run_daily_match(
             built.extend(build_findings_for_component(repo_id, parsed, match))
         for bf in built:
             bf.lockfile_path = lockfile_path
-        stats, created_findings = ingest_lockfile_findings(session, repo_id, lockfile_path, scan_run.id, ingest_status, built, is_baseline=False)
+        stats, created_findings = ingest_lockfile_findings(session, repo_id, lockfile_path, scan_run.id, ingest_status, built, is_baseline=False, ref=comp_ref)
+        enrich_findings(session, [f.id for f in created_findings])
         _notify_critical_sca_findings(session, created_findings, smtp_settings, notify_recipients, teams_settings)
         for key in totals:
             totals[key] += stats[key]
 
-    scan_run.details = {"unique_components": len(unique_components), "db_fresh": db_is_fresh, **totals}
+    scan_run.details = {"unique_components": len(unique_components), "db_fresh": db_is_fresh, **totals, **_unmatched_details(unmatched)}
     scan_run.finished_at = dt.datetime.now(dt.timezone.utc)
     return scan_run

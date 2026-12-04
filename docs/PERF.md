@@ -83,3 +83,51 @@ artık paylaşılan `input/`/`output/` dizinlerini `0o777` ile oluşturuyor
 izolasyon sınırı `network_mode:none` + `cap_drop: ALL` + `read_only`
 rootfs'tir — bkz. master_prompt.md 5). Düzeltme sonrası canlı testte sıfır
 hata ile 81 iş tamamlandı.
+
+## 6. V3-1 ölçümleri (2026-11-24)
+
+Bu bölüm **ölçülenleri** ve **ölçülemeyenleri** ayırır. Gerçek şirket repolarına/GitHub
+App'ine bu oturumda erişilmedi; GitHub ölçümleri **herkese açık** bir repoda
+(aquasecurity/trivy, kimliksiz, 60 istek/saat limiti) yapıldı.
+
+| Ölçüm | Sonuç | Kapsam/Not |
+|---|---|---|
+| R2: ek ref listesi (`branches` + `tags`, 100'lük sayfalar) | **3 istek, 1.0 s** (2 sayfa dal + 1 sayfa tag) | Kalıp `release/*,backport-*` + son 3 tag; repo başına üst sınır 10 ref |
+| R2: bir ref'in taranması (`tree` + blob'lar) | tree **0.6 s** (5 109 girdi, truncated=false); blob başına **~0.3 s** | Bu repo test fixture'ları yüzünden **80+ lockfile** içeriyor (en kötü durum): ilk taramada ~25 s indirme + worker ayrıştırma. Normal repo 1–5 lockfile |
+| R2: ref başına GitHub istek maliyeti | `2 + ceil(dal/100) + ceil(tag/100)` liste isteği/repo/saat + değişen ref başına `1 + (lockfile sayısı)` | Hiçbir kalıp yapılandırılmamışsa **0 istek** (test: `test_no_github_calls_when_extra_refs_disabled`) |
+| R4: manifest aralık eşleşmesi, npm DB'si (210 MB zip) tek geçiş | **20.3 s**, 200 aranan paket için 112 kayıt / 158 aralık kontrolü | Hat B döngüsünde (6 saatte bir) PyPI için ~5 s ek (37 MB); orchestrator tek iş parçacığında |
+| Hibrit Hat A: Trivy envanter işi (pnpm-lock, izole worker: network none, ro rootfs) | **0.09–0.2 s** (ilk çalıştırma 0.2 s) | Tek paketlik lockfile; büyük lockfile'da ölçülmedi |
+| R7: canary (gerçek osv-scanner, izole worker) | tek SBOM taraması **birkaç yüz ms** (kayıt ≈ 2.8 ms osv-scanner raporu) | DB yazımı savepoint'te geri alınır |
+
+**ÖLÇÜLMEDİ (bilinçli):** (a) canlı şirket org'unda ek ref'lerin toplam süresi ve rate-limit etkisi;
+(b) 6 saatlik Hat B'nin tam yük altında süresi (PERF §1'deki mirror ≈3 dk + eşleştirme);
+(c) Trivy envanterinin 1000+ bileşenli lockfile'lardaki süresi. Bunlar V3-1 sonrası canlı
+ortamda `ref_check` / `hat_b` job süreleri (`/metrics`: `job_duration_seconds`) ile izlenmeli.
+
+R3 etkisi: Hat B aralığı 24 saatten **6 saate** indi → yeni advisory'nin bulguya dönüşme gecikmesi
+en kötü 24 s'den **~6 s + mirror aralığına** (varsayılan 24 s; mirror daha sık istenirse
+`MIRROR_SYNC_INTERVAL_HOURS`) düşer. Not: yeni advisory, **mirror çekilene** kadar görünmez; Hat B'yi
+6 saate çekmek tek başına yeterli değildir, `MIRROR_SYNC_INTERVAL_HOURS` ile birlikte düşünülmeli.
+## 7. V3-2 imaj hattı ölçümleri (2026-11-24, tek makine, kurum dışı ağ)
+
+| Ölçüm | Değer |
+|---|---|
+| Trivy DB indirme (`--download-db-only`, 1.82 GB) | 21 sn; ikinci çağrı (NextUpdate gelmedi) 0 sn (atlanır) |
+| `debian:10-slim` envanter işi (worker, layout → CycloneDX) | 1.1 sn (84 paket) |
+| Eşleştirme işi (`trivy sbom`, 67 bulgu) | 0.17 sn |
+| Saklanan envanter (debian slim) | 5.5 KB gzip (ham 171 KB; temizlenmiş 87 KB) |
+| node:18-alpine | 221 paket → 139 bulgu (101 OS + 39 `node-pkg`) |
+| Uçtan uca (resolve + manifest kontrolü + çekim + envanter + eşleştirme, 2 imaj) | tek döngü, saniyeler (ağ ağırlıklı) |
+
+**Ölçülmedi:** büyük (>500 MB) imajlar; çok sayıda eşzamanlı digest; staging kilidi altında uzun imaj işlerinin
+repo taramasını geciktirme süresi (en kötü durum: bir imaj envanter işi 600 sn timeout'a kadar worker'ı tutar).
+## 8. V3-3 sunucu hattı ölçümleri (2026-11-24, Docker laboratuvarı)
+
+| Ölçüm | Değer |
+|---|---|
+| Toplayıcı çıktısı | Debian 10: 8.6 KB, Ubuntu 20.04: 11 KB (sshd hedefi 12.8 KB / 107 paket), UBI 8.4: 15 KB |
+| SBOM (gzip, saklanan) | ~4 KB / host taraması |
+| Ayrıştırma + SBOM üretimi (84-190 paket) | milisaniyeler (birim testlerde gözlenmedi; ölçüm ayrıca yapılmadı) |
+| Eşleştirme işi (`trivy sbom`) | 0.1-0.3 sn (UBI 1335 bulgu dahil birkaç sn altı) |
+
+**Ölçülmedi:** gerçek ağ üzerinde SSH gecikmesi; yüzlerce host; büyük paket envanterli (10k+) hostlar; Trivy DB 12 saatlik güncellemeyle eşleştirme yeniden-koşu süresi (host sayısıyla doğrusal).

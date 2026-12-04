@@ -16,7 +16,14 @@
     <option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s }}</option>
     {% endfor %}
   </select>
+  {% if show_all %}<input type="hidden" name="show" value="all">{% endif %}
 </form>
+{% if show_all %}
+<p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/findings?status={{ status_filter }}">Varsayılan görünüme dön (CVSS ≥ 7, KEV veya skorsuz)</a></p>
+{% elif hidden_count %}
+<p class="hint" id="hidden-findings-note"><strong>{{ hidden_count }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) varsayılan görünümde gizli — silinmedi, saklanıyor.
+  <a href="/findings?status={{ status_filter }}&amp;show=all">Hepsini göster</a></p>
+{% endif %}
 <div class="table-wrap">
 <table>
   <thead>
@@ -26,7 +33,7 @@
     {% for f in findings %}
     <tr class="row-link" data-href="/findings/{{ f.id }}">
       <td class="col-num">{{ loop.index }}</td>
-      <td><a class="row-link-target" href="/findings/{{ f.id }}">{{ repo_names.get(f.repo_id, f.repo_id) }}</a></td>
+      <td><a class="row-link-target" href="/findings/{{ f.id }}">{{ repo_names.get(f.repo_id, f.repo_id) }}</a>{% if f.ref != '@default' %} <span class="badge" title="Varsayılan dal dışı ref">{{ f.ref }}</span>{% endif %}</td>
       <td>{{ f.package_name }}</td>
       <td>{{ f.version }}</td>
       <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>

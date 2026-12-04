@@ -9,14 +9,16 @@ import datetime as dt
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
+from core.finding_actions import MANUAL_ALLOWED_STATUSES
 from core.models import Finding, FindingEvent, FindingSource, ScanRun, User
+from core.view_policy import default_view_clause
 from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.sla import compute_due_date, days_remaining, is_overdue, merged_sla_days
 
@@ -32,19 +34,27 @@ def _sla_info(finding: Finding, sla_days: dict) -> dict:
 
 # master_prompt.md 4.3: RESOLVED sadece eslestirme motorunun (sanity-gate
 # gecmis, taze advisory DB ile) karari -- panelden elle set EDILEMEZ.
-_MANUAL_ALLOWED_STATUSES = {
-    "OPEN", "IN_PROGRESS", "REOPENED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK",
-}
+_MANUAL_ALLOWED_STATUSES = set(MANUAL_ALLOWED_STATUSES)
 
 
 @router.get("/findings")
-def list_findings(request: Request, status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+def list_findings(
+    request: Request, status: str = "", show: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
+):
     query = select(Finding)
     if status:
         query = query.where(Finding.lifecycle_status == status)
     else:
         # Varsayilan gorunum: sadece acik/aktif olanlar.
         query = query.where(Finding.lifecycle_status.in_(["OPEN", "IN_PROGRESS", "REOPENED"]))
+    # R6: varsayilan gorunum CVSS>=7 / KEV / skorsuz; gizlenenin SAYISI gosterilir, tek tikla acilir.
+    show_all = show == "all"
+    hidden_count = 0
+    if not show_all:
+        hidden_count = db.execute(
+            select(func.count()).select_from(query.where(~default_view_clause()).subquery())
+        ).scalar_one()
+        query = query.where(default_view_clause())
     query = query.order_by(Finding.kev.desc(), Finding.severity_cvss_score.desc().nullslast(), Finding.first_seen_at.desc())
     findings = db.execute(query.limit(500)).scalars().all()
     repo_names = get_repo_names(db, [f.repo_id for f in findings])
@@ -55,7 +65,8 @@ def list_findings(request: Request, status: str = "", db: DbSession = Depends(ge
     return render_page(
         request, "findings.html",
         {"findings": findings, "repo_names": repo_names, "status_filter": status,
-         "allowed_statuses": sorted(_MANUAL_ALLOWED_STATUSES | {"RESOLVED"}), "sla_by_id": sla_by_id},
+         "allowed_statuses": sorted(_MANUAL_ALLOWED_STATUSES | {"RESOLVED"}), "sla_by_id": sla_by_id,
+         "show_all": show_all, "hidden_count": hidden_count},
         user=user,
     )
 
@@ -92,7 +103,7 @@ def finding_detail(request: Request, finding_id: int, db: DbSession = Depends(ge
 @router.post("/findings/{finding_id}/status")
 def update_finding_status(
     finding_id: int,
-    new_status: str = Form(...),
+    new_status: str = Form(""),
     reason: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),

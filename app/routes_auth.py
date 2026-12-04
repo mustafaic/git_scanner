@@ -32,8 +32,8 @@ def login_form(request: Request, user=Depends(get_current_user)):
 @router.post("/login", response_class=HTMLResponse)
 async def login_submit(
     request: Request,
-    username: str = Form(...),
-    password: str = Form(...),
+    username: str = Form(""),
+    password: str = Form(""),
     db: DbSession = Depends(get_db),
     _csrf: None = Depends(require_csrf),
 ):

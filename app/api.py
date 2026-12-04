@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from app.finding_export import host_rows, image_rows, unified_rows
 from core import auth
 from core.db import session_scope
 from core.models import ApiToken, Finding, SecretFinding
@@ -91,3 +92,28 @@ def api_list_secret_findings(
         query = query.where(SecretFinding.lifecycle_status == "OPEN")
     secrets_list = db.execute(query.order_by(SecretFinding.first_seen_at.desc()).limit(1000)).scalars().all()
     return [_secret_finding_json(s) for s in secrets_list]
+
+
+API_LIMIT = 1000
+
+
+@router.get("/image-findings")
+def api_list_image_findings(
+    status: str = "", db: DbSession = Depends(_get_db), token: ApiToken = Depends(require_api_token)
+) -> List[Dict[str, Any]]:
+    return image_rows(db, status, API_LIMIT)
+
+
+@router.get("/host-findings")
+def api_list_host_findings(
+    status: str = "", db: DbSession = Depends(_get_db), token: ApiToken = Depends(require_api_token)
+) -> List[Dict[str, Any]]:
+    return host_rows(db, status, API_LIMIT)
+
+
+@router.get("/all-findings")
+def api_list_all_findings(
+    status: str = "", source_type: str = "", db: DbSession = Depends(_get_db), token: ApiToken = Depends(require_api_token)
+) -> List[Dict[str, Any]]:
+    """Repo + imaj + sunucu birlesik gorunumu; `source_type` = repo | image | host."""
+    return unified_rows(db, status, source_type, API_LIMIT)

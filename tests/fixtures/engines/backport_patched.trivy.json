@@ -1,0 +1,177 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.76.2"
+ },
+ "ReportID": "01a22f56-7689-709e-9ab7-eeed08c1303e",
+ "CreatedAt": "2026-12-01T02:02:05.321042145Z",
+ "ArtifactName": "/w/fx/backport_patched.trivy.json",
+ "ArtifactType": "cyclonedx",
+ "Metadata": {
+  "OS": {
+   "Family": "debian",
+   "Name": "12"
+  }
+ },
+ "Results": [
+  {
+   "Target": "/w/fx/backport_patched.trivy.json (debian 12)",
+   "Class": "os-pkgs",
+   "Type": "debian",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2010-4756",
+     "PkgID": "libc-bin@2.36-9+deb12u3",
+     "PkgName": "libc-bin",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc-bin@2.36-9%2Bdeb12u3?arch=amd64&distro=debian-12",
+      "UID": "4c0f535f17b7c0a0",
+      "BOMRef": "pkg:deb/debian/libc-bin@2.36-9%2Bdeb12u3?arch=amd64&distro=debian-12"
+     },
+     "InstalledVersion": "2.36-9+deb12u3",
+     "Status": "affected",
+     "SeveritySource": "debian",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2010-4756",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Fingerprint": "sha256:f23ca15ebfd91705678a6780fda61f6ae6dbe4ce24000f5f75ee21f71acf2ab4",
+     "Title": "glibc: glob implementation can cause excessive CPU and memory consumption due to crafted glob expressions",
+     "Severity": "LOW",
+     "CweIDs": [
+      "CWE-399"
+     ],
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:N/AC:L/Au:S/C:N/I:N/A:P",
+       "V2Score": 4
+      },
+      "redhat": {
+       "V2Vector": "AV:N/AC:L/Au:N/C:N/I:N/A:P",
+       "V2Score": 5
+      }
+     },
+     "PublishedDate": "2011-03-02T20:00:01.037Z",
+     "LastModifiedDate": "2026-04-29T01:13:23.04Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2019-9192",
+     "PkgID": "libc-bin@2.36-9+deb12u3",
+     "PkgName": "libc-bin",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc-bin@2.36-9%2Bdeb12u3?arch=amd64&distro=debian-12",
+      "UID": "4c0f535f17b7c0a0",
+      "BOMRef": "pkg:deb/debian/libc-bin@2.36-9%2Bdeb12u3?arch=amd64&distro=debian-12"
+     },
+     "InstalledVersion": "2.36-9+deb12u3",
+     "Status": "affected",
+     "SeveritySource": "debian",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2019-9192",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Fingerprint": "sha256:38acce342dbedd435f635e6992b20e13d48dc1e37050e7f39bcf9cc0e31271d2",
+     "Title": "glibc: uncontrolled recursion in function check_dst_limits_calc_pos_1 in posix/regexec.c",
+     "Severity": "LOW",
+     "CweIDs": [
+      "CWE-674"
+     ],
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:N/AC:L/Au:N/C:N/I:N/A:P",
+       "V3Vector": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "V2Score": 5,
+       "V3Score": 7.5
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.0/AV:L/AC:L/PR:L/UI:R/S:U/C:N/I:N/A:L",
+       "V3Score": 2.8
+      }
+     },
+     "PublishedDate": "2019-02-26T18:29:00.34Z",
+     "LastModifiedDate": "2026-06-17T02:43:19.643Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2010-4756",
+     "PkgID": "libc6@2.36-9+deb12u3",
+     "PkgName": "libc6",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u3?arch=amd64&distro=debian-12",
+      "UID": "44fcf0bbb5eebf90",
+      "BOMRef": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u3?arch=amd64&distro=debian-12"
+     },
+     "InstalledVersion": "2.36-9+deb12u3",
+     "Status": "affected",
+     "SeveritySource": "debian",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2010-4756",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Fingerprint": "sha256:8e3025dbf59f9b95fa73d274a23a3d1cdab852e1be8ea590aed595f060b9c17e",
+     "Title": "glibc: glob implementation can cause excessive CPU and memory consumption due to crafted glob expressions",
+     "Severity": "LOW",
+     "CweIDs": [
+      "CWE-399"
+     ],
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:N/AC:L/Au:S/C:N/I:N/A:P",
+       "V2Score": 4
+      },
+      "redhat": {
+       "V2Vector": "AV:N/AC:L/Au:N/C:N/I:N/A:P",
+       "V2Score": 5
+      }
+     },
+     "PublishedDate": "2011-03-02T20:00:01.037Z",
+     "LastModifiedDate": "2026-04-29T01:13:23.04Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2019-9192",
+     "PkgID": "libc6@2.36-9+deb12u3",
+     "PkgName": "libc6",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u3?arch=amd64&distro=debian-12",
+      "UID": "44fcf0bbb5eebf90",
+      "BOMRef": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u3?arch=amd64&distro=debian-12"
+     },
+     "InstalledVersion": "2.36-9+deb12u3",
+     "Status": "affected",
+     "SeveritySource": "debian",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2019-9192",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Fingerprint": "sha256:06ceb39f19a1ff59a542edeec808cf8b928ed2a86c2bfe423a7f76287ab03c29",
+     "Title": "glibc: uncontrolled recursion in function check_dst_limits_calc_pos_1 in posix/regexec.c",
+     "Severity": "LOW",
+     "CweIDs": [
+      "CWE-674"
+     ],
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:N/AC:L/Au:N/C:N/I:N/A:P",
+       "V3Vector": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "V2Score": 5,
+       "V3Score": 7.5
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.0/AV:L/AC:L/PR:L/UI:R/S:U/C:N/I:N/A:L",
+       "V3Score": 2.8
+      }
+     },
+     "PublishedDate": "2019-02-26T18:29:00.34Z",
+     "LastModifiedDate": "2026-06-17T02:43:19.643Z"
+    }
+   ]
+  }
+ ]
+}

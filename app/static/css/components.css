@@ -260,6 +260,7 @@ td code.secret, td .badge { font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
 .text-danger { color: var(--danger-text); }
 .hint { color: var(--muted); font-size: 0.85rem; }
+.digest-preview { background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 36rem; }
 .checkbox-row { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0.2rem 0 0.2rem; }
 .checkbox-list { display: flex; flex-direction: column; gap: 0.1rem; margin: 0.3rem 0 0.5rem; }
 .input-sm { max-width: 120px; }
@@ -639,6 +640,13 @@ code.secret {
    trend cizgisi "siddet" ifade etmez, yesil/sari/turuncu/kirmizi
    kullanmasi anlam karisikligi yaratirdi (bkz. tokens.css). */
 .trend-sca { stroke: var(--chart-sca); }
+.trend-scale { margin: 0 0 0.35rem; font-size: 0.75rem; color: var(--muted); }
+.trend-base { stroke: var(--border-strong); stroke-width: 1; }
+.trend-cursor { stroke: var(--muted); stroke-width: 1; visibility: hidden; }
+.trend-wrap.has-hover .trend-cursor { visibility: visible; }
+.trend-readout { min-height: 1.2rem; margin: 0.25rem 0 0; font-size: 0.82rem; color: var(--text); font-variant-numeric: tabular-nums; }
+/* Ozet kategori kartlari: kart icindeki bloklar sayfa ritmini kullanir. */
+section.card > * + * { margin-top: var(--gap-section); }
 .trend-secret { stroke: var(--chart-secret); }
 .trend-axis { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-top: 0.3rem; }
 .trend-legend { display: flex; gap: 1.1rem; font-size: 0.82rem; margin-top: 0.5rem; }
@@ -705,3 +713,19 @@ code.secret {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
 }
+
+/* --- A4: bolum ici alt gezinme (Altyapi sayfalari) --------------------------------- */
+.subnav { display: flex; flex-wrap: wrap; gap: 0.25rem; border-bottom: 1px solid var(--border); }
+.subnav a { padding: 0.45rem 0.75rem; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.subnav a:hover { color: var(--text); }
+.subnav a.active { color: var(--text); border-bottom-color: var(--brand); font-weight: 600; }
+/* --- A4: genis bulgu tablolari ve anahtar-deger tablolari (uzun digest/paket adlari) --- */
+a.btn { text-decoration: none; }
+.wrap-cells td .badge { white-space: normal; border-radius: var(--radius-sm); }
+.wrap-cells code, table.kv code { overflow-wrap: anywhere; }
+.wrap-cells td.nowrap, .wrap-cells td.nowrap .badge, .wrap-cells td.nowrap code { white-space: nowrap; overflow-wrap: normal; }
+table.kv td { overflow-wrap: anywhere; }
+table.kv td:first-child { width: 30%; overflow-wrap: normal; }
+.stat-grid.compact { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.stat-grid.compact.summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 860px) { .stat-grid.compact.summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

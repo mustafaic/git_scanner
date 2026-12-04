@@ -1,0 +1,65 @@
+#!/bin/sh
+# secscan-docker-save (v1) -- ISTEGE BAGLI, VARSAYILAN KURULMAZ (install.sh --with-image-save).
+# root:root 0755, /usr/local/sbin/secscan-docker-save. Registry'de bulunmayan (yerel build) CALISAN bir
+# imajin arsivini stdout'a yazar. ARGUMAN ALMAZ; standart girdinin ilk 72 bayti `sha256:<64 hex>` olmalidir.
+#
+# Yaptigi tek yazma-disi islem `image save`: hostta dosya olusturmaz, container'a komut gondermez.
+# DIKKAT: nice/ionice yalniz istemci surecini yavaslatir; disk okumasini runtime daemon'u yapar. Bu
+# yuzden yalniz onayli sunucuda, bakim penceresinde calistirin (docs/RUNBOOK.md).
+set -u
+
+SELF=/usr/local/sbin/secscan-docker-save
+
+if [ "$#" -ne 1 ] || [ "$1" != "--sanitized" ]; then
+  [ "$#" -eq 0 ] || exit 64
+  exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin LC_ALL=C HOME=/nonexistent \
+    /bin/sh "$SELF" --sanitized
+fi
+
+MAX_IMAGE_BYTES=3221225472
+CMD_TIMEOUT=20
+SAVE_TIMEOUT=840
+MAX_CONTAINERS=500
+
+deny() { echo "secscan-docker-save: $1" >&2; exit 65; }
+
+if ionice -c3 true >/dev/null 2>&1; then IONICE="ionice -c3"; else IONICE=""; fi
+run() { $IONICE nice -n 19 timeout "$CMD_TIMEOUT" "$@" 2>/dev/null; }
+
+# Sinirli okuma: uzun satir bellege alinmaz. $(...) sondaki yeni satiri atar.
+wanted=$(dd bs=1 count=72 2>/dev/null)
+hex=${wanted#sha256:}
+[ "$wanted" = "sha256:$hex" ] || deny "invalid_image_id"
+[ "${#hex}" -eq 64 ] || deny "invalid_image_id"
+case "$hex" in *[!a-f0-9]*) deny "invalid_image_id" ;; esac
+
+if command -v docker >/dev/null 2>&1; then
+  RT=docker
+  case "$(run docker --version)" in
+    *[Pp]odman*) if command -v podman >/dev/null 2>&1; then RT=podman; fi ;;
+  esac
+elif command -v podman >/dev/null 2>&1; then
+  RT=podman
+else
+  deny "no_runtime"
+fi
+
+# Yalniz CALISAN bir container'in kullandigi imaj verilir.
+ids=$(run "$RT" ps --no-trunc --format '{{.ID}}') || deny "runtime_error"
+found=0
+count=0
+for id in $ids; do
+  case "$id" in ''|*[!a-f0-9]*) continue ;; esac
+  count=$((count + 1))
+  [ "$count" -le "$MAX_CONTAINERS" ] || break
+  image=$(run "$RT" container inspect --format '{{.Image}}' "$id") || continue
+  if [ "${image#sha256:}" = "$hex" ]; then found=1; break; fi
+done
+[ "$found" -eq 1 ] || deny "image_not_running"
+
+size=$(run "$RT" image inspect --format '{{.Size}}' "$wanted") || deny "inspect_failed"
+case "$size" in ''|*[!0-9]*) deny "inspect_failed" ;; esac
+[ "${#size}" -le 18 ] && [ "$size" -le "$MAX_IMAGE_BYTES" ] || deny "image_too_large"
+
+# SIGTERM (timeout varsayilani); SIGKILL gonderilmez.
+exec $IONICE nice -n 19 timeout "$SAVE_TIMEOUT" "$RT" image save "$wanted"

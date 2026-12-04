@@ -41,6 +41,7 @@ from core.worker_protocol import (
     clear_staging,
     is_result_ready,
     read_result,
+    serialized_staging,
     write_job,
 )
 from orchestrator.github_auth import GitHubAppAuth
@@ -130,6 +131,7 @@ def is_force_push(mirror_path: Path, old_sha: str, new_sha: str) -> bool:
     return result.returncode != 0
 
 
+@serialized_staging
 def run_gitleaks_job(
     staging_dir: Path, mirror_subdir: str, log_opts: Optional[str],
     timeout_seconds: int = WORKER_JOB_TIMEOUT_SECONDS,

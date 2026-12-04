@@ -1,0 +1,16 @@
+# Orchestrator'in baglanabilecegi alan adlari (hepsi :443). Kaynak: docs/EGRESS_REPORT.md.
+# Kurum registry'si / GHES / Teams alan adlarini git disindaki bir kopyaya ekleyip EGRESS_ALLOW_DIR ile gosterin.
+
+# GitHub API + git mirror (secret taramasi)
+api.github.com
+github.com
+# Advisory verileri (OSV, KEV, EPSS)
+osv-vulnerabilities.storage.googleapis.com
+raw.githubusercontent.com
+epss.empiricalsecurity.com
+# Trivy DB (birincil ve yedek)
+mirror.gcr.io
+ghcr.io
+pkg-containers.githubusercontent.com
+# Grype DB (A3, ikinci motor)
+grype.anchore.io

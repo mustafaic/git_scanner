@@ -1,0 +1,491 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.76.2"
+ },
+ "ArtifactType": "cyclonedx",
+ "Metadata": {
+  "OS": {
+   "Family": "debian",
+   "Name": "10.13",
+   "EOSL": true
+  }
+ },
+ "Results": [
+  {
+   "Target": "/out/D.cdx.json (debian 10.13)",
+   "Class": "os-pkgs",
+   "Type": "debian",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2016-2781",
+     "PkgID": "coreutils@8.30-3",
+     "PkgName": "coreutils",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/coreutils@8.30-3?arch=amd64&distro=debian-10.13",
+      "UID": "dae78601a81ac7aa",
+      "BOMRef": "pkg:deb/debian/coreutils@8.30-3?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "8.30-3",
+     "Status": "will_not_fix",
+     "SeveritySource": "debian",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2016-2781",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "LOW",
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:L/AC:L/Au:N/C:N/I:P/A:N",
+       "V3Vector": "CVSS:3.0/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N",
+       "V2Score": 2.1,
+       "V3Score": 6.5
+      },
+      "redhat": {
+       "V2Vector": "AV:L/AC:H/Au:N/C:C/I:C/A:C",
+       "V3Vector": "CVSS:3.0/AV:L/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H",
+       "V2Score": 6.2,
+       "V3Score": 8.6
+      }
+     },
+     "VendorSeverity": {
+      "azure": 2,
+      "cbl-mariner": 2,
+      "debian": 1,
+      "nvd": 2,
+      "redhat": 2
+     },
+     "CweIDs": [
+      "CWE-20"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2022-1304",
+     "PkgID": "e2fsprogs@1.44.5-1+deb10u3",
+     "PkgName": "e2fsprogs",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/e2fsprogs@1.44.5-1%2Bdeb10u3?arch=amd64&distro=debian-10.13",
+      "UID": "6e3d2a830bd4a874",
+      "BOMRef": "pkg:deb/debian/e2fsprogs@1.44.5-1%2Bdeb10u3?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "1.44.5-1+deb10u3",
+     "Status": "affected",
+     "SeveritySource": "nvd",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2022-1304",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "HIGH",
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:N/AC:M/Au:N/C:P/I:P/A:P",
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+       "V2Score": 6.8,
+       "V3Score": 7.8
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:H",
+       "V3Score": 5.8
+      }
+     },
+     "VendorSeverity": {
+      "alma": 2,
+      "amazon": 2,
+      "bottlerocket": 2,
+      "cbl-mariner": 3,
+      "nvd": 3,
+      "oracle-oval": 2,
+      "photon": 3,
+      "redhat": 2,
+      "rocky": 2,
+      "ubuntu": 2
+     },
+     "CweIDs": [
+      "CWE-125",
+      "CWE-787"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2018-12886",
+     "PkgID": "gcc-8-base@8.3.0-6",
+     "PkgName": "gcc-8-base",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/gcc-8-base@8.3.0-6?arch=amd64&distro=debian-10.13",
+      "UID": "3bf162ebba689f54",
+      "BOMRef": "pkg:deb/debian/gcc-8-base@8.3.0-6?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "8.3.0-6",
+     "Status": "will_not_fix",
+     "SeveritySource": "nvd",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2018-12886",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "HIGH",
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:N/AC:M/Au:N/C:P/I:P/A:P",
+       "V3Vector": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+       "V2Score": 6.8,
+       "V3Score": 8.1
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.0/AV:L/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:H",
+       "V3Score": 6.8
+      }
+     },
+     "VendorSeverity": {
+      "nvd": 3,
+      "redhat": 2,
+      "ubuntu": 1
+     },
+     "CweIDs": [
+      "CWE-209"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2024-33599",
+     "PkgID": "libc-bin@2.28-10+deb10u3",
+     "PkgName": "libc-bin",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13",
+      "UID": "8a35119710a0533d",
+      "BOMRef": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "2.28-10+deb10u3",
+     "FixedVersion": "2.28-10+deb10u4",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2024-33599",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "HIGH",
+     "CVSS": {
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:H",
+       "V3Score": 7.6
+      }
+     },
+     "VendorSeverity": {
+      "alma": 3,
+      "amazon": 2,
+      "azure": 3,
+      "cbl-mariner": 3,
+      "oracle-oval": 3,
+      "photon": 3,
+      "redhat": 3,
+      "rocky": 3,
+      "ubuntu": 2
+     },
+     "CweIDs": [
+      "CWE-121"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2023-4806",
+     "PkgID": "libc-bin@2.28-10+deb10u3",
+     "PkgName": "libc-bin",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13",
+      "UID": "8a35119710a0533d",
+      "BOMRef": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "2.28-10+deb10u3",
+     "Status": "will_not_fix",
+     "SeveritySource": "nvd",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2023-4806",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "MEDIUM",
+     "CVSS": {
+      "nvd": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "V3Score": 5.9
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "V3Score": 5.9
+      }
+     },
+     "VendorSeverity": {
+      "alma": 3,
+      "amazon": 3,
+      "azure": 2,
+      "bottlerocket": 2,
+      "cbl-mariner": 2,
+      "nvd": 2,
+      "oracle-oval": 3,
+      "photon": 2,
+      "redhat": 2,
+      "rocky": 3,
+      "ubuntu": 1
+     },
+     "CweIDs": [
+      "CWE-416"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2024-33600",
+     "PkgID": "libc-bin@2.28-10+deb10u3",
+     "PkgName": "libc-bin",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13",
+      "UID": "8a35119710a0533d",
+      "BOMRef": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "2.28-10+deb10u3",
+     "FixedVersion": "2.28-10+deb10u4",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2024-33600",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "MEDIUM",
+     "CVSS": {
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+       "V3Score": 5.3
+      }
+     },
+     "VendorSeverity": {
+      "alma": 3,
+      "amazon": 2,
+      "azure": 2,
+      "cbl-mariner": 2,
+      "oracle-oval": 3,
+      "photon": 2,
+      "redhat": 2,
+      "rocky": 3,
+      "ubuntu": 2
+     },
+     "CweIDs": [
+      "CWE-476"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2024-33601",
+     "PkgID": "libc-bin@2.28-10+deb10u3",
+     "PkgName": "libc-bin",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13",
+      "UID": "8a35119710a0533d",
+      "BOMRef": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "2.28-10+deb10u3",
+     "FixedVersion": "2.28-10+deb10u4",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2024-33601",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "LOW",
+     "CVSS": {
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+       "V3Score": 4
+      }
+     },
+     "VendorSeverity": {
+      "alma": 3,
+      "amazon": 2,
+      "azure": 3,
+      "cbl-mariner": 3,
+      "oracle-oval": 3,
+      "photon": 3,
+      "redhat": 1,
+      "rocky": 3,
+      "ubuntu": 2
+     },
+     "CweIDs": [
+      "CWE-617"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2019-8457",
+     "PkgID": "libdb5.3@5.3.28+dfsg1-0.5",
+     "PkgName": "libdb5.3",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libdb5.3@5.3.28%2Bdfsg1-0.5?arch=amd64&distro=debian-10.13",
+      "UID": "c15f8c3738e9a458",
+      "BOMRef": "pkg:deb/debian/libdb5.3@5.3.28%2Bdfsg1-0.5?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "5.3.28+dfsg1-0.5",
+     "Status": "will_not_fix",
+     "SeveritySource": "nvd",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2019-8457",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "CRITICAL",
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:N/AC:L/Au:N/C:P/I:P/A:P",
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+       "V2Score": 7.5,
+       "V3Score": 9.8
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "V3Score": 7.5
+      }
+     },
+     "VendorSeverity": {
+      "azure": 4,
+      "nvd": 4,
+      "oracle-oval": 2,
+      "photon": 4,
+      "redhat": 2,
+      "ubuntu": 2
+     },
+     "CweIDs": [
+      "CWE-125"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2019-13627",
+     "PkgID": "libgcrypt20@1.8.4-5+deb10u1",
+     "PkgName": "libgcrypt20",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libgcrypt20@1.8.4-5%2Bdeb10u1?arch=amd64&distro=debian-10.13",
+      "UID": "6ffbd29c7f15a45e",
+      "BOMRef": "pkg:deb/debian/libgcrypt20@1.8.4-5%2Bdeb10u1?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "1.8.4-5+deb10u1",
+     "Status": "affected",
+     "SeveritySource": "nvd",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2019-13627",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "MEDIUM",
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:L/AC:H/Au:N/C:P/I:P/A:N",
+       "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+       "V2Score": 2.6,
+       "V3Score": 6.3
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.0/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+       "V3Score": 6.3
+      }
+     },
+     "VendorSeverity": {
+      "azure": 2,
+      "nvd": 2,
+      "oracle-oval": 2,
+      "redhat": 2,
+      "rocky": 2,
+      "ubuntu": 2
+     },
+     "CweIDs": [
+      "CWE-203"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2021-36084",
+     "PkgID": "libsepol1@2.8-1",
+     "PkgName": "libsepol1",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libsepol1@2.8-1?arch=amd64&distro=debian-10.13",
+      "UID": "89dc6ab0714167c5",
+      "BOMRef": "pkg:deb/debian/libsepol1@2.8-1?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "2.8-1",
+     "Status": "affected",
+     "SeveritySource": "nvd",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2021-36084",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "LOW",
+     "CVSS": {
+      "nvd": {
+       "V2Vector": "AV:L/AC:L/Au:N/C:N/I:N/A:P",
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:L",
+       "V2Score": 2.1,
+       "V3Score": 3.3
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L",
+       "V3Score": 3.3
+      }
+     },
+     "VendorSeverity": {
+      "alma": 2,
+      "amazon": 2,
+      "nvd": 1,
+      "oracle-oval": 2,
+      "photon": 1,
+      "redhat": 2,
+      "rocky": 2,
+      "ubuntu": 1
+     },
+     "CweIDs": [
+      "CWE-416"
+     ]
+    },
+    {
+     "VulnerabilityID": "CVE-2024-33602",
+     "PkgID": "libc-bin@2.28-10+deb10u3",
+     "PkgName": "libc-bin",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13",
+      "UID": "8a35119710a0533d",
+      "BOMRef": "pkg:deb/debian/libc-bin@2.28-10%2Bdeb10u3?arch=amd64&distro=debian-10.13"
+     },
+     "InstalledVersion": "2.28-10+deb10u3",
+     "FixedVersion": "2.28-10+deb10u4",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2024-33602",
+     "DataSource": {
+      "ID": "debian",
+      "Name": "Debian Security Tracker",
+      "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
+     },
+     "Severity": "LOW",
+     "CVSS": {
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+       "V3Score": 4
+      }
+     },
+     "VendorSeverity": {
+      "alma": 3,
+      "amazon": 2,
+      "cbl-mariner": 3,
+      "oracle-oval": 3,
+      "photon": 3,
+      "redhat": 1,
+      "rocky": 3,
+      "ubuntu": 2
+     },
+     "CweIDs": [
+      "CWE-466"
+     ]
+    }
+   ]
+  }
+ ]
+}

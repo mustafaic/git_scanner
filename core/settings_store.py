@@ -16,6 +16,8 @@ SLA_DAYS_KEY = "sla_days"
 NOTIFICATIONS_KEY = "notifications"
 VIEWER_TRIGGER_KEY = "viewer_manual_trigger"
 TEAMS_KEY = "teams"
+# V3-3 S7: kill-switch -- {"stopped": bool, "by": str, "at": iso}. stopped=True iken executor HICBIR SSH baglantisi kurmaz.
+HOST_KILL_SWITCH_KEY = "host_scan_kill_switch"
 
 DEFAULT_NOTIFICATIONS: dict[str, Any] = {"email_enabled": False, "recipients": []}
 # webhook_url_encrypted: Fernet token (str) ya da None -- DUZ METIN URL

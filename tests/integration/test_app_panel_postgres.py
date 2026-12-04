@@ -682,6 +682,9 @@ def test_settings_page_shows_defaults_when_unset(client, engine):
     resp = client.get("/settings")
     assert resp.status_code == 200
     assert 'value="1"' in resp.text  # kev varsayilani
+    # Gunluk ozet onizlemesi: ayni core/digest.py, yalniz CVSS >= 7 sayilari
+    assert 'id="digest-preview"' in resp.text and "Yalnızca CVSS 7 ve üzeri açıklar." in resp.text
+    assert "Kapanan: 0" in resp.text and "Hâlâ açık:" in resp.text
 
 
 def test_update_sla_settings_persists_and_is_audited(client, engine):
@@ -710,6 +713,22 @@ def test_update_sla_settings_rejects_non_positive_values(client, engine):
         "/settings/sla", data={"kev": "0", "cvss_9": "5", "cvss_7": "20", "cvss_4": "70", "default": "100", "csrf_token": csrf},
     )
     assert resp.status_code == 400
+
+
+def test_notification_recipients_outside_allowed_domains_are_rejected(client, engine, monkeypatch):
+    import app.routes_settings as routes_settings
+
+    monkeypatch.setattr(routes_settings._settings, "smtp_allowed_recipient_domains", "corp.example")
+    _make_admin(engine)
+    _login(client, "admin", ADMIN_PASSWORD)
+    csrf = _csrf_token(client)
+    response = client.post(
+        "/settings/notifications",
+        data={"email_enabled": "true", "recipients": "a@corp.example, b@gmail.com", "csrf_token": csrf})
+    assert response.status_code == 400 and "b@gmail.com" in response.text
+    ok = client.post(
+        "/settings/notifications", data={"email_enabled": "true", "recipients": "a@corp.example", "csrf_token": csrf})
+    assert ok.status_code == 200
 
 
 def test_update_notification_settings_persists_recipients_and_is_audited(client, engine):
@@ -900,7 +919,7 @@ def test_dashboard_first_visit_shows_no_new_badge_and_sets_last_visit(client, en
         before = conn.execute(text("SELECT last_dashboard_visit_at FROM users WHERE id=:i"), {"i": admin_id}).scalar_one()
     assert before is None
 
-    resp = client.get("/")
+    resp = client.get("/analytics/repos")
     assert resp.status_code == 200
     assert "GHSA-today-1" in resp.text
     assert "YENİ" not in resp.text
@@ -913,7 +932,7 @@ def test_dashboard_first_visit_shows_no_new_badge_and_sets_last_visit(client, en
 def test_dashboard_shows_new_badge_for_finding_created_after_last_visit(client, engine):
     admin_id = _make_admin(engine)
     _login(client, "admin", ADMIN_PASSWORD)
-    client.get("/")  # ilk ziyaret -- last_dashboard_visit_at artik set
+    client.get("/analytics/repos")  # ilk ziyaret -- last_dashboard_visit_at artik set
 
     from sqlalchemy.orm import sessionmaker
 
@@ -927,7 +946,7 @@ def test_dashboard_shows_new_badge_for_finding_created_after_last_visit(client, 
         ))
         session.commit()
 
-    resp2 = client.get("/")
+    resp2 = client.get("/analytics/repos")
     assert "GHSA-today-2" in resp2.text
     assert "YENİ" in resp2.text
 
@@ -957,7 +976,7 @@ def test_dashboard_owner_filter_shows_only_owned_repo_findings(client, engine):
         data={"csrf_token": csrf},
     )
 
-    resp = client.get("/", params={"owner": "team-a"})
+    resp = client.get("/analytics/repos", params={"owner": "team-a"})
     assert "GHSA-team-a" in resp.text
     assert "GHSA-team-b" not in resp.text
 
@@ -1056,6 +1075,22 @@ def test_repositories_remove_credential_and_dismiss_require_admin(client, engine
 
 
 # --- Stage 4 part 6: A3/A10 tarama dahil/haric politikasi + viewer tetikleme ---
+
+def test_empty_form_fields_reach_app_validation_instead_of_a_framework_422(client, engine):
+    """Yeni FastAPI surumleri zorunlu form alanindaki bos metni "eksik" sayar (422 JSON); alanlar varsayilanli
+    tanimlanir ki uygulamanin kendi hata sayfasi calissin."""
+    _make_admin(engine)
+    _login(client, "admin", ADMIN_PASSWORD)
+    csrf = _csrf_token(client)
+    for path, data in (
+        ("/users", {"username": "", "password": "", "role": "viewer"}), ("/tokens", {"name": ""}),
+        ("/repositories/add", {"repo": "", "token": ""}), ("/findings/999999/status", {"new_status": ""}),
+        ("/login", {"username": "", "password": ""}),
+    ):
+        response = client.post(path, data={**data, "csrf_token": csrf}, follow_redirects=False)
+        assert response.status_code != 422, path
+        assert response.status_code in (400, 401, 404), (path, response.status_code)
+
 
 def test_admin_excludes_and_reincludes_repo_blocking_trigger_meanwhile(client, engine):
     admin_id = _make_admin(engine)

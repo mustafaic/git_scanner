@@ -6,7 +6,7 @@ calisan uc dongu (master_prompt.md 3.5, 3.2, 3.3):
    ayni mekanizma: her dongu TUM repolari kapsar).
 2. claim loop: tetikleyicileri debounce edip is kuyruguna ekler, isleri
    claim edip isler (repo_check: Hat A + anlik Hat B).
-3. daily jobs loop: mirror sync (KEV/EPSS/OSV DB) + gunluk tam Hat B.
+3. mirror sync / Hat B tam eslestirme / gunluk ozet: uc ayri periyodik dongu (V3 R3).
 """
 
 from __future__ import annotations
@@ -27,6 +27,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
+from core.digest import build_digest, digest_counts
+from core.enrichment import enrich_findings
+from core.infra_notifications import notify_infra
 from core.logging_setup import configure_logging
 from core.metrics import (
     GITHUB_RATE_LIMIT_REMAINING,
@@ -37,17 +40,22 @@ from core.metrics import (
     QUEUE_LENGTH,
 )
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
-from core.models import Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun, SystemHeartbeat
+from core.models import (
+    DEFAULT_REF, Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, SystemHeartbeat,
+)
 from core.notifications import (
     CHANNEL_EMAIL,
     EVENT_DAILY_DIGEST,
     SmtpSettings,
     TeamsSettings,
-    build_daily_digest_summary,
+    parse_domains,
     record_and_maybe_send,
     record_and_maybe_send_teams,
+    smtp_from_config,
+    split_recipients,
 )
 from core.settings_store import NOTIFICATIONS_KEY, TEAMS_KEY, get_setting
+from orchestrator.canary import record_canary_result, run_canary
 from orchestrator.discovery import (
     fetch_repository_by_name,
     list_installation_repositories,
@@ -55,6 +63,9 @@ from orchestrator.discovery import (
     upsert_single_repository,
 )
 from orchestrator.extraction import extract_repository
+from orchestrator.hosts import HostCfg, run_host_cycle
+from orchestrator.image_refs import sync_repo_image_refs_from_github
+from orchestrator.images import ImageCfg, run_image_cycle
 from orchestrator.github_auth import GitHubAppAuth, load_private_key, resolve_auth_for_repo
 from orchestrator.jobs import (
     build_idempotency_key,
@@ -64,10 +75,14 @@ from orchestrator.jobs import (
     enqueue_job,
     fail_job,
 )
-from orchestrator.matching import is_advisory_data_fresh, run_daily_match, run_immediate_match
+from orchestrator.manifest_match import run_manifest_match
+from orchestrator.matching import current_ecosystems, is_advisory_data_fresh, run_daily_match, run_immediate_match
 from orchestrator.mirror import apply_mirror_result, sync_epss, sync_kev, sync_osv_ecosystem_db
+from orchestrator.refs import list_candidate_refs, mark_ref_scanned, parse_patterns, sync_repo_refs
 from orchestrator.sync import EmptyRepositoryError, sync_repository_head
 from orchestrator.triggers import consume_triggers_and_enqueue, poll_head_shas, record_trigger
+from orchestrator.grype_db import current_grype_db, sync_grype_db
+from orchestrator.trivy_db import current_db, sync_trivy_db
 
 LOG = logging.getLogger(__name__)
 
@@ -113,8 +128,10 @@ def _get_heartbeat_age_seconds(session: Any, component: str) -> Optional[float]:
     return (dt.datetime.now(dt.timezone.utc) - row[0]).total_seconds()
 
 
-def _repo_has_any_finding(session: Any, repo_id: int) -> bool:
-    return session.execute(select(Finding.id).where(Finding.repo_id == repo_id).limit(1)).first() is not None
+def _repo_has_any_finding(session: Any, repo_id: int, ref: str = DEFAULT_REF) -> bool:
+    return session.execute(
+        select(Finding.id).where(Finding.repo_id == repo_id, Finding.ref == ref).limit(1)
+    ).first() is not None
 
 
 def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], List[str]]:
@@ -124,15 +141,18 @@ def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Li
     Ikisi de yoksa (varsayilan) bildirim gonderimi TAMAMEN devre disi --
     core.notifications.record_and_maybe_send zaten None/bos ile no-op."""
     notif = get_setting(session, NOTIFICATIONS_KEY, default={}) or {}
-    if not notif.get("email_enabled") or not settings.smtp_host or not settings.smtp_from_address:
+    if not notif.get("email_enabled"):
         return None, []
-    recipients = [r for r in notif.get("recipients", []) if r]
+    smtp_settings = smtp_from_config(settings)
+    if smtp_settings is None:
+        return None, []
+    recipients, rejected = split_recipients(
+        [r for r in notif.get("recipients", []) if r], parse_domains(settings.smtp_allowed_recipient_domains))
+    if rejected:
+        LOG.warning(
+            "%d e-posta alicisi SMTP_ALLOWED_RECIPIENT_DOMAINS disinda: gonderilmeyecek", len(rejected))
     if not recipients:
         return None, []
-    smtp_settings = SmtpSettings(
-        host=settings.smtp_host, port=settings.smtp_port, use_tls=settings.smtp_use_tls,
-        from_address=settings.smtp_from_address, username=settings.smtp_username, password=settings.smtp_password,
-    )
     return smtp_settings, recipients
 
 
@@ -156,6 +176,9 @@ def _build_teams_config(session: Any) -> Optional[TeamsSettings]:
     return TeamsSettings(webhook_url=webhook_url, events=teams.get("events") or {})
 
 
+_repo_token_key_missing_logged = False
+
+
 def _repo_token_fernet_key() -> Optional[bytes]:
     """Teams webhook anahtari (_build_teams_config) ile AYNI desen: her
     cagrida diskten taze okunur (Docker secret dosyasi degismedikce ucuz,
@@ -164,6 +187,15 @@ def _repo_token_fernet_key() -> Optional[bytes]:
         return None
     try:
         return load_fernet_key(settings.repo_token_encryption_key_path)
+    except FileNotFoundError:
+        # Compose varsayilan yolu her zaman verir; "+ Proje Ekle" kullanilmiyorsa dosya yoktur (dakikada bir
+        # ERROR gercek hatalari gizliyordu). Bir kez uyarilir.
+        global _repo_token_key_missing_logged
+        if not _repo_token_key_missing_logged:
+            LOG.warning("Repo token anahtari yok (%s): panelden token ile eklenen repolar taranamaz",
+                        settings.repo_token_encryption_key_path)
+            _repo_token_key_missing_logged = True
+        return None
     except OSError:
         LOG.error("REPO_TOKEN_ENCRYPTION_KEY_PATH okunamadi: %s", settings.repo_token_encryption_key_path)
         return None
@@ -203,39 +235,88 @@ def _process_repo_check_job(job: Job) -> None:
             complete_job(session, job.id)
             return
 
-        is_baseline = not _repo_has_any_finding(session, repo.github_repo_id)
-        scan_run, changed_contents = extract_repository(
-            session, settings.github_api_base_url, auth, staging_dir, repo
+        _extract_and_match(session, repo, auth, DEFAULT_REF)
+        complete_job(session, job.id)
+
+
+def _extract_and_match(session: Any, repo: Repository, auth: Any, ref: str, commit_sha: Optional[str] = None) -> None:
+    """Bir (repo, ref) icin Hat A + anlik Hat B. Varsayilan dal ve R2 ek
+    ref'leri AYNI yolu kullanir; ilk tarama (o ref'te hic bulgu yok) baseline'dir."""
+    staging_dir = Path(settings.staging_dir)
+    is_baseline = not _repo_has_any_finding(session, repo.github_repo_id, ref)
+    scan_run, changed_contents = extract_repository(
+        session, settings.github_api_base_url, auth, staging_dir, repo, ref=ref, commit_sha=commit_sha,
+        collect_image_refs=settings.image_scan_enabled,
+    )
+    if scan_run.status in ("success", "partial") and changed_contents:
+        db_fresh = is_advisory_data_fresh(
+            session, settings.advisory_max_age_seconds, current_ecosystems(session, repo.github_repo_id)
         )
+        smtp_settings, notify_recipients = _build_notification_config(session)
+        teams_settings = _build_teams_config(session)
+        for lockfile_path, (blob_sha, content) in changed_contents.items():
+            run_immediate_match(
+                session, staging_dir, _osv_binary_path, settings.db_cache_dir,
+                repo_id=repo.github_repo_id, lockfile_path=lockfile_path,
+                lockfile_blob_sha=blob_sha,
+                lockfile_content=content, db_is_fresh=db_fresh, is_baseline=is_baseline,
+                smtp_settings=smtp_settings, notify_recipients=notify_recipients,
+                teams_settings=teams_settings, ref=ref,
+            )
 
-        if scan_run.status in ("success", "partial") and changed_contents:
-            db_fresh = is_advisory_data_fresh(session, settings.advisory_max_age_seconds)
-            smtp_settings, notify_recipients = _build_notification_config(session)
-            teams_settings = _build_teams_config(session)
-            for lockfile_path, (blob_sha, content) in changed_contents.items():
-                run_immediate_match(
-                    session, staging_dir, _osv_binary_path, settings.db_cache_dir,
-                    repo_id=repo.github_repo_id, lockfile_path=lockfile_path,
-                    lockfile_blob_sha=blob_sha,
-                    lockfile_content=content, db_is_fresh=db_fresh, is_baseline=is_baseline,
-                    smtp_settings=smtp_settings, notify_recipients=notify_recipients,
-                    teams_settings=teams_settings,
-                )
 
+def _process_ref_check_job(job: Job) -> None:
+    """R2: bir repo'nun ek branch/tag'lerini listeler, yeni/degisen olanlari
+    tarar. Varsayilan config'te (kalip yok, tag 0) hic GitHub cagrisi yapmaz."""
+    patterns = parse_patterns(settings.extra_refs_branch_patterns)
+    with session_scope() as session:
+        repo = session.get(Repository, job.repo_id)
+        if repo is None or repo.scan_excluded or not (patterns or settings.extra_refs_last_tags > 0):
+            complete_job(session, job.id)
+            return
+        auth = resolve_auth_for_repo(session, repo, _auth, _repo_token_fernet_key())
+        candidates = list_candidate_refs(
+            settings.github_api_base_url, auth, repo, patterns, settings.extra_refs_last_tags,
+            settings.extra_refs_max_per_repo,
+        )
+        to_scan = sync_repo_refs(session, repo.github_repo_id, candidates)
+        for info in to_scan:
+            try:
+                _extract_and_match(session, repo, auth, info.ref, commit_sha=info.sha)
+                mark_ref_scanned(session, repo.github_repo_id, info.ref, info.sha)
+            except Exception:  # noqa: BLE001 - bir ref'in hatasi digerlerini ve varsayilan dali etkilemez
+                LOG.exception("Ek ref taramasi basarisiz: %s %s", repo.full_name, info.ref)
+        complete_job(session, job.id)
+
+
+def _process_image_ref_sync_job(job: Job) -> None:
+    """V3-2 D1 geri-doldurma: tam extraction yapmadan yalniz Dockerfile/compose referanslarini toplar."""
+    with session_scope() as session:
+        repo = session.get(Repository, job.repo_id)
+        if repo is None or repo.scan_excluded or not settings.image_scan_enabled:
+            complete_job(session, job.id)
+            return
+        auth = resolve_auth_for_repo(session, repo, _auth, _repo_token_fernet_key())
+        sync_repo_image_refs_from_github(session, settings.github_api_base_url, auth, repo)
         complete_job(session, job.id)
 
 
 def _claim_loop_tick() -> bool:
     with session_scope() as session:
         consume_triggers_and_enqueue(session, settings.debounce_window_seconds)
-        job = claim_next_job(session, ["repo_check"], settings.job_lock_duration_seconds, locked_by="orchestrator")
+        job = claim_next_job(session, ["repo_check", "ref_check", "image_ref_sync"], settings.job_lock_duration_seconds, locked_by="orchestrator")
 
     processed = job is not None
     if job is not None:
         JOBS_CLAIMED_TOTAL.labels(job_type=job.job_type).inc()
         start = time.monotonic()
         try:
-            _process_repo_check_job(job)
+            if job.job_type == "ref_check":
+                _process_ref_check_job(job)
+            elif job.job_type == "image_ref_sync":
+                _process_image_ref_sync_job(job)
+            else:
+                _process_repo_check_job(job)
             JOBS_COMPLETED_TOTAL.labels(job_type=job.job_type, status="done").inc()
         except Exception as exc:  # noqa: BLE001
             LOG.exception("Job %s basarisiz", job.id)
@@ -369,85 +450,239 @@ def _poll_loop() -> None:
 
 def _send_daily_digest(
     session: Any, smtp_settings: Optional[SmtpSettings], notify_recipients: List[str],
-    teams_settings: Optional[TeamsSettings] = None,
+    teams_settings: Optional[TeamsSettings] = None, *, force: bool = False,
 ) -> None:
-    """master_prompt.md 6: 'Diger yeni bulgular, kapananlar, REOPENED ->
-    Gunluk ozet'; 'Bulgu basina mesaj yok, konsolide'. dedup_key=gun bazli
-    -> ayni gun icin ikinci bir cagri (ör. daily_jobs_loop'un erken tekrar
-    tetiklenmesi) idempotent olarak ATLANIR (core.notifications)."""
+    """master_prompt.md 6: 'Bulgu basina mesaj yok, konsolide'. Icerik sade: kategori basina CVSS >= 7
+    'Kapanan' / 'Hala acik' sayilari (core/digest.py). dedup_key=gun bazli -> ayni gun icin ikinci cagri
+    idempotent ATLANIR; `force` (yalniz tools/send_daily_digest.py, sunum/deneme) anahtara zaman ekler."""
     if not (smtp_settings and notify_recipients) and not teams_settings:
         return
     window_start = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=settings.daily_jobs_interval_hours)
-    counts = {
-        "new": session.execute(
-            select(func.count()).select_from(Finding).where(Finding.first_seen_at >= window_start, Finding.baseline.is_(False))
-        ).scalar_one(),
-        "resolved": session.execute(
-            select(func.count()).select_from(Finding).where(Finding.resolved_at >= window_start)
-        ).scalar_one(),
-        "reopened": session.execute(
-            select(func.count()).select_from(Finding).where(Finding.lifecycle_status == "REOPENED", Finding.updated_at >= window_start)
-        ).scalar_one(),
-        "failed_scans": session.execute(
-            select(func.count()).select_from(ScanRun).where(ScanRun.status.in_(["failed", "partial"]), ScanRun.started_at >= window_start)
-        ).scalar_one(),
-        "new_kev": session.execute(
-            select(func.count()).select_from(Finding).where(Finding.kev.is_(True), Finding.first_seen_at >= window_start, Finding.baseline.is_(False))
-        ).scalar_one(),
-    }
-    digest = build_daily_digest_summary(counts)
-    today = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    counts = digest_counts(
+        session, window_start, images=settings.image_scan_enabled or settings.host_image_scan_enabled,
+        servers=settings.host_scan_enabled)
+    digest = build_digest(counts, panel_url=settings.panel_base_url or None)
+    now = dt.datetime.now(dt.timezone.utc)
+    dedup_key = f"daily_digest:{now.date().isoformat()}"
+    if force:
+        dedup_key += f":manual:{now.strftime('%H%M%S%f')}"
     record_and_maybe_send(
-        session, event_type=EVENT_DAILY_DIGEST, dedup_key=f"daily_digest:{today}", channel=CHANNEL_EMAIL,
+        session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key, channel=CHANNEL_EMAIL,
         recipients=notify_recipients, subject=digest["subject"], body=digest["body"], smtp_settings=smtp_settings,
     )
     if teams_settings:
-        # Gunluk ozet zaten konsolide/sayisal (repo/paket/CVE adi yok) --
-        # docs/THREAT_MODEL.md 9 "minimal icerik" kuralini dogal olarak
-        # karsilar, ayrica bir ozetleme fonksiyonuna gerek yok.
-        teams_text = digest["body"]
-        if settings.panel_base_url:
-            teams_text = f"{teams_text}\n\nPanel: {settings.panel_base_url.rstrip('/')}/"
+        # Ozet yalniz sayi icerir (repo/paket/CVE adi yok): docs/THREAT_MODEL.md 9 "minimal icerik" kurali.
         record_and_maybe_send_teams(
-            session, event_type=EVENT_DAILY_DIGEST, dedup_key=f"daily_digest:{today}",
-            title=digest["subject"], text=teams_text, teams_settings=teams_settings,
+            session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key,
+            title=digest["subject"], text=digest["body"], teams_settings=teams_settings,
         )
 
 
-def _run_daily_jobs() -> None:
+def _run_mirror_sync() -> None:
+    """V3 R3: mirror (OSV/KEV/EPSS) senkronu ARTIK kendi periyodunda ve
+    kaynak basina AYRI transaction'da (PERF.md 1: eskiden tek ~3 dk'lik
+    transaction). Sonunda KEV/EPSS zenginlestirmesi (V3-0 B1) tum acik
+    bulgulara uygulanir -- yeni KEV eklemeleri/EPSS degisimleri burada yakalanir."""
+    for ecosystem in OSV_ECOSYSTEMS:
+        result = sync_osv_ecosystem_db(Path(settings.db_cache_dir), ecosystem)
+        with session_scope() as session:
+            apply_mirror_result(session, result)
+    for sync_fn in (sync_kev, sync_epss):
+        result = sync_fn()
+        with session_scope() as session:
+            apply_mirror_result(session, result)
+    with session_scope() as session:
+        stats = enrich_findings(session)
+        _write_heartbeat(session, "mirror_sync", stats)
+
+
+def _run_hat_b_full_match() -> None:
+    """V3 R3: tam eslestirme (yeni advisory'yi yakalayan TEK yol) -- varsayilan
+    6 saatte bir (HAT_B_INTERVAL_HOURS)."""
     staging_dir = Path(settings.staging_dir)
     with session_scope() as session:
-        for ecosystem in OSV_ECOSYSTEMS:
-            result = sync_osv_ecosystem_db(Path(settings.db_cache_dir), ecosystem)
-            apply_mirror_result(session, result)
-        apply_mirror_result(session, sync_kev())
-        apply_mirror_result(session, sync_epss())
-
-    with session_scope() as session:
-        db_fresh = is_advisory_data_fresh(session, settings.advisory_max_age_seconds)
+        db_fresh = is_advisory_data_fresh(session, settings.advisory_max_age_seconds, current_ecosystems(session))
         smtp_settings, notify_recipients = _build_notification_config(session)
         teams_settings = _build_teams_config(session)
         run_daily_match(
             session, staging_dir, _osv_binary_path, settings.db_cache_dir, db_is_fresh=db_fresh,
             smtp_settings=smtp_settings, notify_recipients=notify_recipients, teams_settings=teams_settings,
         )
+        # R4: lockfile'siz manifest kisitlari (POSSIBLY_AFFECTED / Needs Review) -- ayri savepoint'te.
+        try:
+            with session.begin_nested():
+                run_manifest_match(session, Path(settings.db_cache_dir), db_fresh)
+        except Exception:  # noqa: BLE001 - manifest hatasi tam eslestirmeyi bozmamali
+            LOG.exception("Manifest aralik eslestirmesi basarisiz")
+        _write_heartbeat(session, "hat_b")
+
+
+def _recent_trivy_attempt(session: Any, min_gap_seconds: int = 3600) -> bool:
+    """Basarisiz indirmeler 1.8 GB'lik tekrar deneme firtinasi yaratmasin: son deneme (basarili/basarisiz) cok yeniyse atla."""
+    from core.models import AdvisoryMirrorSync
+
+    last = session.execute(select(func.max(AdvisoryMirrorSync.synced_at)).where(AdvisoryMirrorSync.source == "trivy-db")).scalar_one_or_none()
+    return last is not None and (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < min_gap_seconds
+
+
+def _run_trivy_db_sync() -> None:
+    """V3-2 D4: Trivy zafiyet DB'sini surumlu dizine indir (orchestrator); worker salt-okunur kullanir."""
+    with session_scope() as session:
+        if _recent_trivy_attempt(session):
+            return
+    result = sync_trivy_db(settings.trivy_binary, Path(settings.trivy_db_dir), settings.trivy_db_repository)
+    with session_scope() as session:
+        apply_mirror_result(session, result)
+        if result.succeeded:
+            info = current_db(Path(settings.trivy_db_dir))
+            _write_heartbeat(session, "mirror_trivy", {
+                "version": info.version if info else None,
+                "updated_at": info.updated_at.isoformat() if info else None,
+                "skipped": result.checksum == "skipped_up_to_date",
+            })
+        else:
+            LOG.error("Trivy DB senkronu basarisiz: %s", result.error)
+
+
+def _run_grype_db_sync() -> None:
+    """K4: Grype DB'sini surumlu dizine indir (orchestrator); worker salt-okunur kullanir."""
+    from core.models import AdvisoryMirrorSync
+
+    with session_scope() as session:  # basarisiz indirme saatte birden sik denenmez
+        last = session.execute(
+            select(func.max(AdvisoryMirrorSync.synced_at)).where(AdvisoryMirrorSync.source == "grype-db")).scalar_one_or_none()
+        if last is not None and (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < 3600:
+            return
+    root = Path(settings.grype_db_dir)
+    result = sync_grype_db(settings.grype_binary, root, settings.grype_db_update_url)
+    with session_scope() as session:
+        apply_mirror_result(session, result)
+        if result.succeeded:
+            info = current_grype_db(root)
+            _write_heartbeat(session, "mirror_grype", {
+                "version": info.version if info else None,
+                "updated_at": info.updated_at.isoformat() if info else None,
+                "skipped": result.checksum == "skipped_up_to_date",
+            })
+        else:
+            LOG.error("Grype DB senkronu basarisiz: %s", result.error)
+
+
+def _grype_db_loop() -> None:
+    _interval_loop("Grype DB mirror", "mirror_grype", settings.trivy_db_sync_interval_hours, _run_grype_db_sync)
+
+
+def _notify_infra() -> None:
+    """A4: kritik imaj/sunucu bulgusu ve host anahtari uyusmazligi. Bildirim hatasi tarama dongusunu bozmaz."""
+    try:
+        with session_scope() as session:
+            smtp_settings, recipients = _build_notification_config(session)
+            teams_settings = _build_teams_config(session)
+            notify_infra(session, smtp_settings, recipients, teams_settings, settings.panel_base_url)
+    except Exception:  # noqa: BLE001
+        LOG.exception("Altyapi bildirimleri islenemedi")
+
+
+def _run_image_cycle() -> None:
+    """V3-2 D3-D5: referans cozumu -> cekim/envanter -> eslestirme -> lifecycle."""
+    summary = run_image_cycle(ImageCfg.from_settings(settings), match_interval_hours=settings.image_cycle_interval_hours)
+    with session_scope() as session:
+        _write_heartbeat(session, "image_scan", summary)
+    _notify_infra()
+
+
+def _run_host_cycle() -> None:
+    """V3-3: toplanan host ciktisini isle (ayristir -> SBOM -> esle -> lifecycle) + SSH'siz yeniden esleme."""
+    summary = run_host_cycle(HostCfg.from_settings(settings))
+    with session_scope() as session:
+        _write_heartbeat(session, "host_scan", summary)
+    _notify_infra()
+
+
+def _run_daily_digest() -> None:
+    with session_scope() as session:
+        smtp_settings, notify_recipients = _build_notification_config(session)
+        teams_settings = _build_teams_config(session)
         _send_daily_digest(session, smtp_settings, notify_recipients, teams_settings)
-        _write_heartbeat(session, "daily_jobs")
+        _write_heartbeat(session, "daily_digest")
 
 
-def _daily_jobs_loop() -> None:
-    LOG.info("Daily jobs loop basladi (interval=%sh)", settings.daily_jobs_interval_hours)
-    interval_seconds = settings.daily_jobs_interval_hours * 3600
+def _run_canary() -> None:
+    """R7: sentetik bilesen + sentetik advisory ile hattin bulgu URETTIGINI dogrular."""
+    with session_scope() as session:
+        result = run_canary(session, Path(settings.staging_dir), _osv_binary_path, settings.db_cache_dir)
+        record_canary_result(session, result)
+
+
+def _interval_loop(name: str, heartbeat_component: str, interval_hours: float, fn: Any, requires_heartbeat: Optional[str] = None) -> None:
+    """Heartbeat yasina bagli periyodik dongu (yeniden baslatmaya dayanikli).
+    `requires_heartbeat`: o bilesen en az BIR KEZ calismadan baslama (ör. Hat B,
+    mirror'dan once calisirsa DB yok -> anlamsiz 'failed' kaydi)."""
+    LOG.info("%s loop basladi (interval=%sh)", name, interval_hours)
+    interval_seconds = interval_hours * 3600
     while not _stop_event.is_set():
+        prereq_age: Optional[float] = None
         try:
             with session_scope() as session:
-                age = _get_heartbeat_age_seconds(session, "daily_jobs")
-            if age is None or age >= interval_seconds:
-                LOG.info("Gunluk isler calistiriliyor (mirror sync + daily match)")
-                _run_daily_jobs()
+                age = _get_heartbeat_age_seconds(session, heartbeat_component)
+                prereq_age = _get_heartbeat_age_seconds(session, requires_heartbeat) if requires_heartbeat else 0
+            if prereq_age is not None and (age is None or age >= interval_seconds):
+                LOG.info("%s calistiriliyor", name)
+                fn()
         except Exception:  # noqa: BLE001
-            LOG.exception("Daily jobs loop dongusunde beklenmeyen hata")
-        _stop_event.wait(min(interval_seconds, 3600))
+            LOG.exception("%s loop dongusunde beklenmeyen hata", name)
+        # On kosul (ornegin ilk DB indirmesi) henuz yoksa 10 dakika degil 1 dakika sonra yeniden bakilir.
+        _stop_event.wait(min(interval_seconds, 600 if prereq_age is not None else 60))
+
+
+def _mirror_loop() -> None:
+    _interval_loop("Mirror sync", "mirror_sync", settings.mirror_sync_interval_hours, _run_mirror_sync)
+
+
+def _hat_b_loop() -> None:
+    _interval_loop("Hat B tam eslestirme", "hat_b", settings.hat_b_interval_hours, _run_hat_b_full_match, requires_heartbeat="mirror_sync")
+
+
+def _enqueue_ref_checks() -> None:
+    """R2: aktif/dahil her repo icin saatlik bir 'ref_check' isi (idempotent anahtar)."""
+    if not (parse_patterns(settings.extra_refs_branch_patterns) or settings.extra_refs_last_tags > 0):
+        return
+    bucket = int(time.time() // (settings.extra_refs_check_interval_minutes * 60))
+    with session_scope() as session:
+        repos = session.execute(
+            select(Repository.github_repo_id).where(Repository.is_active.is_(True), Repository.scan_excluded.is_(False))
+        ).scalars().all()
+        for repo_id in repos:
+            enqueue_job(session, "ref_check", build_idempotency_key("ref_check", repo_id, str(bucket)), repo_id=repo_id, priority=50)
+        _write_heartbeat(session, "ref_check")
+
+
+def _ref_check_loop() -> None:
+    _interval_loop("Ek ref kontrolu", "ref_check", settings.extra_refs_check_interval_minutes / 60, _enqueue_ref_checks)
+
+
+def _trivy_db_loop() -> None:
+    _interval_loop("Trivy DB mirror", "mirror_trivy", settings.trivy_db_sync_interval_hours, _run_trivy_db_sync)
+
+
+def _image_loop() -> None:
+    _interval_loop("Imaj taramasi", "image_scan", settings.image_cycle_interval_hours, _run_image_cycle, requires_heartbeat="mirror_trivy")
+
+
+def _host_loop() -> None:
+    # Kuru envanter modunda zafiyet DB'si gerekmez (eslestirme yok).
+    _interval_loop(
+        "Host taramasi", "host_scan", settings.host_cycle_interval_minutes / 60, _run_host_cycle,
+        requires_heartbeat=None if settings.host_dry_inventory else "mirror_trivy",
+    )
+
+
+def _canary_loop() -> None:
+    _interval_loop("Canary", "canary", settings.canary_interval_hours, _run_canary)
+
+
+def _daily_digest_loop() -> None:
+    _interval_loop("Gunluk ozet", "daily_digest", settings.daily_jobs_interval_hours, _run_daily_digest)
 
 
 @asynccontextmanager
@@ -456,8 +691,23 @@ async def lifespan(_app: FastAPI):
     threads = [
         threading.Thread(target=_claim_loop, daemon=True, name="claim-loop"),
         threading.Thread(target=_poll_loop, daemon=True, name="poll-loop"),
-        threading.Thread(target=_daily_jobs_loop, daemon=True, name="daily-jobs-loop"),
+        threading.Thread(target=_mirror_loop, daemon=True, name="mirror-loop"),
+        threading.Thread(target=_hat_b_loop, daemon=True, name="hat-b-loop"),
+        threading.Thread(target=_daily_digest_loop, daemon=True, name="daily-digest-loop"),
+        threading.Thread(target=_canary_loop, daemon=True, name="canary-loop"),
+        threading.Thread(target=_ref_check_loop, daemon=True, name="ref-check-loop"),
     ]
+    # V3-2/V3-3: varsayilan KAPALI; DB mirror ortak. Kuru envanter modu DB indirmez.
+    if settings.image_scan_enabled or (settings.host_scan_enabled and not settings.host_dry_inventory):
+        threads.append(threading.Thread(target=_trivy_db_loop, daemon=True, name="trivy-db-loop"))
+        if settings.grype_enabled:
+            threads.append(threading.Thread(target=_grype_db_loop, daemon=True, name="grype-db-loop"))
+    if settings.image_scan_enabled:
+        threads.append(threading.Thread(target=_image_loop, daemon=True, name="image-loop"))
+    elif settings.host_image_scan_enabled:
+        LOG.warning("HOST_IMAGE_SCAN_ENABLED=true ama IMAGE_SCAN_ENABLED=false: calisan imajlar TARANMAYACAK")
+    if settings.host_scan_enabled:
+        threads.append(threading.Thread(target=_host_loop, daemon=True, name="host-loop"))
     for t in threads:
         t.start()
     yield

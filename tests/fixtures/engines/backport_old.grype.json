@@ -1,0 +1,567 @@
+{
+ "matches": [
+  {
+   "vulnerability": {
+    "id": "CVE-2023-4911",
+    "dataSource": "https://security-tracker.debian.org/tracker/CVE-2023-4911",
+    "namespace": "debian:distro:debian:12",
+    "severity": "High",
+    "cvss": [
+     {
+      "source": "nvd@nist.gov",
+      "type": "Primary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+      "metrics": {
+       "baseScore": 7.8,
+       "exploitabilityScore": 1.9,
+       "impactScore": 5.9
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "knownExploited": [
+     {
+      "cve": "CVE-2023-4911",
+      "vendorProject": "GNU",
+      "product": "GNU C Library",
+      "dateAdded": "2023-11-21",
+      "requiredAction": "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable.",
+      "dueDate": "2023-12-12",
+      "knownRansomwareCampaignUse": "unknown",
+      "notes": "This vulnerability affects a common open-source component, third-party library, or a protocol used by different products. Please check with specific vendors for information on patching status. For more information, please see: https://sourceware.org/git/?p=glibc.git; a=commitdiff; h=1056e5b4c3f2d90ed2b4a55f96add28da2f4c8fa, https://access.redhat.com/security/cve/cve-2023-4911, https://www.debian.org/security/2023/dsa-5514",
+      "urls": [
+       "https://nvd.nist.gov/vuln/detail/CVE-2023-4911"
+      ],
+      "cwes": [
+       "CWE-122"
+      ]
+     }
+    ],
+    "fix": {
+     "versions": [
+      "2.36-9+deb12u3"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "2.36-9+deb12u3",
+       "date": "2023-10-03",
+       "kind": "advisory"
+      }
+     ]
+    },
+    "advisories": [
+     {
+      "id": "DSA-5514-1",
+      "link": "https://security-tracker.debian.org/tracker/DSA-5514-1"
+     }
+    ],
+    "risk": 80.325
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2023-4911",
+     "namespace": "nvd:cpe",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 7.8,
+        "exploitabilityScore": 1.9,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "secalert@redhat.com",
+       "type": "Secondary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 7.8,
+        "exploitabilityScore": 1.9,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-indirect-match",
+     "matcher": "dpkg-matcher",
+     "searchedBy": {
+      "distro": {
+       "type": "debian",
+       "version": "12"
+      },
+      "package": {
+       "name": "glibc",
+       "version": "2.36-9+deb12u2"
+      },
+      "namespace": "debian:distro:debian:12"
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2023-4911",
+      "versionConstraint": "< 2.36-9+deb12u3 (deb)"
+     },
+     "fix": {
+      "suggestedVersion": "2.36-9+deb12u3"
+     }
+    }
+   ],
+   "artifact": {
+    "name": "libc-bin",
+    "version": "2.36-9+deb12u2",
+    "type": "deb",
+    "purl": "pkg:deb/debian/libc-bin@2.36-9%2Bdeb12u2?arch=amd64&distro=debian-12&upstream=glibc%402.36-9%2Bdeb12u2",
+    "upstreams": [
+     {
+      "name": "glibc",
+      "version": "2.36-9+deb12u2"
+     }
+    ]
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "CVE-2023-4911",
+    "dataSource": "https://security-tracker.debian.org/tracker/CVE-2023-4911",
+    "namespace": "debian:distro:debian:12",
+    "severity": "High",
+    "cvss": [
+     {
+      "source": "nvd@nist.gov",
+      "type": "Primary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+      "metrics": {
+       "baseScore": 7.8,
+       "exploitabilityScore": 1.9,
+       "impactScore": 5.9
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "knownExploited": [
+     {
+      "cve": "CVE-2023-4911",
+      "vendorProject": "GNU",
+      "product": "GNU C Library",
+      "dateAdded": "2023-11-21",
+      "requiredAction": "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable.",
+      "dueDate": "2023-12-12",
+      "knownRansomwareCampaignUse": "unknown",
+      "notes": "This vulnerability affects a common open-source component, third-party library, or a protocol used by different products. Please check with specific vendors for information on patching status. For more information, please see: https://sourceware.org/git/?p=glibc.git; a=commitdiff; h=1056e5b4c3f2d90ed2b4a55f96add28da2f4c8fa, https://access.redhat.com/security/cve/cve-2023-4911, https://www.debian.org/security/2023/dsa-5514",
+      "urls": [
+       "https://nvd.nist.gov/vuln/detail/CVE-2023-4911"
+      ],
+      "cwes": [
+       "CWE-122"
+      ]
+     }
+    ],
+    "fix": {
+     "versions": [
+      "2.36-9+deb12u3"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "2.36-9+deb12u3",
+       "date": "2023-10-03",
+       "kind": "advisory"
+      }
+     ]
+    },
+    "advisories": [
+     {
+      "id": "DSA-5514-1",
+      "link": "https://security-tracker.debian.org/tracker/DSA-5514-1"
+     }
+    ],
+    "risk": 80.325
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2023-4911",
+     "namespace": "nvd:cpe",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 7.8,
+        "exploitabilityScore": 1.9,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "secalert@redhat.com",
+       "type": "Secondary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 7.8,
+        "exploitabilityScore": 1.9,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-indirect-match",
+     "matcher": "dpkg-matcher",
+     "searchedBy": {
+      "distro": {
+       "type": "debian",
+       "version": "12"
+      },
+      "package": {
+       "name": "glibc",
+       "version": "2.36-9+deb12u2"
+      },
+      "namespace": "debian:distro:debian:12"
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2023-4911",
+      "versionConstraint": "< 2.36-9+deb12u3 (deb)"
+     },
+     "fix": {
+      "suggestedVersion": "2.36-9+deb12u3"
+     }
+    }
+   ],
+   "artifact": {
+    "name": "libc6",
+    "version": "2.36-9+deb12u2",
+    "type": "deb",
+    "purl": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u2?arch=amd64&distro=debian-12&upstream=glibc%402.36-9%2Bdeb12u2",
+    "upstreams": [
+     {
+      "name": "glibc",
+      "version": "2.36-9+deb12u2"
+     }
+    ]
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "CVE-2010-4756",
+    "dataSource": "https://security-tracker.debian.org/tracker/CVE-2010-4756",
+    "namespace": "debian:distro:debian:12",
+    "severity": "Negligible",
+    "cvss": [],
+    "fix": {
+     "versions": [],
+     "state": "not-fixed"
+    },
+    "advisories": [],
+    "risk": 0.13165
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2010-4756",
+     "namespace": "nvd:cpe",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:S/C:N/I:N/A:P",
+       "metrics": {
+        "baseScore": 4,
+        "exploitabilityScore": 8,
+        "impactScore": 2.9
+       },
+       "vendorMetadata": {}
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-indirect-match",
+     "matcher": "dpkg-matcher",
+     "searchedBy": {
+      "distro": {
+       "type": "debian",
+       "version": "12"
+      },
+      "package": {
+       "name": "glibc",
+       "version": "2.36-9+deb12u2"
+      },
+      "namespace": "debian:distro:debian:12"
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2010-4756",
+      "versionConstraint": "none (unknown)"
+     }
+    }
+   ],
+   "artifact": {
+    "name": "libc-bin",
+    "version": "2.36-9+deb12u2",
+    "type": "deb",
+    "purl": "pkg:deb/debian/libc-bin@2.36-9%2Bdeb12u2?arch=amd64&distro=debian-12&upstream=glibc%402.36-9%2Bdeb12u2",
+    "upstreams": [
+     {
+      "name": "glibc",
+      "version": "2.36-9+deb12u2"
+     }
+    ]
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "CVE-2010-4756",
+    "dataSource": "https://security-tracker.debian.org/tracker/CVE-2010-4756",
+    "namespace": "debian:distro:debian:12",
+    "severity": "Negligible",
+    "cvss": [],
+    "fix": {
+     "versions": [],
+     "state": "not-fixed"
+    },
+    "advisories": [],
+    "risk": 0.13165
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2010-4756",
+     "namespace": "nvd:cpe",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:S/C:N/I:N/A:P",
+       "metrics": {
+        "baseScore": 4,
+        "exploitabilityScore": 8,
+        "impactScore": 2.9
+       },
+       "vendorMetadata": {}
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-indirect-match",
+     "matcher": "dpkg-matcher",
+     "searchedBy": {
+      "distro": {
+       "type": "debian",
+       "version": "12"
+      },
+      "package": {
+       "name": "glibc",
+       "version": "2.36-9+deb12u2"
+      },
+      "namespace": "debian:distro:debian:12"
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2010-4756",
+      "versionConstraint": "none (unknown)"
+     }
+    }
+   ],
+   "artifact": {
+    "name": "libc6",
+    "version": "2.36-9+deb12u2",
+    "type": "deb",
+    "purl": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u2?arch=amd64&distro=debian-12&upstream=glibc%402.36-9%2Bdeb12u2",
+    "upstreams": [
+     {
+      "name": "glibc",
+      "version": "2.36-9+deb12u2"
+     }
+    ]
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "CVE-2019-9192",
+    "dataSource": "https://security-tracker.debian.org/tracker/CVE-2019-9192",
+    "namespace": "debian:distro:debian:12",
+    "severity": "Negligible",
+    "cvss": [],
+    "fix": {
+     "versions": [],
+     "state": "not-fixed"
+    },
+    "advisories": [],
+    "risk": 0.12235
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2019-9192",
+     "namespace": "nvd:cpe",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.0",
+       "vector": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "metrics": {
+        "baseScore": 7.5,
+        "exploitabilityScore": 3.9,
+        "impactScore": 3.6
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:N/C:N/I:N/A:P",
+       "metrics": {
+        "baseScore": 5,
+        "exploitabilityScore": 10,
+        "impactScore": 2.9
+       },
+       "vendorMetadata": {}
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-indirect-match",
+     "matcher": "dpkg-matcher",
+     "searchedBy": {
+      "distro": {
+       "type": "debian",
+       "version": "12"
+      },
+      "package": {
+       "name": "glibc",
+       "version": "2.36-9+deb12u2"
+      },
+      "namespace": "debian:distro:debian:12"
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2019-9192",
+      "versionConstraint": "none (unknown)"
+     }
+    }
+   ],
+   "artifact": {
+    "name": "libc-bin",
+    "version": "2.36-9+deb12u2",
+    "type": "deb",
+    "purl": "pkg:deb/debian/libc-bin@2.36-9%2Bdeb12u2?arch=amd64&distro=debian-12&upstream=glibc%402.36-9%2Bdeb12u2",
+    "upstreams": [
+     {
+      "name": "glibc",
+      "version": "2.36-9+deb12u2"
+     }
+    ]
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "CVE-2019-9192",
+    "dataSource": "https://security-tracker.debian.org/tracker/CVE-2019-9192",
+    "namespace": "debian:distro:debian:12",
+    "severity": "Negligible",
+    "cvss": [],
+    "fix": {
+     "versions": [],
+     "state": "not-fixed"
+    },
+    "advisories": [],
+    "risk": 0.12235
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2019-9192",
+     "namespace": "nvd:cpe",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.0",
+       "vector": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "metrics": {
+        "baseScore": 7.5,
+        "exploitabilityScore": 3.9,
+        "impactScore": 3.6
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:N/C:N/I:N/A:P",
+       "metrics": {
+        "baseScore": 5,
+        "exploitabilityScore": 10,
+        "impactScore": 2.9
+       },
+       "vendorMetadata": {}
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-indirect-match",
+     "matcher": "dpkg-matcher",
+     "searchedBy": {
+      "distro": {
+       "type": "debian",
+       "version": "12"
+      },
+      "package": {
+       "name": "glibc",
+       "version": "2.36-9+deb12u2"
+      },
+      "namespace": "debian:distro:debian:12"
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2019-9192",
+      "versionConstraint": "none (unknown)"
+     }
+    }
+   ],
+   "artifact": {
+    "name": "libc6",
+    "version": "2.36-9+deb12u2",
+    "type": "deb",
+    "purl": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u2?arch=amd64&distro=debian-12&upstream=glibc%402.36-9%2Bdeb12u2",
+    "upstreams": [
+     {
+      "name": "glibc",
+      "version": "2.36-9+deb12u2"
+     }
+    ]
+   }
+  }
+ ],
+ "distro": {
+  "name": "debian",
+  "version": "12",
+  "idLike": [
+   "debian"
+  ]
+ },
+ "descriptor": {
+  "name": "grype",
+  "version": "0.122.1"
+ }
+}

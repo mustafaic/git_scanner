@@ -100,3 +100,112 @@ ayrıca denetlenmedi -- `app` servisinin kod incelemesi (`app/` dizininde
 `httpx` import'u YOK, sadece `core.db`/Postgres) hiçbir dış ağ çağrısı
 yapmadığını zaten gösteriyor (bkz. `app/main.py` docstring: "app servisi
 ... orchestrator modullerini import ETMEZ").
+## V3 yeni egress: imaj hattı ve Trivy DB mirror'ı (2026-11-24)
+
+**Yöntem:** V2'dekiyle aynı — CONNECT-loglayan proxy (`HTTPS_PROXY`), orchestrator imajındaki GERÇEK `crane` ve `trivy` ile:
+`sync_trivy_db(force=True)` (1.82 GB indirme) + `resolve_digest` + `check_image_limits` (manifest) + `pull_oci_layout` (alpine:3.12) +
+allowlist DIŞI üç hedef denemesi (`evil.example.com`, `169.254.169.254`, `internal.corp.local`).
+
+**Gözlenen tekil hedefler (hepsi :443):**
+```
+4  auth.docker.io:443
+4  index.docker.io:443
+1  mirror.gcr.io:443
+1  production.cloudfront.docker.com:443
+```
+Başka hiçbir alan adı görülmedi. Allowlist dışı üç deneme proxy'ye **hiç ulaşmadı** (uygulama katmanında `registry_not_allowed` ile ağ çağrısından ÖNCE reddedildi).
+
+| Amaç | Alan adı | Not |
+|---|---|---|
+| Trivy DB (birincil) | `mirror.gcr.io` | Yedek yol (`ghcr.io`, `pkg-containers.githubusercontent.com`) bu ölçümde kullanılmadı; V3-0'da ayrıca ölçüldü |
+| Docker Hub imajları | `index.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` | |
+| Kurumsal registry | **ops ekler** (`IMAGE_REGISTRY_ALLOWLIST` + ağ allowlist'i) | Gerçek kurumsal registry bu oturumda ÖLÇÜLEMEDİ |
+| Sunucu SSH | **internet DEĞİL** (kurum içi, executor → hedef:22) | Güvenlik duvarında yalnız executor çıkış IP'sinden hedeflere izin verin |
+
+**İstek içeriği:** Trivy DB indirmesi sabit, herkese açık bir OCI deposudur (`aquasec/trivy-db`); şirket verisi (repo/paket/imaj adı) YOK.
+Registry çağrılarında **çözülen imajın adı/digest'i registry'ye gider** — bu, imajı çekmenin doğası gereğidir (LIMITATIONS #37); yalnız
+allowlist'teki registry'ler çağrılır, özel imaj adlarının Docker Hub'a gitmemesi için özel imajlar kurum içi registry'den çekilmelidir.
+TLS içeriği CONNECT proxy ile denetlenemez; içerik denetimi yukarıdaki tasarım gerekçesine dayanır (DB: sabit public yol; registry: yalnızca çekilen imaj).
+Telemetri: `trivy --disable-telemetry`; `crane` telemetri göndermez (ağ ölçümünde ek alan adı görülmedi).
+
+**Worker ağsızlığı:** imaj/host işleri de `network_mode: none` worker'da koşar (V3-2/V3-3 E2E'lerinde ağsız konteynerde çalıştırıldı). Executor yalnız
+`backend` ağındadır (DB + hedef SSH); hedef-port kısıtı Docker ile uygulanamaz (LIMITATIONS #51).
+
+## A1: ağ çıkışının zorlanması (2026-12-01)
+
+| Servis | Çıkış | Zorlama | Ölçüm |
+|---|---|---|---|
+| executor | yalnız hedef SSH | `internal` ağlar + `ssh-gate` izin listesi (her zaman açık) | doğrudan bağlantı engelli; gate: izinli hedef `TCP_TUNNEL/200`, diğerleri `403` |
+| orchestrator | allowlist'li HTTPS | `docker-compose.egress.yml` (isteğe bağlı) | tünel: api.github.com, github.com, raw.githubusercontent.com, epss.empiricalsecurity.com, osv-vulnerabilities.storage.googleapis.com, mirror.gcr.io; ret: example.com, IP-literal, index.docker.io, registry-1.docker.io |
+| worker | yok | `network_mode: none` | değişmedi |
+
+Kuru envanter modunda yeni dış alan adı yoktur; yalnız `IMAGE_REGISTRY_ALLOWLIST`'teki registry'ye manifest
+isteği gider (varsayılan boş). İstek içeriği denetimi (A5) bu ölçümün kapsamında değildir.
+
+## A2: çalışan imajlar (2026-12-01)
+
+Yeni dış alan adı yok. `HOST_IMAGE_SCAN_ENABLED=true` olduğunda orchestrator yalnız `IMAGE_REGISTRY_ALLOWLIST`
+registry'sine manifest ve katman isteği yapar; istekte depo adı ve digest vardır (sunucu/container adı yoktur —
+istek içeriği otomatik denetimi A5). Egress katmanında kurum registry'sinin alan adı (ve varsa ayrı blob
+alan adı) ops listesine eklenmelidir. Egress proxy üzerinden imaj çekimi A2'de yeniden ölçülmedi.
+
+## A3: Grype DB (2026-12-01)
+
+| Servis | Yeni alan adı | İçerik | Ölçüm |
+|---|---|---|---|
+| orchestrator | `grype.anchore.io:443` | `latest` sorgusu + DB arşivi indirme; istekte şirket verisi yok | egress proxy: yalnız bu alan adına 4 `TCP_TUNNEL/200` |
+
+Eşleştirme ağsız worker'dadır; envanter (paket adı/sürüm) dışarı gitmez. İç mirror için `GRYPE_DB_UPDATE_URL`.
+
+## A5: otomatik dış trafik denetimi (2026-12-01)
+
+Çalıştırma: `bash deploy/egress-audit/run.sh <rapor_dizini>` (izole compose projesi, sentetik veri,
+sonunda silinir). Orchestrator internetsiz ağda; tek çıkış TLS'i açıp her isteği kaydeden proxy
+(mitmproxy 11.1.3). Veritabanına benzersiz "işaret" adları (repo, imaj, paket, sunucu adı ve IP,
+container, dosya yolu, kullanıcı) yazılır, orchestrator'ın dışarı çıkan yolları **ürün koduyla**
+çalıştırılır. `tools/egress_audit.py` her isteğin alan adını, URL'sini, başlıklarını (Basic kimlik
+çözülerek) ve gövdesini denetler: düz, büyük/küçük harf, URL-kodlu, base64.
+
+GitHub, registry ve Teams **sahte** yanıtlandı (istek dışarı çıkmadı). Danışmanlık verisi ve DB
+indirmeleri gerçek hedeflere gitti.
+
+### Sonuç
+
+Sonuç: **GEÇTİ** · istek: 51 · alan adı: 9 · ihlal: 0
+
+| Alan adı | İstek | Yöntem | İstekte görülen ad sınıfı |
+|---|---|---|---|
+| `api.github.com` | 8 | GET, POST | repo |
+| `epss.empiricalsecurity.com` | 2 | GET | yok |
+| `github.com` | 1 | GET | repo |
+| `grype.anchore.io` | 4 | GET, HEAD | yok |
+| `hooks.audit.example` | 5 | POST | yok |
+| `mirror.gcr.io` | 5 | GET | yok |
+| `osv-vulnerabilities.storage.googleapis.com` | 8 | GET | yok |
+| `raw.githubusercontent.com` | 1 | GET | yok |
+| `registry.audit.example` | 17 | GET, HEAD | image |
+
+Akışlar: OSV/KEV/EPSS mirror, Trivy DB, Grype DB, registry (digest çözme, köken kontrolü, imaj
+çekme), GitHub (App token, repo listesi/bilgisi, HEAD, GraphQL, ağaç, blob, dal listesi, git mirror),
+Teams (altyapı, SCA, secret, günlük özet). Sahte hedefler 404 döndürdüğü için bazı GitHub adımları
+hata verdi; istek yine kaydedildi.
+
+**Sonucun anlamı:** repo adı yalnız `api.github.com` / `github.com`'a, imaj depo adı yalnız ilgili
+registry'ye gitti. Sunucu adı/IP, paket, container, dosya yolu ve kullanıcı adı **hiçbir** istekte
+görülmedi (Teams dahil).
+
+### Denetim dışı
+
+- İzinli listede olup bu çalıştırmada istek gitmeyen: `ghcr.io`, `pkg-containers.githubusercontent.com`
+  (Trivy DB yedek kaynağı; yalnız birincil başarısız olursa).
+- SMTP e-posta (HTTP değil; içeriğinde sunucu/paket adı **vardır**, kendi SMTP sunucunuza gider).
+- Panel "Teams testi" (sabit metin) ve watchdog `HEARTBEAT_URL` çağrısı (gövdesiz GET); `app` ve
+  `watchdog` egress katmanının dışındadır (LIMITATIONS 59).
+- Gerçek registry kimlik doğrulaması ve katman indirme (sahte registry katman vermez), GHES.
+- Executor → sunucu SSH (internet değil; A1 bölümü).
+- Denetim, kodun gönderdiğini gösterir; ağ seviyesinde engelleme `docker-compose.egress.yml` iledir.
+
+## Sürüm güncellemesinden sonra (2026-12-01)
+
+FastAPI / Starlette / PyJWT / OSV-Scanner güncellemesinden sonra denetim yeniden çalıştırıldı: **GEÇTİ**, 51 istek,
+9 alan adı, ihlal 0.

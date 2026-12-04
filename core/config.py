@@ -37,9 +37,90 @@ class Settings(BaseSettings):
     # Asama 2: Hat A/B + worker staging (master_prompt.md 3.2, 3.3).
     staging_dir: str = "/staging"
     db_cache_dir: str = "/dbs"
-    daily_jobs_interval_hours: int = 24
+    # V3 R3: eskiden TEK 24 saatlik dongu mirror + tam eslestirme + ozeti
+    # birlikte calistiriyordu. Simdi uc ayri, config'li periyot:
+    #   - mirror (OSV/KEV/EPSS) senkronu,
+    #   - Hat B tam eslestirme (yeni advisory'yi yakalayan TEK yol; varsayilan 6 saat),
+    #   - gunluk ozet (bildirim; penceresi de bu periyottur).
+    daily_jobs_interval_hours: int = 24  # gunluk ozet periyodu (geriye uyum icin ad korundu)
+    mirror_sync_interval_hours: int = 24
+    hat_b_interval_hours: int = 6
+    # V3 R2: ek branch/tag taramasi. Varsayilan KAPALI (hicbir ek GitHub cagrisi yok).
+    #   EXTRA_REFS_BRANCH_PATTERNS="release/*,production"   EXTRA_REFS_LAST_TAGS=3
+    extra_refs_branch_patterns: str = ""
+    extra_refs_last_tags: int = 0
+    extra_refs_max_per_repo: int = 10
+    extra_refs_check_interval_minutes: int = 60
+    # V3 R7: uctan uca canary periyodu (saat).
+    canary_interval_hours: int = 24
     # master_prompt.md 3.3/4.6: taze olmayan DB hicbir bulguyu kapatamaz.
     advisory_max_age_seconds: int = 48 * 3600
+
+    # V3-2: imaj CVE taramasi (D1, D3-D6). Varsayilan KAPALI: acilana kadar Dockerfile/
+    # compose referansi toplanmaz, registry'ye/Trivy DB mirror'ina baglanilmaz.
+    image_scan_enabled: bool = False
+    # Baglanilabilecek registry alan adlari (virgullu; egress allowlist'in uygulama tarafi karsiligi,
+    # SSRF korumasi). BOS = hicbir registry'ye baglanilmaz (varsayilan): imaj adini public bir
+    # registry'ye gondermek ops'un bilincli karari olmali. Kurum ici registry buraya yazilir.
+    # Panelden DEGISTIRILEMEZ.
+    image_registry_allowlist: str = ""
+    # `DOCKER_CONFIG` dizini (icinde config.json, PULL-ONLY kimlik). Bos = anonim cekim.
+    image_registry_docker_config_dir: Optional[str] = None
+    image_platform: str = "linux/amd64"
+    image_max_compressed_bytes: int = 1536 * 1024 * 1024  # manifestteki katman toplami; asilirsa CEKILMEZ
+    image_max_layers: int = 120
+    image_min_free_bytes: int = 3 * 1024**3  # image_store'ta bu kadar bos yer yoksa cekim ertelenir
+    image_store_dir: str = "/images"
+    trivy_db_dir: str = "/trivy_db"
+    trivy_db_repository: str = ""  # bos = Trivy varsayilani (mirror.gcr.io -> ghcr.io); ic mirror icin doldurulur
+    trivy_db_max_age_seconds: int = 72 * 3600  # DB'nin YAYIN (UpdatedAt) yasi bundan eskiyse hicbir imaj bulgusu kapanmaz
+    trivy_binary: str = "/usr/local/bin/trivy"
+    # K4: OS paketlerinde ikinci motor (Grype), imaj ve sunucu taramasinda birlesim. Kapatilirsa Grype'in
+    # bildirdigi bulgular otomatik KAPANMAZ. DB ~3.5 GB (2 surum tutulur); dis alan adi grype.anchore.io.
+    grype_enabled: bool = True
+    grype_binary: str = "/usr/local/bin/grype"
+    grype_db_dir: str = "/grype_db"
+    grype_db_update_url: str = ""  # bos = https://grype.anchore.io/databases; ic mirror icin doldurulur
+    grype_db_max_age_seconds: int = 120 * 3600  # DB'nin YAYIN yasi; asilirsa hicbir bulgu kapanmaz
+    # RHEL KAPISI: gercek RHEL lab dogrulamasi onaylanmadan prod RHEL sunucularinda eslestirme YOK.
+    rhel_validated: bool = False
+    image_cycle_interval_hours: float = 6
+    trivy_db_sync_interval_hours: float = 12  # NextUpdate gelmediyse indirme ATLANIR (ucuz); basarisizlikta en az 1 saat ara
+    image_resolve_interval_hours: float = 24  # etiket -> digest yeniden cozum (etiketler hareket eder)
+    image_max_resolutions_per_cycle: int = 300
+    image_max_pulls_per_cycle: int = 5
+    image_pull_timeout_seconds: int = 900
+    image_scan_timeout_seconds: int = 600
+    image_unreferenced_sbom_retention_days: int = 14
+    # A2: hostta CALISAN imajlar da registry'den cekilip taransin (IMAGE_SCAN_ENABLED ile birlikte). Host paket
+    # taramasindan (HOST_DRY_INVENTORY) bagimsizdir; hosta hicbir ek komut gitmez.
+    host_image_scan_enabled: bool = False
+    # A2: hosttan `docker save` arsivi alma/ice aktarma (elle, sunucu basina kurulum). VARSAYILAN KAPALI.
+    host_image_save_enabled: bool = False
+    image_import_dir: str = "/import"
+    image_save_max_bytes: int = 3 * 1024**3  # sikistirilmamis arsiv ust siniri
+    image_save_timeout_seconds: int = 900
+
+    # V3-3: sunucu host OS CVE taramasi (S1-S7). VARSAYILAN KAPALI.
+    host_scan_enabled: bool = False
+    executor_key_dir: str = "/run/ssh-keys"  # SSH ozel anahtarlari: YALNIZ executor servisinde mount edilir
+    executor_max_concurrency: int = 2  # ayni anda en fazla bu kadar SSH oturumu (dusuk varsayilan)
+    executor_poll_seconds: int = 15
+    executor_ssh_timeout_seconds: int = 90
+    executor_retry_delay_seconds: int = 30
+    executor_max_output_bytes: int = 9 * 1024 * 1024  # asilirsa oturum kesilir (bellek siniri)
+    executor_ssh_proxy: str = ""  # 'ssh-gate:3128' (HTTP CONNECT); compose'ta zorunlu, bos = dogrudan
+    executor_db_password_file: str = "/run/executor-db/password"
+    # A1: kuru envanter (VARSAYILAN): yalniz envanter toplanir/ayristirilir; eslestirme, bulgu, imaj cekimi YOK.
+    host_dry_inventory: bool = True
+    host_min_collect_interval_hours: float = 24  # host basina bu surede en fazla 1 toplama
+    host_jitter_seconds: int = 900  # zamanlanmis toplamalar bu araliga rastgele yayilir
+    host_package_min_ratio: float = 0.5  # S6: onceki kabul edilen envantere gore paket sayisi alt/ust siniri
+    host_package_max_ratio: float = 2.0
+    host_image_checks_per_cycle: int = 100  # registry manifest dogrulamasi ust siniri
+    host_cycle_interval_minutes: int = 2  # orchestrator: is zamanlama + toplanan ciktiyi isleme
+    host_match_interval_hours: float = 6
+    host_sbom_keep_scans: int = 3  # host basina saklanan envanter (SBOM) sayisi
 
     log_level: str = "INFO"
 
@@ -61,7 +142,13 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     smtp_username: Optional[str] = None
     smtp_password: Optional[str] = None
+    smtp_password_file: Optional[str] = None  # tercih edilen yol (Docker secret/dosya); doluysa SMTP_PASSWORD yok sayilir
     smtp_from_address: Optional[str] = None
+    smtp_implicit_tls: bool = False  # true = baglanti bastan TLS (genelde 465); false = SMTP_USE_TLS ile STARTTLS
+    smtp_ca_file: Optional[str] = None  # kurum ici CA (PEM); bos = sistem CA'lari. Sertifika dogrulamasi KAPATILAMAZ.
+    # Virgullu alan adlari (tam eslesme). BOS = e-posta GONDERILMEZ: bildirim varlik/paket/CVE adi tasir ve
+    # yalniz kurum adreslerine gidebilir. Panelden degistirilemez.
+    smtp_allowed_recipient_domains: str = ""
 
     # Asama 3: panel oturum cerezi (master_prompt.md 5 "Oturum cerezi
     # HttpOnly + Secure + SameSite"). `Secure` HTTPS gerektirir -- yerel

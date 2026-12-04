@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
+from core.health import components
 from core.logging_setup import configure_logging
 
 LOG = logging.getLogger(__name__)
@@ -30,10 +31,38 @@ def _last_orchestrator_success(session) -> Optional[dt.datetime]:
     return row[0] if row else None
 
 
+def stale_loop_components(session, settings: Settings) -> list:
+    """V3-0 B3/R3: orchestrator canliysa bile mirror/Hat B/canary dongusu
+    sessizce olmus olabilir. Her bilesen icin esik = 2 x periyot + 1 saat
+    (tek kacirilan tur alarm uretmesin). Kaydi hic olmayan bilesen (yeni
+    kurulum) alarm sayilmaz."""
+    now = dt.datetime.now(dt.timezone.utc)
+    stale = []
+    # R7: canary BASARISIZ kaydi varsa hemen alarm (hat bulgu uretmiyor).
+    if session.execute(text("SELECT 1 FROM system_heartbeats WHERE component = 'canary_failed'")).first():
+        stale.append("canary_failed")
+    # Esikler core/health.py'de: panel "Sistem Sagligi" sayfasi AYNI kurali kullanir. `enabled` burada
+    # bakilmaz: kaydi olan (bir kez calismis) bilesen bayatlarsa alarm uretir.
+    for component in components(settings):
+        if not component.watched:
+            continue
+        row = session.execute(
+            text("SELECT last_success_at FROM system_heartbeats WHERE component = :c"), {"c": component.name}
+        ).first()
+        if row is None:
+            continue
+        if (now - row[0]).total_seconds() > component.stale_after_seconds:
+            stale.append(component.name)
+    return stale
+
+
 def check_and_ping(settings: Settings, http_client: Optional[httpx.Client] = None) -> bool:
     """Bir kontrol dongusu calistirir. Donen deger: saglikli mi (True/False)."""
     with session_scope() as session:
         last_success_at = _last_orchestrator_success(session)
+        stale = stale_loop_components(session, settings)
+    for component in stale:
+        LOG.error("Dongu heartbeat BAYAT: %s (recall riski: yeni advisory/KEV islenmiyor olabilir)", component)
 
     if last_success_at is None:
         LOG.warning("Henuz orchestrator heartbeat kaydi yok (ilk baslatma olabilir)")

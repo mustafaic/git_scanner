@@ -1,0 +1,143 @@
+{# Ozet ve analiz sayfalarinin ortak grafik / sayac makrolari. Metinler Jinja auto-escape'li; SVG'ye yalniz
+   sunucuda uretilen sayilar girer. #}
+
+{% macro stat(value, label, tone="plain", href=none, title=none) -%}
+{# tone: plain | primary | alert (deger > 0 ise kirmizi, 0 ise sakin) #}
+<div class="stat {% if tone == 'primary' %}stat-primary{% elif tone == 'alert' %}{% if value %}stat-alert{% else %}stat-zero{% endif %}{% endif %}"{% if title %} title="{{ title }}"{% endif %}>
+  <div class="n">{{ value }}</div>
+  <div class="l">{% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}{{ label }}{% endif %}</div>
+</div>
+{%- endmacro %}
+
+{% macro severity_bar(data) -%}
+{% if data.open %}
+<div class="sev-bar" role="img" aria-label="Açık bulguların şiddet dağılımı">
+  {% for key in ("critical", "high", "medium", "low", "none") %}{% if data.severity[key] %}<span class="seg-{{ key }}" style="width:{{ data.severity_pct[key] }}%"></span>{% endif %}{% endfor %}
+</div>
+<div class="sev-legend">
+  <span><span class="dot" style="background:var(--sev-critical)"></span>Critical ({{ data.severity.critical }})</span>
+  <span><span class="dot" style="background:var(--sev-high)"></span>High ({{ data.severity.high }})</span>
+  <span><span class="dot" style="background:var(--sev-medium)"></span>Medium ({{ data.severity.medium }})</span>
+  <span><span class="dot" style="background:var(--sev-low)"></span>Low ({{ data.severity.low }})</span>
+  {% if data.severity.none %}<span><span class="dot" style="background:var(--sev-none)"></span>Skor yok ({{ data.severity.none }})</span>{% endif %}
+</div>
+{% else %}
+<p class="donut-empty">Açık bulgu yok.</p>
+{% endif %}
+{%- endmacro %}
+
+{% macro donut(chart, title, total_label, empty_text) %}
+<div class="card">
+  <h3>{{ title }}</h3>
+  {% if chart.rows %}
+  <div class="donut-card">
+    <div class="donut-figure">
+      <svg viewBox="0 0 100 100" class="donut-chart" role="img" aria-label="{{ title }}">
+        <circle class="donut-track" cx="50" cy="50" r="40" fill="none" stroke-width="14"></circle>
+        {% for seg in chart.rows %}
+        <circle class="donut-seg" cx="50" cy="50" r="40" fill="none" stroke-width="14" stroke-linecap="butt"
+                style="stroke: {{ seg.color }}"
+                stroke-dasharray="{{ seg.dash_array }}" stroke-dashoffset="{{ seg.dash_offset }}"
+                transform="rotate(-90 50 50)"
+                data-label="{{ seg.label }}" data-value="{{ seg.value }}" data-pct="{{ seg.pct }}"></circle>
+        {% endfor %}
+        {# Halkanin ic/dis kenar cizgileri: acik renkli (ör. sari) bir dilim
+           acik zemine komsu oldugunda sinirin kaybolmasini onler. #}
+        <circle class="donut-rim" cx="50" cy="50" r="47"></circle>
+        <circle class="donut-rim" cx="50" cy="50" r="33"></circle>
+      </svg>
+      <div class="donut-center">
+        <span class="n">{{ chart.total }}</span>
+        <span class="l">{{ total_label }}</span>
+      </div>
+    </div>
+    <div class="donut-legend">
+      {% for seg in chart.rows %}
+      <div class="row">
+        <span class="label" title="{{ seg.label }}"><span class="dot" style="background:{{ seg.color }}"></span>{{ seg.label }}</span>
+        <span class="value">{{ seg.value }} <span class="muted">(%{{ seg.pct }})</span></span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  <p class="donut-empty">{{ empty_text }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro hbar_card(title, rows, empty_text, hint=none) %}
+<div class="card">
+  <h3>{{ title }}</h3>
+  {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+  {% if rows %}
+  <div class="hbar-list">
+    {% for row in rows %}
+    <div class="hbar-row">
+      <span class="hbar-label" title="{{ row.label }}">{% if row.href %}<a href="{{ row.href }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</span>
+      <div class="hbar-track"><div class="hbar-fill" style="width:{{ row.width_pct }}%"></div></div>
+      <span class="hbar-count">{{ row.count }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="donut-empty">{{ empty_text }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro trend_card(title, trend, empty_text) %}
+<div class="card">
+  <h3>{{ title }}</h3>
+  {% if trend.has_data %}
+  <p class="trend-scale">Dikey eksen: 0 – {{ trend.peak }} açık bulgu</p>
+  <div class="trend-wrap" data-days="{{ trend.days | join(',') }}">
+    <svg viewBox="0 0 600 160" preserveAspectRatio="none" class="trend-chart" role="img" aria-label="{{ title }}">
+      <line class="trend-base" x1="8" y1="152" x2="592" y2="152"></line>
+      <line class="trend-cursor" x1="0" y1="8" x2="0" y2="152"></line>
+      {% for line in trend.lines %}{% if line.points %}<polyline points="{{ line.points }}" class="trend-line {{ line.css }}" data-label="{{ line.label }}" data-values="{{ line.series | join(',') }}"></polyline>{% endif %}{% endfor %}
+    </svg>
+    <p class="trend-readout" aria-live="polite"></p>
+  </div>
+  <div class="trend-axis"><span>{{ trend.start_label }}</span><span>{{ trend.mid_label }}</span><span>{{ trend.end_label }}</span></div>
+  <div class="trend-legend">
+    {% for line in trend.lines %}<span><span class="dot" style="background:{{ line.color }}"></span>{{ line.label }} ({{ line.latest }} şu an açık)</span>{% endfor %}
+  </div>
+  <p class="hint">Elle "false positive / kabul edilen risk" kapatılanlar seriye dahil edilmez.</p>
+  {% else %}
+  <p class="donut-empty">{{ empty_text }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro sla_card(rows) %}
+<div class="card">
+  <h3>SLA performansı (önem derecesine göre)</h3>
+  {% if rows %}
+  <div class="hbar-list">
+    {% for row in rows %}
+    <div>
+      <div class="sla-row-header">
+        <span>{{ row.label }}</span>
+        <span class="muted">{{ row.on_time }} zamanında, {{ row.overdue }} gecikmiş</span>
+      </div>
+      <div class="sev-bar">
+        <span class="seg-ontime" style="width:{{ row.on_time_pct }}%"></span>
+        <span class="seg-overdue" style="width:{{ row.overdue_pct }}%"></span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="donut-empty">Açık bulgu yok.</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro analytics_nav(active) %}
+<nav class="subnav" aria-label="Analiz kategorileri">
+  {% for path, label in (("/analytics/repos", "Repolar"), ("/analytics/images", "Docker imajları"), ("/analytics/servers", "Sunucular")) %}
+  <a href="{{ path }}" {% if path == active %}class="active"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% endmacro %}

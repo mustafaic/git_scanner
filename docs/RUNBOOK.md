@@ -140,6 +140,17 @@ yöneticisinde) yedekleyin.
    çekmek bunu zorlar (`orchestrator/secret_scan.py::full_rescan` mantığı).
 5. `docker compose build --no-cache worker` + yeniden deploy.
 
+**Platformun kendi bağımlılıkları (üç ayda bir ve kritik duyuruda):**
+
+1. `docker compose -f deploy/docker-compose.yml build --pull --no-cache` (taban imaj + dağıtım yamaları).
+2. Kendi imajlarınızı tarayın (worker imajı, ağsız, yerel Trivy DB): `docker save deploy-app:latest -o app.tar`,
+   sonra `trivy image --input app.tar --scanners vuln ...` (bayraklar `adapters/trivy_image.py`; `.jar` atlanır).
+3. Açığı olan Python paketini `requirements.txt`'de, aracı Dockerfile'da (resmî SHA256 ile) güncelleyin.
+4. Testler, canary (`system_heartbeats` içinde `canary`) ve dış trafik denetimi (§16.1).
+
+`docker compose up -d` yalnız platform servislerini başlatır; `backup` / `restore` ve test servisleri
+profillidir, adıyla çalıştırılır (`run --rm backup`).
+
 ## 8. Sorun giderme
 
 | Belirti | Olası neden | Kontrol |
@@ -177,3 +188,348 @@ HEARTBEAT_STALE_THRESHOLD_SECONDS=1800
 ```
 Ping içerik TAŞIMAZ (sadece "yaşıyorum" sinyali). Günlük özetin
 GELMEMESİ de bir sinyaldir (madde 6 "Dead man's switch") — ayrıca izleyin.
+
+## 11. V3-1 ayarları ve alarmlar
+
+| Ayar (`deploy/.env`) | Varsayılan | Anlamı |
+|---|---|---|
+| `MIRROR_SYNC_INTERVAL_HOURS` | 24 | OSV/KEV/EPSS indirme sıklığı. Yeni advisory'nin görünme gecikmesinin ÜST sınırını belirler |
+| `HAT_B_INTERVAL_HOURS` | 6 | Tam eşleştirme (lockfile + R4 manifest) sıklığı |
+| `DAILY_JOBS_INTERVAL_HOURS` | 24 | Yalnız günlük özet bildirimi |
+| `CANARY_INTERVAL_HOURS` | 24 | Uçtan uca canary |
+| `EXTRA_REFS_BRANCH_PATTERNS` | boş (kapalı) | Ek branch kalıpları, örn. `release/*,production` |
+| `EXTRA_REFS_LAST_TAGS` | 0 (kapalı) | Her repo için en yeni N tag |
+| `EXTRA_REFS_MAX_PER_REPO` | 10 | Repo başına ek ref üst sınırı (süre/rate-limit koruması) |
+| `EXTRA_REFS_CHECK_INTERVAL_MINUTES` | 60 | Ek ref yoklama sıklığı |
+
+**İlk açılışta ek ref'leri açmadan önce:** önce 2–3 repoyla dene, `ref_check` job süresini
+(`/metrics` `job_duration_seconds`) ve GitHub kalan kotasını izle (docs/PERF.md §6).
+
+**Canary alarmı** (Dashboard'da kırmızı "CANARY BAŞARISIZ" + watchdog logunda `ERROR`):
+1. `docker compose logs orchestrator | grep -i canary` → başarısız aşamayı oku (`worker`,
+   `match`, `build`, `ingest`).
+2. `worker`: worker konteyneri çalışıyor mu, `/staging` yazılabilir mi? `match`: osv-scanner
+   sentetik advisory'yi görmedi (ikili/DB profili bozuk). `ingest`: DB/migrasyon sorunu.
+3. Düzelince bir sonraki canary turunda alarm kendiliğinden kalkar (`canary_failed`
+   heartbeat satırı silinir). Beklemek istemezseniz orchestrator'u yeniden başlatın.
+
+**Watchdog "Döngü heartbeat BAYAT" (mirror_sync / hat_b / canary):** orchestrator canlı ama o
+döngü sessizce durmuş demektir; yeni advisory/KEV işlenmiyor olabilir. Önce orchestrator
+loglarında ilgili döngünün hata satırına bakın.
+## 12. İmaj CVE taraması (V3-2 + A2)
+
+**Varsayılan KAPALI.** Açmak için (`deploy/.env`):
+```
+IMAGE_SCAN_ENABLED=true
+IMAGE_REGISTRY_ALLOWLIST=registry.sirket.local             # YALNIZ bağlanılacak registry'ler; boş = hiçbiri
+IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry     # kurum registry'si için (aşağıya bakın)
+```
+1. **Yedek al:** `docker compose run --rm backup` (migration 0011 ve 0014 yalnız tablo/sütun/fonksiyon ekler; geri alma `alembic downgrade 0013` denendi).
+2. `docker compose up -d --build` (orchestrator ve worker imajları Trivy/crane içerir, SHA256 doğrulamalı).
+3. **Registry kimliği (kurum registry'si):** `deploy/secrets/registry/config.json` — Docker `config.json` biçimi, **yalnız pull-only** robot hesabı:
+   `{"auths": {"registry.sirket.local": {"auth": "<base64 kullanici:token>"}}}` (dosya modu 0400). Kimlik yalnız orchestrator'a mount edilir.
+4. **Egress allowlist (ops):** Trivy DB için `mirror.gcr.io` (yedek `ghcr.io`, `pkg-containers.githubusercontent.com`), Docker Hub için
+   `index.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com`, kurum registry'si için kendi alan adı (hepsi :443).
+5. İlk döngü: Trivy DB inişi (~1.8 GB, birkaç dk) → mirror heartbeat'i `mirror_trivy` → imaj döngüsü (`image_scan`). Mevcut repoların referansları
+   `image_ref_sync` işleriyle (push beklemeden) geri doldurulur.
+6. **İzleme:** panel *Altyapı (İmajlar)* ve *Coverage → İmaj kapsamı*; watchdog `mirror_trivy`/`image_scan` bayatlarsa (2×periyot+1 sa) hata loglar.
+
+**Lab'da kendi testin için:**
+- Bir repoda `Dockerfile` içine `FROM debian:10-slim` koy, push et → `/infra/images`'da digest, `/infra/findings`'ta bulgular (EOL rozeti).
+- `ARG BASE` (varsayılansız) + `FROM ${BASE}` → Coverage'da UNRESOLVED_REF.
+- Allowlist'te olmayan bir registry'li `FROM` → NOT_ASSESSED (`registry_not_allowed`), ağ çağrısı yok.
+- Dockerfile'daki `FROM`'u değiştir → eski digest'in bulguları `IMAGE_NOT_REFERENCED` ile RESOLVED olur (o digest hiçbir hostta çalışmıyorsa).
+- Döngüyü hemen tetiklemek için heartbeat'i sil: `docker compose exec postgres psql -U scanner -c "DELETE FROM system_heartbeats WHERE component='image_scan'"` (orchestrator ≤10 dk içinde çalıştırır; yoksa 6 saat bekler).
+
+**Sorun giderme**
+| Belirti | Neden / çözüm |
+|---|---|
+| Hiç imaj yok | `IMAGE_SCAN_ENABLED`; `repo_image_refs` boş mu (Dockerfile adı `Dockerfile*`/`*.Dockerfile`/`Containerfile*`, compose `docker-compose*.yml`/`compose*.yml`); log: `Imaj taramasi` |
+| NOT_ASSESSED `registry_not_allowed` | Registry'yi `IMAGE_REGISTRY_ALLOWLIST`'e ekle + egress allowlist |
+| NOT_ASSESSED `unauthorized` | Pull-only kimlik yok/yanlış (`config.json` anahtarı registry alan adıyla birebir) |
+| `too_large` / `too_many_layers` | `IMAGE_MAX_COMPRESSED_BYTES` / `IMAGE_MAX_LAYERS` bilinçli yükseltilir |
+| Bulgular kapanmıyor | Trivy DB yayın yaşı > 72 sa (Overview "Tarama sağlığı") veya sanity gate (`images.last_error`: `trivy_db_stale`, `empty_results_for_nonempty_inventory`, `os_family_changed`) |
+| `insufficient_disk` | `image_store`/`trivy_db` volume'larında yer aç (`IMAGE_MIN_FREE_BYTES`) |
+| `rate_limited` | Registry 429 döndü: o turda çekim durur, deneme sayılmaz; sıklaşıyorsa `IMAGE_MAX_PULLS_PER_CYCLE` düşürün / pull-only kimlik tanımlayın |
+| Trivy DB inmiyor | `advisory_mirror_syncs` (source=`trivy-db`) hata alanı; başarısızlıkta en az 1 saat ara ile yeniden denenir |
+
+### 12.1 Sunucularda çalışan imajlar (A2)
+
+Ön koşul: sunucu envanteri çalışıyor (§13) ve toplayıcı `--with-image-inventory` ile kurulu.
+```
+IMAGE_SCAN_ENABLED=true
+HOST_IMAGE_SCAN_ENABLED=true
+IMAGE_REGISTRY_ALLOWLIST=registry.sirket.local
+```
+- `HOST_DRY_INVENTORY=true` kalabilir: imaj taraması host paket taramasından bağımsızdır, hosta ek komut gitmez.
+- İmaj hosttan değil registry'den, **platform manifest digest'i** ile çekilir; aynı imaj bir kez taranır ve onu
+  çalıştıran tüm sunucu/container'lara ve referans veren repolara yansır.
+- Kapasite: varsayılan 6 saatte bir döngü ve döngü başına 5 yeni imaj. İlk açılışta benzersiz imaj sayısına
+  (`INVENTORY_REPORT.md`) göre `IMAGE_MAX_PULLS_PER_CYCLE` artırın.
+- Kapanış: imaj hiçbir hostta çalışmıyor **ve** hiçbir repo referans vermiyorsa bulgular `IMAGE_NOT_RUNNING`.
+  Toplama başarısız, envanter eksik/gate'li ya da yeni imajın kimliği belirsizken **kapanmaz**.
+  Ulaşılamayan ya da devre dışı sunucunun son bilinen imajları açık kalır.
+- Panelden sunucu silinirse yalnız o sunucuda kullanılan imajların bulguları `HOST_REMOVED` ile kapanır.
+- Taranamayanlar: *Coverage → İmaj kapsamı → Değerlendirilemeyen çalışan container'lar* (neden koduyla).
+
+### 12.2 Yerel build imajı: `docker save` yolu (isteğe bağlı, VARSAYILAN KAPALI)
+
+Yalnız registry'de bulunmayan imaj için ve yazılı onayla. Hosta **ek** değişiklik gerekir (INSTALL.md 6-7);
+arşivi üreten disk okuması runtime daemon'unda olur (`nice/ionice` onu yavaşlatmaz): bakım penceresinde çalıştırın.
+
+1. Ayrı anahtar: `deploy/executor-secrets/ssh-keys/<ortam>-imagesave`; hostta
+   `sh install.sh --from <...> --pubkey nonprod.pub --with-image-inventory --with-image-save --save-pubkey save.pub`.
+2. `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.image-save.yml up -d --build`.
+3. İmaj ID'si: panelde sunucu sayfası (container satırı) ya da hostta `docker inspect --format '{{.Image}}' <ad>`.
+4. Arşivi al (elle): `docker compose ... exec executor python -m executor.image_save --ip <ip> --environment <ortam>
+   --credential-ref <ortam>-imagesave --host-key "<pinli anahtar>" --image-id sha256:<64 hex>`
+5. Onay (admin): `docker compose ... exec orchestrator python -m tools.import_image_archive --host <ad>
+   --image-id sha256:<...> --approved-by <admin kullanıcısı>`
+6. Sonraki imaj döngüsünde arşiv doğrulanır, envantere çevrilir ve **silinir**. Her adım `audit_log`'da
+   (`host_image_save_*`, `host_image_import*`).
+7. Kapatma: overlay'siz `up -d`; hostta `install.sh`'ı `--with-image-save` olmadan yeniden çalıştırın.
+
+## 13. Sunucu envanteri ve OS CVE taraması (V3-3 + A1)
+
+**Varsayılan KAPALI.** Açmadan ÖNCE (zorunlu): (1) SOC/altyapı ekibine bildirim, (2) executor çıkış IP'sinin
+hedeflerde fail2ban/EDR ve ağ allowlist'ine alınması, (3) YAZILI ONAY. Hedefte yapılan değişikliklerin tam
+listesi ve geri alma: `deploy/host-collector/INSTALL.md`.
+
+İlk açılış **kuru envanter** modundadır (`HOST_DRY_INVENTORY=true`): paket ve çalışan imaj listesi toplanır;
+zafiyet eşleştirmesi, bulgu ve imaj çekimi yoktur.
+
+### 13.1 Scanner tarafı
+
+1. **Yedek:** `docker compose -f deploy/docker-compose.yml run --rm backup`.
+2. **Anahtarlar ve executor DB parolası** (`deploy/executor-secrets/README.md`): prod ve nonprod AYRI anahtar,
+   `db/password` (≥16 karakter), sahip 10002, mod 0400. Eski kurulumda `deploy/secrets/ssh-keys/` altındaki
+   anahtarları taşıyın (o dizini `app`/`orchestrator` de görüyordu → **anahtarları yenileyin**).
+3. **ssh-gate izin listesi:** git dışında bir dizine `targets.txt` (hedef IP/CIDR) ve `ports.txt` yazın,
+   `.env`: `SSH_GATE_ALLOW_DIR=/etc/secscan/ssh-gate`. Boş liste her şeyi reddeder (`target_not_allowed`).
+4. **Güvenlik duvarı (ikinci katman):** Docker host'tan dışarı yalnız hedef IP:SSH portlarına izin verin.
+   `ssh-gate` ağı için örnek (alt ağı `docker network inspect <proje>_ssh-egress` ile alın):
+   ```
+   iptables -I DOCKER-USER -s <ssh-egress-altagi> -j DROP
+   iptables -I DOCKER-USER -s <ssh-egress-altagi> -d <hedef-cidr> -p tcp --dport 22 -j RETURN
+   ```
+   Bu kurallar bu çalışmada **denenmedi**; uyguladıktan sonra 13.3'teki testi çalıştırın.
+5. `.env`: `HOST_SCAN_ENABLED=true`; `docker compose -f deploy/docker-compose.yml up -d --build`.
+   `migrate` logunda `secscan_executor rolu hazir (login)` görülmeli.
+6. Panel → *Altyapı → Sunucular → + Sunucu ekle*: ad, IP, SSH portu, kullanıcı (`secscanner`), ortam, anahtar
+   referansı, host anahtarı + beklenen parmak izi, isteğe bağlı bakım penceresi (UTC).
+7. Toplama: orchestrator ≤2 dk içinde zamanlar (zamanlanmış işlerde 0–15 dk jitter; *Şimdi tara* jittersiz),
+   executor toplar. Sunucu başına **24 saatte en fazla 1 toplama** (`HOST_MIN_COLLECT_INTERVAL_HOURS`).
+8. **Rapor:** `docker compose -f deploy/docker-compose.yml run --rm orchestrator python tools/inventory_report.py > docs/INVENTORY_REPORT.md`
+   (git'e eklenmez; paylaşım için `--anonymize`).
+9. **Kill-switch:** *Sunucular* → "Tüm sunucu taramalarını durdur": yeni bağlantı kurulmaz, süren SSH oturumu
+   birkaç saniye içinde kesilir. Hostta başlamış komut kendi zaman aşımına (≤60 sn) kadar sürebilir.
+
+### 13.2 İlk gerçek sunucu (pilot, düşük riskli tek host)
+
+Toplamadan önce, sırasında ve sonra hostta `uptime` ve `iostat -c 5 3` (varsa) çıktısını kaydedin; panelde
+sunucu detayındaki süre ile birlikte `docs/IMPACT_REPORT.md`'ye yazılacak (A5). Sonra raporu gönderin: kota ve
+kapsam kararı buna göre verilecek.
+
+### 13.3 Doğrulama testleri
+
+```
+docker compose -f deploy/docker-compose.yml exec executor python -c "import socket; socket.create_connection(('example.com',443),5)"
+```
+Beklenen: **hata** (executor'ın internete rotası yok). İzinli listede olmayan bir IP ile sunucu ekleyin →
+`target_not_allowed`. Yanlış host anahtarı → `host_key_mismatch`. Kill-switch açıkken *Şimdi tara* → SSH yok.
+
+### 13.4 Tarama moduna geçiş
+
+1. Yedek alın (migration 0015 sunucu bulgularını birleştirir; geri dönüş yedekten).
+2. Disk: Trivy DB ~3.6 GB + Grype DB ~7 GB (ikişer sürüm). Egress listesine `grype.anchore.io` (§14).
+3. `HOST_DRY_INVENTORY=false` → DB mirror'ları başlar (`mirror_trivy`, `mirror_grype`, OSV Go), saklanan
+   envanterler SSH'siz eşleştirilir.
+4. **RHEL:** prod sunucularda `RHEL_VALIDATED=false` (varsayılan) iken eşleştirme yapılmaz
+   (`RHEL_NOT_VALIDATED`). Lab doğrulaması (13.6) onaylanmadan `true` yapmayın.
+
+### 13.5 Sorun giderme
+
+| Belirti | Neden / çözüm |
+|---|---|
+| Hiç toplama yok | `HOST_SCAN_ENABLED`; executor logu; `migrate` logunda rol `login` mi; kill-switch; bakım penceresi |
+| `credential_missing` | `deploy/executor-secrets/ssh-keys/<credential_ref>` yok / okunamıyor (sahibi 10002, mod 0400) |
+| `target_not_allowed` | IP/port `SSH_GATE_ALLOW_DIR` listesinde değil (değişiklikten sonra `restart ssh-gate`) |
+| `auth_failed` | `authorized_keys` yok ya da `from=` executor çıkış IP'sini kapsamıyor; otomatik deneme günde 1 |
+| `host_key_mismatch` | Host anahtarı değişti VEYA MITM: parmak izini sunucu konsolundan doğrula, sil + yeniden ekle |
+| `connect_failed` / `timeout` | Güvenlik duvarı/port/yönlendirme; bağlanılamadıysa saatte 1 dener |
+| `remote_command_failed` | Toplayıcı hata kodu döndü; hostta `secscanner` olarak elle çalıştırıp bakın |
+| `package_query_failed:124` | Paket sorgusu zaman aşımı (kilit/yük); hiçbir bulgu kapanmaz, sonraki turda denenir |
+| PARTIAL (`package_count_out_of_range`, `os_family_changed`) | Taban değişmedi. Beklenen değişiklikse sunucu sayfasında "Envanteri taban olarak kabul et" |
+| İmaj envanteri `no_docker_access` | `--with-image-inventory` kurulmadı ya da sudo reddediyor |
+| Container `registry_not_allowed` / `local_build` | `IMAGE_REGISTRY_ALLOWLIST`; yerel üretilen imaj registry'de doğrulanamaz |
+| Kurum registry'si özel CA kullanıyor (`pending`) | Orchestrator'a sistem CA'larını da içeren paketi mount edip `SSL_CERT_FILE` verin |
+| `os_unsupported` | Eşleştirme yalnız Debian/Ubuntu/RHEL; diğerlerinde yalnız envanter |
+| PARTIAL `grype_db_missing` / `grype_db_stale` | `mirror_grype` heartbeat, orchestrator logu, egress `grype.anchore.io`, disk; hiçbir bulgu kapanmaz |
+| PARTIAL `grype_failed` / `grype_distro_mismatch` | `scan_runs.details.grype_error`; worker logu |
+| PARTIAL `osv_go_db_stale` / `runtime_match_failed` | OSV mirror (`mirror_sync`); yalnız üçüncü parti runtime paketi olan sunucuları etkiler |
+| `RHEL_NOT_VALIDATED` | Beklenen (RHEL kapısı) |
+
+Restore sonrası `docker compose -f deploy/docker-compose.yml run --rm migrate` çalıştırın (yedek GRANT taşımaz).
+
+### 13.6 RHEL lab doğrulaması (kapıyı açmadan önce)
+
+1. Abonelikli gerçek RHEL 8 ve 9 lab VM'lerini **non-prod** olarak ekleyin, tarama modunda tarayın.
+2. Aynı VM'de `dnf updateinfo list --security` (salt-okunur) çıktısını alın ve panel bulgularıyla karşılaştırın:
+   panelde olup `dnf`'de olmayan (fazla) ve `dnf`'de olup panelde olmayan (eksik) kayıtlar, motor bazında.
+3. Raporu onaylayan kişi ve tarihle `docs/` altına ekleyin; onaylanırsa `RHEL_VALIDATED=true` ve
+   `docker compose ... up -d`.
+
+### 13.7 İkinci motor ve runtime paketleri
+
+- `GRYPE_ENABLED=true` (varsayılan) imaj ve sunucu OS paketlerinde birleşim yapar. Kapatırsanız Grype'ın
+  bildirdiği bulgular açık kalır.
+- Üçüncü parti `docker-ce`, `containerd.io` vb. paketler "üst sürüm eşlemesi" etiketiyle raporlanır;
+  "üst sınır yok: doğrulayın" etiketliler dağıtıcı notlarından elle doğrulanır.
+
+## 14. Egress kısıtlaması (önerilen üretim kurulumu)
+
+```
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.egress.yml up -d --build
+```
+- Orchestrator internetsiz ağda kalır; dışarı yalnız `egress-proxy` üzerinden, `deploy/proxy/egress-allow/domains.txt`
+  (ya da `EGRESS_ALLOW_DIR`) listesine :443.
+- Kurum registry'si / GHES / Teams webhook alan adlarını kendi listenize ekleyin (portu 443 olmayan registry için
+  `egress.conf`'ta port satırı gerekir).
+- **SMTP e-posta bu katmanda çalışmaz** (HTTP proxy SMTP taşımaz): e-posta kullanıyorsanız katmanı eklemeden
+  önce Teams'e geçin ya da bu katmanı kullanmayın.
+- Orchestrator 8080 portu host'a yayınlanmaz. `app` ve `watchdog` bu katmanın dışındadır.
+- Engellenen istekler: `docker compose logs egress-proxy | grep TCP_DENIED`.
+
+## 15. Altyapı bildirimleri, dışa aktarma, durum yönetimi (A4)
+
+**Güncelleme:** yedek alın, `docker compose -f deploy/docker-compose.yml up -d --build` (migration 0016 yalnız
+salt-okunur görünüm ekler). A2/A3 kurulduysa panel açılmıyordu; bu sürüm düzeltir.
+
+- **Bildirim:** *Ayarlar*'da e-posta/Teams açık olmalı. Teams için "Kritik imaj/sunucu bulgusu" ve "host
+  anahtarı uyuşmazlığı" kutularını ayrıca işaretleyin (varsayılan kapalı). E-posta bulgu ve sunucu adlarını
+  taşır: yalnız kurum içi SMTP kullanın. Egress katmanı açıkken SMTP çalışmaz (§14).
+- **Host anahtarı uyarısı geldiğinde:** parmak izini sunucu konsolundan doğrulayın; eşleşmiyorsa olay
+  müdahalesi başlatın; yeniden kurulumsa kaydı silip yeni anahtarla ekleyin.
+- **Dışa aktarma:** bulgu sayfalarındaki CSV/JSON düğmeleri; *Altyapı → Tüm bulgular* repo+imaj+sunucu.
+- **API:** `GET /api/image-findings`, `/api/host-findings`, `/api/all-findings?source_type=repo|image|host&status=`
+  (`Authorization: Bearer <token>`).
+- **Durum:** bulgu detayında (yalnız admin). RESOLVED elle verilemez.
+
+## 16. Pilot ve denetim (A5)
+
+### 16.1 Kurulum öncesi: dış trafik denetimi
+
+Her sürüm yükseltmesinden sonra, **üretim sırları olmayan** bir makinede (ya da boş `.env` ile):
+
+```bash
+bash deploy/egress-audit/run.sh ./egress-audit-raporu
+```
+
+Çıkış 0 ve raporda `GEÇTİ` beklenir. İnternet ve ~6 GB boş disk gerekir; üretim kurulumuna dokunmaz
+(ayrı compose projesi, sonunda silinir). Bu overlay'i üretim yığınında **asla** açmayın.
+
+### 16.2 Pilot sırası
+
+1. Her dağıtım/sürümden bir **lab VM**: §13.1–13.2 kurulumu, envanter modu (`dry`), sonra tarama modu.
+2. Her VM'de [IMPACT_REPORT.md](IMPACT_REPORT.md) ölçümü ve iz denetimi.
+3. Panelde elle kontrol (VM başına en az 20 bulgu): paket gerçekten kurulu mu
+   (`dpkg -l` / `rpm -q`), sürüm aynı mı, dağıtımın güvenlik sayfası ne diyor? Sonucu not edin.
+4. Kabul sağlanırsa **tek** düşük riskli prod sunucu, bakım penceresinde; en az bir hafta izleyin.
+5. Genişletmeden önce IMPACT_REPORT tablosunu doldurun.
+
+Durdurma: panelde kill-switch; sunucuda `authorized_keys` satırını kaldırın (§13).
+
+### 16.3 Durdurma ölçütleri
+
+Aşağıdakilerden biri olursa kill-switch'i açın ve devam etmeyin: tarama kullanıcısına ait kalıcı süreç ya
+da dosya; açıklanamayan Docker olayı; sunucu sahibinin belirlediği yük eşiğinin aşılması; kurulu olmayan
+paket için bulgu.
+
+Notlar: `pilot-check.sh` SSH üzerinden `sudo sh -s` ile çalışır; parolasız sudo yoksa betiği `/tmp`'ye
+kopyalayıp `ssh -t` ile çalıştırın. `footprint` dosya taraması disk yükü yaratır: yük örneklemesi bittikten
+sonra çalıştırın.
+
+### 16.4 RHEL
+
+RHEL ailesi pilotu §13.6 doğrulaması bitmeden prod'da çalıştırılmaz (`RHEL_VALIDATED=false`).
+
+## 17. Kurum içi e-posta
+
+Varsayılan kapalı. E-posta **varlık, paket ve CVE adı taşır**: yalnız kurum içi SMTP ve kurum adresleri.
+
+### 17.1 BT ekibinden istenecekler
+
+Sunucu adı ve port; güvenlik türü (STARTTLS, genelde 587 / 25; ya da baştan TLS, genelde 465); kimlik
+doğrulama gerekiyor mu (kullanıcı + parola) yoksa scanner sunucusunun IP'sine relay izni mi; gönderen adresi;
+sertifika kurum içi CA'dan ise CA dosyası (PEM). Yalnız parola ya da kimliksiz relay desteklenir (OAuth2 yok).
+
+### 17.2 Ayar
+
+`deploy/.env`:
+
+```
+SMTP_HOST=mail.sirket.com.tr
+SMTP_PORT=587
+SMTP_USE_TLS=true
+SMTP_IMPLICIT_TLS=false
+SMTP_FROM_ADDRESS=scanner@sirket.com.tr
+SMTP_ALLOWED_RECIPIENT_DOMAINS=sirket.com.tr
+# kimlik dogrulama varsa:
+SMTP_USERNAME=scanner
+SMTP_PASSWORD_FILE=/run/secrets/smtp_password
+# kurum ici CA varsa:
+SMTP_CA_FILE=/run/secrets/smtp_ca.pem
+PANEL_BASE_URL=https://panel.sirket.com.tr
+```
+
+Parolayı `deploy/secrets/smtp_password` dosyasına yazın (dosya izni 0400; `.env`'e ve sohbete yazmayın).
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d app orchestrator
+docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_test_email.py --to ad@sirket.com.tr
+```
+
+Sonra panelde *Ayarlar → İç e-posta bildirimleri*: etkinleştirin, alıcıları yazın.
+
+| Hata | Anlamı |
+|---|---|
+| `SSLCertVerificationError` | CA tanınmıyor (`SMTP_CA_FILE`) ya da `SMTP_HOST` sertifikadaki adla aynı değil. Doğrulama kapatılamaz |
+| `smtp_password_without_tls` | Parola şifresiz bağlantıda gönderilmez |
+| `SMTPAuthenticationError` | Kullanıcı / parola yanlış ya da sunucu bu yöntemi kabul etmiyor |
+| `TimeoutError` / `ConnectionRefusedError` | Ağ ya da port; güvenlik duvarı |
+| "izinli alan adı" | `SMTP_ALLOWED_RECIPIENT_DOMAINS` (tam eşleşme; alt alan adları ayrıca yazılır) |
+
+`docker-compose.egress.yml` katmanı açıkken SMTP çalışmaz (§14).
+
+### Günlük özet (e-posta ve Teams)
+
+Günde bir kez (`DAILY_JOBS_INTERVAL_HOURS`) tek, sade mesaj gider. İçeriği: yalnız **CVSS 7 ve üzeri**
+açıklar; Repolar, Docker imajları ve Sunucular için ayrı ayrı "Kapanan" (son 24 saatte kapanan) ve
+"Hâlâ açık". Repo / paket / CVE / sunucu adı yoktur. Bir kategori taranmıyorsa (imaj ve sunucu hattı
+kapalı) satırı hiç yazılmaz; son pencerede taranamayan bir şey varsa tek bir "Taranamadı (temiz sayılmaz)"
+satırı eklenir.
+
+```bash
+# bugünkü verilerle nasıl görüneceğini yazdırır (göndermez)
+docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py
+# panelde açık olan kanallara (e-posta, Teams "Günlük özet" olayı) hemen gönderir, otomatik özetin yerine geçmez
+docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py --send
+```
+
+Aynı önizleme panelde *Ayarlar → Günlük özet önizlemesi* kartında görünür. Teams için *Ayarlar → Microsoft
+Teams bildirimleri*: webhook'u kaydedin, "Günlük özet" olayını açın, "Test mesajı gönder" ile deneyin.
+
+## 18. Panel sayfaları
+
+| Sayfa | İçerik |
+|---|---|
+| `/` Özet | Repo, Docker imajı ve sunucu için ayrı özet; sağlık sorunu varsa uyarı |
+| `/analytics/repos`, `/images`, `/servers` | Ayrıntılı analiz, 90 günlük eğilim, SLA, öncelikli bulgular |
+| `/health` Sistem sağlığı | Servis / döngü durumu, veri tazeliği, iş kuyruğu, kill-switch |
+| `/coverage` | Taranamayanlar |
+| `/blast-radius` | Zafiyet ya da paket: etkilenenler; paket adında kurulu envanter |
+
+Sağlık sayfasının gecikme eşikleri watchdog ile aynıdır (`core/health.py`: 2 × periyot + 1 saat). `app` ve
+`orchestrator` aynı periyot ayarlarını almalıdır (compose bunu yapar).
+
+Sunucu kaydı *Sunucu → Düzenle* ile değiştirilir; host anahtarı değişiyorsa beklenen parmak izi zorunludur.

@@ -158,3 +158,189 @@ tarafında yeniden kullanılabilir.**
 | CVSS sayısal skor doğrudan geliyor mu? | **HAYIR** — vektörden hesaplanmalı (yeni bulgu, Aşama 2 tasarımına girdi) |
 | Monorepo/çoklu-lockfile bağımsız hata izolasyonu | **TEST EDİLMEDİ** (Aşama 2 fixture'ında yapılacak) |
 | pom.xml gerçek "resolved" sürüm üretiyor mu (offline)? | **TEST EDİLMEDİ** — ASSUMPTIONS.md madde 5'te açık kaldı |
+
+---
+
+# V3-0 / R1 — Trivy ikinci motor ölçümü (2026-11-24)
+
+**Durum: ÖN ÖLÇÜM (fixture). Karar kriteri için insan seçimli 5–10 gerçek repo
+ölçümü BEKLENİYOR — kalıcı ekleme onayı bu ölçümden sonra istenecek.**
+
+Yöntem: aynı fixture'lar OSV-Scanner 2.7.0 (`--offline --offline-vulnerabilities`)
+ve Trivy 0.76.2 (`fs --scanners vuln --offline-scan --skip-db-update ...`, bayrak
+listesi: VERIFIED_FACTS V3-0 #1) ile bozuk proxy (`127.0.0.1:1`) altında
+çalıştırıldı; ikisi de ağsız tam sonuç üretti. Eşleştirme: kayıtlar (paket@sürüm,
+ID ∪ alias) kümeleriyle kesişimden kümelendi. Ölçüm betikleri oturum
+scratchpad'indeydi; kalıcı araç V3-1'de `tools/` altına alınacak.
+
+Fixture'lar (sentetik): npm lodash 4.17.15, go.mod gin v1.6.3, Cargo.lock
+(rust-crypto 0.2.36, chan 0.1.23, time 0.1.43, smallvec 0.6.9), requirements.txt
+(requests 2.19.1, Django 2.2.0, PyYAML 5.3, embiggen 0.11.97), Gemfile.lock
+(nokogiri 1.10.0, rack 2.0.5).
+
+| Ekosistem | Her iki motor | Yalnız OSV | Yalnız Trivy |
+|---|---|---|---|
+| npm | 5 | 0 | 1 |
+| Go | 3 | 0 | 0 |
+| crates.io | 6 | 2 | 0 |
+| PyPI | 50 | 1 | 0 |
+| RubyGems | 83 | 0 | 3 |
+| **Toplam** | **147** | **3** | **4** |
+
+Yalnız-tek-motor kayıtlarının değerlendirmesi (elle, OSV kaydı/aralığı okunarak):
+
+- **Yalnız OSV (3) — 3'ü de gerçek benzersiz:** `RUSTSEC-2016-0005` (rust-crypto
+  0.2.36), `RUSTSEC-2018-0014` (chan 0.1.23), `MAL-2026-5314` (embiggen 0.11.97,
+  kötü amaçlı paket). Üçünde de CVE/GHSA kimliği YOK; Trivy bu kimlik türlerini
+  taşımıyor (VERIFIED_FACTS V3-0 #10).
+- **Yalnız Trivy (4):** `NSWG-ECO-516` (lodash, CVE'siz Node Security WG kaydı —
+  benzersiz gerçek olma ihtimali yüksek, kaynak metin okunmadı) ve nokogiri 1.10.0
+  için 3 kayıt (CVE-2022-24839, CVE-2022-23437, GHSA-g9g8-vgvw-g3vf). İlk ikisi
+  bilgime göre yalnız **JRuby** etkiliyor ve fixture `PLATFORMS: ruby` → **olası
+  yanlış pozitif** (advisory metni bu oturumda DOĞRULANMADI). Üçüncüsü
+  adjudicate edilmedi.
+- Özet: fixture'da OSV'nin benzersiz katkısı 3 gerçek; Trivy'nin 1 olası gerçek +
+  3 olası FP. **Bu, Trivy'nin değerini tek başına göstermez**; asıl soru gerçek
+  repolarda (npm/Maven/PyPI transitif ağaçları) ölçülecek.
+
+Yan bulgular:
+
+1. Kimlik uzayları farklı: birleştirme `ID ∪ alias` kesişimiyle yapılmalı. OSV
+   şeması `related`/`upstream` alanı da kullanıyor — bazı eşdeğer kayıtlar
+   `aliases`'ta görünmüyor (ör. nokogiri GHSA kayıtları `aliases: None`).
+   Kümeleme yalnız `aliases`'a dayanırsa iki motor için sahte "benzersiz" çıkar.
+2. Trivy `--list-all-pkgs` varsayılan **true** (JSON'da `Packages`): Trivy aynı
+   çağrıda tam envanteri de veriyor. Mevcut Hat A (kendi lockfile ayrıştırıcıları)
+   yalnız 11 dosya adını tanıyor; pnpm-lock.yaml, requirements.txt, uv.lock,
+   pdm.lock, bun.lock, pom.xml, packages.config, deps.json vb. kapsam dışı
+   (`orchestrator/extraction.py:40-52`). **Ayrı karar, V3-1'de önerilecek.**
+3. İmaj/host eşleştirmesi Trivy ile spike edildi (docs/V3_ANALYSIS.md §4);
+   R1'in "ikinci motor" kararı yalnız repo SCA ile ilgilidir.
+## V3-5 doğruluk (precision/recall) yenilemesi (2026-11-24)
+
+Bu tablo yalnızca **ölçülenleri** içerir; ölçülmeyenler açıkça belirtilmiştir.
+
+| Hat | Ölçüt | Sonuç | Kanıt |
+|---|---|---|---|
+| Repo SCA (V3-1) | Non-CVE advisory'lerin (RUSTSEC, MAL-, GO-, GHSA-only) bulgu üretmesi | 5/5 golden fixture bulgu üretti | `test_v3_noncve_postgres.py` |
+| Repo SCA (V3-1) | Recall: yeni advisory (canary) uçtan uca | günlük canary; başarısızlıkta alarm | `test_v3_canary_postgres.py` |
+| İmaj (V3-2) | SBOM→`trivy sbom` vs doğrudan imaj taraması | **67/67** (debian 10), temizlenmiş SBOM ile de aynı | VERIFIED_FACTS #17 |
+| Sunucu (V3-3) | Toplayıcı→üretim kod yolu→Trivy vs imaj ground-truth | **Debian 67/67, Ubuntu 2/2, UBI 8.4 1335/1335** | VERIFIED_FACTS #24 |
+| Sunucu (V3-3) | 3. parti sınıflama yanlış pozitif oranı | Maintainer yöntemi %12 (reddedildi); ad+sürüm eki yöntemi 0/84 (Debian 10), 0/92 (Ubuntu), 0/190 (UBI) | `test_official_distro_packages_are_not_flagged_third_party` |
+| Repo SCA | **Gerçek repolarda** tek-motor benzersiz bulgu / FP oranı (R1) | **ÖLÇÜLMEDİ** (insan seçimli 5-10 repo bekleniyor) | `tools/engine_union.py` hazır |
+| Repo SCA | Dependabot karşılaştırması (gerçek org) | **ÖLÇÜLMEDİ** (canlı veri/token gerekir) | `tools/dependabot_compare.py` hazır |
+| Sunucu | Gerçek RHEL doğruluğu (content-set/advisory), Vuls/OpenSCAP çapraz kontrolü | **ÖLÇÜLMEDİ** (lab VM) | ASSUMPTIONS #30 |
+| Sunucu | Ubuntu ESM / vendor-ESM düzeltmeleri gerçek veriyle | **ÖLÇÜLMEDİ** | VERIFIED_FACTS #27 |
+| Docker engine (S5) | OSV Go eşlemesi hassasiyeti | **ÖLÇÜLMEDİ**, uygulanmadı | VERIFIED_FACTS #28 |
+
+**Precision hakkında dürüst not:** imaj ve sunucu bulguları, Trivy'nin vendor DB'lerine (Debian Security Tracker, Alpine secdb, RHEL OVAL, GHSA…) güvenir;
+bizim tarafımızda sürüm karşılaştırması YOKTUR. "Birebir ground-truth" ifadesi, hattımızın Trivy'nin kendi çıktısını DEĞİŞTİRMEDEN taşıdığını gösterir; Trivy'nin
+kendi precision/recall'ını (ör. EOL OS'te eksik veri, ESM) ölçmez. EOL tabanlı imaj/host'larda sonuçlar eksik olabilir ve arayüzde böyle işaretlenir.
+
+---
+
+# A0 — Host and image matching: Trivy vs Grype (2026-11-30)
+
+## A0-1. Setup
+
+Trivy 0.76.2 (DB `mirror.gcr.io/aquasec/trivy-db:2`, 1.8 GB) ve Grype 0.122.1 (`linux_amd64` tar.gz,
+SHA256 `f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538`, resmi checksum dosyasıyla
+doğrulandı; DB schema v6.1.10, built 2026-11-30T06:29:54Z, 3.5 GB). Tüm taramalar `--network none`.
+Host girdisi: üretim toplayıcısı (`scanner-collect`) herkese açık imajlarda `nobody` olarak çalıştırıldı
+(deb10: repo fixture'ı). Ground truth: **aynı motorun** `docker save` imaj taraması (motorun kendi
+paritesi; "doğruluk" değil). Sayılar OS paketleri için tekil `(binary paket, zafiyet kimliği)` çiftidir.
+SBOM'larda 3. parti filtresi uygulanmadı; çalışan-kernel filtresi etkisiz (imajlarda kernel yok).
+
+## A0-2. Offline and telemetry (loopback proxy ile sayıldı, debian 12 SBOM)
+
+| Çalıştırma | exit | ağ denemesi |
+|---|---|---|
+| Grype varsayılan env | 0 | 1 → `toolbox-data.anchore.io:443` |
+| Grype `GRYPE_DB_AUTO_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false` | 0 | **0** |
+| Trivy offline bayrakları (`--skip-db-update … --disable-telemetry --skip-version-check`) | 0 | **0** |
+
+Yöntem yalnız proxy'ye saygılı istemcileri görür; `--network none` ayrıca tüm taramaların ağsız
+tamamlandığını gösteriyor. Grype varsayılanı `validate-age: true`, `max-allowed-built-age: 120h`: bayat DB
+davranışı ürün kapısıyla ayrıca yönetilmeli. `external-sources.enable: false` (varsayılan).
+
+## A0-3. Qualifier matrix (matcher gerçekten neyi kullanıyor?)
+
+Değerler: ground truth'a göre bulunan / toplam. T = Trivy, G = Grype.
+
+| SBOM varyantı | deb11 T | deb11 G | ubu2404 T | ubu2404 G | ubi9 T | ubi9 G |
+|---|---|---|---|---|---|---|
+| ürün (`aquasecurity:trivy:Src*` özellikleri) | 417/417 | 26/211 | 35/35 | 8/86 | 490/490 | 99/478 |
+| purl `distro`+`arch`+`upstream` (özellik yok) | 36/417 | 211/211 | 5/35 | 86/86 | 490/490 | 478/478 |
+| kaynak bilgisi yok | 36/417 | 26/211 | 5/35 | 8/86 | 490/490 | 99/478 |
+| distro/OS yok | **0** | **0** | **0** | **0** | **0** | **0** |
+
+deb12 aynı deseni verdi. ubu2004: purl varyantında Trivy 0/2. ubi84: Grype 443/1344 → 1344/1344.
+
+- Trivy deb için kaynak paketi **yalnız kendi özelliklerinden** okur; purl `upstream`'i kullanmaz.
+- Grype kaynak eşlemesini **purl `upstream`**'den okur.
+- Her motora kendi lehçesi verilince parite tam (missing=0, extra=0; deb10'da ground truth yok).
+- Distro bilgisi yoksa iki motor da **exit 0 + 0 bulgu**: sanity gate zorunlu.
+- RPM'de Trivy kaynak özelliği olmadan da tam sonuç verdi (UBI'ye özgü olabilir).
+
+## A0-4. Trivy vs Grype (her biri kendi lehçesiyle)
+
+| Envanter | Trivy | Grype | ortak | yalnız Trivy (severity) | yalnız Grype (severity) |
+|---|---|---|---|---|---|
+| debian 10 (EOL) | 67 | 135 | 66 | 1 (1 Critical) | 69 (61 Negligible, 4 Medium, 4 Unknown) |
+| debian 11 (EOL) | 417 | 211 | 208 | 209 (1 Critical, 95 High, 67 Medium, 30 Low, 16 Unknown) | 3 |
+| debian 12 | 254 | 241 | 241 | 13 (1 Critical, 5 Low, 7 Unknown) | 0 |
+| ubuntu 20.04 (EOL) | 2 | 309 | 2 | 0 | 307 (3 High, 246 Medium) |
+| ubuntu 24.04 | 35 | 86 | 35 | 0 | 51 (47 Medium) |
+| UBI 8.4 | 1343 | 1344 | 1322 | 21 (20 Medium) | 22 (10 High, 11 Medium) |
+| UBI 9 | 490 | 478 | 477 | 13 (9 Medium) | 1 |
+
+Gözlemler:
+- Ubuntu'da Grype `wont-fix`/`not-fixed` kayıtlarını raporluyor (20.04: 271 / 36); Trivy raporlamıyor.
+  Şartname S4 bunların `NO_FIX_YET` olarak görünmesini istiyor → yalnız Trivy ile karşılanmıyor.
+- Debian 11'de tersi: Trivy'nin `affected` kayıtlarının 208'i Grype'ta yok.
+- Hiçbir motor diğerinin üst kümesi değil.
+- **Precision ölçülmedi:** tek motorun bulduğu kayıtlar vendor tracker'ıyla doğrulanmadı.
+
+## A0-5. Image SBOM and language packages
+
+- Trivy envanter SBOM'u (ham ve `sanitize_cyclonedx` sonrası) → `trivy sbom`: 7/7 imajda parite.
+- Aynı SBOM → Grype: deb11 26/211, ubi84 443/1344. `aquasecurity:trivy:Src*`'tan purl `upstream`
+  eklenince deb/rpm 6/6 imajda tam parite. Alpine (`apk`) dönüşümü spike'ta yazılmadı: node:18-alpine 39/186.
+- node:18-alpine npm: Trivy 39 (`CVE-`), Grype 39 (`GHSA-`) → tekilleştirme alias gerektirir.
+
+## A0-6. Recommendation (onay bekliyor, K4)
+
+Host ve imaj OS paketlerinde **birleşim** (Trivy ana, Grype ikinci): recall farkı büyük.
+Maliyet: Grype DB 3.5 GB + yeni egress (`grype.anchore.io`; arşivin indiği tüm alan adları proxy ile
+ölçülecek), SBOM lehçe dönüştürücü (apk dahil), alias tekilleştirme, "tek motor" güven etiketi, kapanış
+kuralında iki motorun da başarılı olması şartı. Onaysız eklenmez. Onaylanmazsa LIMITATIONS'a yukarıdaki
+Ubuntu açığı yazılır.
+
+# A3 — Union implementation: measurements (2026-12-01)
+
+Grype 0.122.1 (DB built 2026-11-30T06:29:54Z), Trivy 0.76.2, hepsi `--network none`. Girdi: üretim
+toplayıcısı → `build_host_sbom` → `core/sbom_dialect.to_grype_sbom`. Ground truth: aynı motorun `docker save`
+imaj taraması. Birim: tekil (ikili paket, zafiyet).
+
+| Envanter | Grype (toplayıcı) / truth | Grype (imaj SBOM) / truth | Trivy | Grype | ortak | birleşim |
+|---|---|---|---|---|---|---|
+| debian 11 | 211/211, fazla 0 | 211/211, fazla 0 | 417 | 211 | 208 | 420 |
+| debian 12 | 241/241, 0 | 241/241, 0 | 254 | 241 | 241 | 254 |
+| ubuntu 20.04 | 309/309, 0 | 309/309, 0 | 2 | 309 | 2 | 309 |
+| ubuntu 24.04 | 86/86, 0 | 86/86, 0 | 35 | 86 | 35 | 86 |
+| UBI 9 | 478/478, 0 | 478/478, 0 | 490 | 478 | 477 | 491 |
+| alpine 3.18 | — | 0/14 (truth tamamı NVD `cpe-match`) | 0 | 0 | 0 | 0 |
+
+- ESM/EUS kanalı: `GRYPE_FIX_CHANNEL_UBUNTU_ESM_APPLY=always` ile ubuntu 18.04'te 94 `+esm` düzeltmesi
+  "fixed" görünüyor; `never` ile 0 → `never` kullanılır (S4).
+- Backport: glibc `2.36-9+deb12u2` → iki motor da CVE-2023-4911 bildiriyor; `+deb12u3` → ikisi de bildirmiyor.
+- Ürün hattı (E2E, kaynak paket bazında): Debian 12 + eski docker-ce: 247 bulgu (219 iki motor, 12 yalnız
+  Trivy, 16 runtime); Ubuntu 20.04: 320 (319 yalnız Grype); UBI 9: 369 (351 iki motor, 17 Trivy, 1 Grype).
+- Motor "çelişkisi": ilk tanımda Debian 12'de 104 kayıt işaretlendi, tamamı `NO_FIX_YET` ↔ `WONT_FIX`.
+  Tanım daraltıldı: yalnız yama var/yok ya da yama sürümü farkı.
+
+## A5 notu
+
+Dağıtımın resmî güvenlik verisine karşı kesinlik/yakalama ölçümü: [ACCURACY.md](ACCURACY.md). Yukarıdaki
+A3 ölçümünün referansı aynı motorun imaj taramasıydı; A5 ölçümünün referansı Debian Security Tracker ve
+Canonical OVAL'dir.

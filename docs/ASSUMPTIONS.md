@@ -237,3 +237,217 @@ karardır -- sistem artık tek faktörlü (sadece parola) kimlik doğrulama
 kullanıyor. Argon2id parola hash'leme, giriş rate-limit + geçici kilitleme
 ve oturum güvenliği (HttpOnly+SameSite, boşta zaman aşımı) DEĞİŞMEDİ.
 
+---
+
+# V3 varsayımları (2026-11-24, V3-0) — DOĞRULANMADI
+
+Bunlar V3-0 spike'larında ölçülemeyen noktalardır; ilgili aşamada gerçek
+lab VM/gerçek veriyle netleştirilecek.
+
+## 15. RHEL host eşleştirmesi: content-set duyarlılığı
+
+**Varsayım:** `/etc/yum.repos.d/redhat.repo` içindeki etkin repo kimlikleri
+(`rhel-8-for-x86_64-baseos-rpms` vb.) sudo'suz okunabilir ve SBOM'a
+`aquasecurity:trivy:ContentSet` özelliği olarak eklenince Trivy RHEL
+advisory'lerini doğru süzer.
+**Neden doğrulanamadı:** Spike UBI 8.4 imajıyla yapıldı (host değil); content-set
+verilse de verilmese de çıktı aynıydı, yani Trivy'nin içerik-seti yokken ne
+yaptığı (tüm setleri mi varsayıyor?) bu veriyle ayırt edilemedi. EUS/E4S/3.
+parti repo içeren gerçek bir RHEL hostta sonuç farklı olabilir.
+**Nasıl netleştirilir:** V3-3'te gerçek RHEL lab VM'de: (a) `redhat.repo`
+okunabilirliği, (b) content-set'li/siz SBOM farkı, (c) gerekirse Vuls/OpenSCAP
+çapraz kontrolü.
+
+## 16. Çalışan kernel dışı eski kernel paketleri
+
+**Varsayım:** Toplayıcı SBOM'unu oluştururken yalnız `uname -r` ile eşleşen
+kernel paketini bırakıp diğer `kernel*`/`linux-image-*` paketlerini
+düşürmek yeterli ve güvenli. Konteyner spike'ında kernel paketi olmadığı için
+TEST EDİLMEDİ (Debian: `linux-image-$(uname -r)`; RHEL: `kernel-core`/`kernel-modules`
+sürüm-sürüm eşlemesi farklı).
+
+## 17. 3. parti repo paketlerini tespit için vendor/kaynak verisi
+
+**Varsayım:** RPM'de `%{VENDOR}`/`%{PACKAGER}` yeterli; dpkg'de `Origin`
+doğrudan `dpkg-query`'de yok, `apt-cache policy`/`/var/lib/apt/lists/*Release`
+gerekebilir (sudo'suz okunur mu belirsiz). Docker-ce/containerd.io/nginx.org/
+nodesource/PGDG/mongodb tespiti için paket→repo eşlemesi lab VM'de doğrulanmalı.
+
+## 18. Ubuntu ESM / Pro durumu
+
+**Gözlem:** Ubuntu 20.04 imajında Trivy yalnız 2 bulgu üretti (EOSL=true).
+**Varsayım:** ESM'ye özel düzeltmeler Trivy DB'sinde yok; bu yüzden "PATCH_AVAILABLE"
+asla ESM'ye bağımlı bir düzeltme için gösterilmez (S4). Ubuntu Pro bağlı
+bir hostta davranış TEST EDİLMEDİ.
+
+## 19. Trivy telemetri: bayraksız davranış
+
+`--disable-telemetry` bayrağı VAR (`--help`). Bayraksız çalıştırmada ne
+gönderildiği ölçülmedi; çünkü worker `network_mode: none` ve orchestrator'da
+her çağrıya bayrak verilecek. Egress testi (V3-5) bayraksız bir deneme de
+içermeli (kanıt amaçlı, izole ortamda).
+
+
+## 20. GitHub `/tags` sıralaması (V3-1 R2)
+
+**Gözlem:** `GET /repos/{o}/{r}/tags` yanıtı (aquasecurity/trivy) yeni→eski sürüm sırasında
+döndü. **Varsayım yok:** bu sıra resmi dokümanda garanti edilmedi (isim sırasına yakın
+olabilir: `v0.9` > `v0.10`). **Karar:** "son N tag" için sayısal sürüm anahtarıyla kendi
+sıralamamız (`orchestrator/refs.py`); sürüm içermeyen tag'ler API sırasıyla sona eklenir.
+
+## 21. NuGet/Packagist ad normalizasyonu (V3-1 B2)
+
+`core.finding_model.normalize_name_for_ecosystem` yalnız korelasyon anahtarında NuGet ve
+Packagist adlarını küçük harfe çeker. Gerçek bir NuGet/Packagist lockfile'ıyla OSV-Scanner
+çıktısı karşılaştırılmadı; yanlışsa aşırı eşleşme (iki farklı paketin aynı anahtara düşmesi)
+teorik olarak mümkün ama bu ekosistemlerde adlar büyük/küçük harfe duyarsızdır.
+
+## 22. Manifest ayrıştırması orchestrator'da (V3-1 R4)
+
+Repo içeriği ilkesi (parse worker'da) bu istisnada **orchestrator**'da uygulanır:
+`package.json` (JSON, ≤1 MB, `RecursionError` yakalanır) ve `requirements.txt` satırları
+(katı regex). Gerekçe: sonuç yalnızca kısıt dizgesidir; kısıt dizgesi katı beyaz liste
+regex'inden geçmeden `univers`'e verilmez. İstenirse worker'a taşınabilir (iş türü eklemek yeterli).
+## 23. İmaj kimliği = index/manifest digest'i (V3-2)
+`crane digest <etiket>` çok mimarili imajlarda **index digest'ini** döndürür; bu, `docker pull`'un
+yazdığı `RepoDigests` ile aynı kimliktir. V3-4'te host envanteri `ImageID` (config digest'i) değil
+`RepoDigests` raporlamalı; aksi halde aynı imaj iki farklı varlık görünür. Lab'da doğrulanacak.
+
+## 24. Tek platform (linux/amd64) (V3-2)
+Tüm imajlar `IMAGE_PLATFORM` (varsayılan `linux/amd64`) ile çekilir. arm64'te çalışan bir imajın
+paket listesi büyük ölçüde aynıdır ama garanti değildir; platformu olmayan imaj NOT_ASSESSED
+(`platform_not_found`). Doğrulanmadı: çok mimarili imajlarda amd64/arm64 paket farkı oranı.
+
+## 25. Dockerfile `ARG` varsayılanı = dağıtılan sürüm (V3-2 D1)
+CI `--build-arg` ile farklı değer geçebilir; bunu repodan göremeyiz. Varsayılanla çözülen referanslar
+`note=via_default_arg` ile işaretlenir ve arayüzde belirtilir. `.env` dosyaları OKUNMAZ (compose
+değişkenleri varsayılansız ise UNRESOLVED_REF).
+
+## 26. compose ayrıştırması satır tabanlı (V3-2 D1)
+YAML kütüphanesi yok (güvenilmeyen girdide YAML bombası/anchor riski). Yalnız `services.<ad>.image`
+okunur; çok satırlı değer, anchor/merge (`<<`), `extends` ile gelen imajlar UNRESOLVED_REF olur.
+`COPY --from=<imaj>` ve `RUN --mount=from=<imaj>` içindeki harici imajlar toplanmaz.
+
+## 27. Orchestrator tek süreç (V3-2 staging kilidi)
+`STAGING_LOCK` bir `threading.RLock`'tur: yalnız tek orchestrator sürecinde geçerlidir (compose'ta
+tek replika, uvicorn tek worker). Birden çok süreç/replika çalıştırılırsa staging için dosya kilidi
+(`flock`) gerekir.
+
+## 28. Trivy DB tazeliği = `metadata.UpdatedAt` (V3-2)
+Bulgu kapatma kapısı DB'nin YAYIN zamanına bakar (`TRIVY_DB_MAX_AGE_SECONDS`, 72 sa), indirme zamanına
+değil: mirror "başarılı" olsa bile yukarı akış bayatsa hiçbir imaj bulgusu kapanmaz.
+## 29. Host toplayıcı sudo'suz çalışır (V3-3)
+`dpkg-query` (dpkg durum dosyası herkesçe okunur) Ubuntu 20.04'te sudo'suz kullanıcıyla doğrulandı. `rpm -qa`'nın sudo'suz
+kullanıcıyla tüm paketleri döndürmesi RHEL'de beklenen davranıştır (rpmdb okunabilir) ama GERÇEK RHEL'de DOĞRULANMADI.
+Hardened (ör. `hidepid`, özel rpmdb izinleri) hostlarda envanter eksik/boş dönebilir: boş/eksik çıktı sanity gate'e takılır.
+
+## 30. RHEL content-set (V3-3, #15'i günceller)
+UBI 8.4 ile (content-set olsun/olmasın) 1335/1335 doğrulandı; ama UBI'ye özgü olabilir. Toplayıcı v1 repo yapılandırmasını
+(`/etc/yum.repos.d/redhat.repo`) TOPLAMAZ (S2 kapsamı dışı). Gerçek RHEL lab VM'inde ölçülmeden RHEL doğruluğu İDDİA EDİLMEZ.
+
+## 31. Aynı CVE, aynı host'ta bir kez (V3-3)
+Bulgu anahtarı (host, paket-purl, sürüm, advisory). Aynı paketin birden çok mimarisi (`amd64`+`i386`) ayrı purl olduğundan ayrı bulgu olabilir.
+
+# A0 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 32. #23 güncellemesi: imaj kimliği
+`RepoDigests`'in her zaman registry kimliği taşıdığı varsayımı **yanlış** (containerd store ve Podman'da
+yerel build/retag de kayıt üretir). Yeni kimlik önerisi IMAGE_SPIKE §2; A2'de uygulanacak.
+Docker 27/28 alan davranışı ve rootless Podman denenmedi.
+
+## 33. rpmdb kilit davranışı
+`dnf`/`yum` işlemi sürerken `rpm -qa`'nın bekleme/başarısızlık davranışı ölçülmedi. Varsayım yerine kural:
+`timeout` zorunlu; zaman aşımı = tarama `partial/failed`. Lab'da paralel `dnf` ile denenecek.
+
+## 34. Tek motor bulgularının doğruluğu
+Trivy/Grype farkının ne kadarının gerçek zafiyet olduğu vendor tracker'larıyla doğrulanmadı (K4).
+
+## 35. Konteyner imajı ≈ host
+Toplayıcı ve matcher ölçümleri imajlarda yapıldı: kernel paketleri, 3. parti depolar, Pro/ESM,
+subscription/content-set, hardened izinler görülmedi.
+
+# A1 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 36. Gerçek sunucu davranışı
+systemd'li gerçek hostta SSH oturumu sonrası süreç kalmadığı, `sudo` politikası olan sertleştirilmiş
+hostlarda (`requiretty`, `secure_path`, SELinux, `AllowGroups`) kurulumun çalıştığı ve toplama yükü
+(load/iowait) ölçülmedi. Pilotta (RUNBOOK 13.2) netleşecek.
+
+## 37. Güvenlik duvarı örneği
+RUNBOOK 13.1'deki `DOCKER-USER` kuralları denenmedi.
+
+## 38. Kurum registry'si
+Alan adı ve kimlik doğrulaması bilinmiyor (kullanıcı sonra verecek). Pull-only `config.json` yolu önceki
+aşamada birim testlidir; gerçek kurum registry'sine karşı denenmedi. 443 dışı port kullanan registry için
+egress katmanında ek port satırı gerekir.
+
+## 39. Saat dilimi
+Bakım penceresi UTC olarak yorumlanır.
+
+# A2 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 40. Registry hız sınırı mesajı
+`crane`'in 429 çıktısı gerçek bir registry'den gözlenmedi; sınıflandırma `429` / `Too Many Requests` /
+`TOOMANYREQUESTS` metinlerine dayanır. Eşleşmezse hata `transient` sayılır (bulgu kapanmaz).
+
+## 41. İndirme boyutu
+`crane pull`'un manifestte beyan edilenden büyük katmanı reddettiği varsayılır; kötü niyetli registry ile
+denenmedi. Savunma: çekim sonrası dizin boyutu kontrolü + boş yer koşulu.
+
+## 42. Podman
+Çalışan imaj taraması ve `secscan-docker-save` Podman'da uçtan uca denenmedi.
+
+## 43. `docker save` etkisi
+Büyük imajda ve gerçek sunucuda süre / I/O etkisi ölçülmedi; 3 GiB ve 840 sn sınırları tahmindir.
+
+# A3 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 44. Birleşim hassasiyeti
+Tek motorun bulduğu kayıtların gerçek zafiyet oranı vendor tracker'larıyla karşılaştırılmadı (lab/pilot).
+
+## 45. Runtime sürüm eşlemesi
+Docker deposu paketlerinin üst sürümü ile Go modülü sürümünün birebir olduğu varsayılır. Gerçek hostta
+`docker version` ile karşılaştırılmadı (toplayıcı daemon'a sormaz).
+
+## 46. Kimlik eşleştirme
+Motorlar aynı zafiyeti ortak CVE/GHSA kimliğiyle bildirir varsayılır; ortak kimliği olmayan eş kayıtlar iki
+ayrı bulgu olur (kayıp değil, tekrar).
+
+## 47. Büyük filo
+20–30 sunucu + imajlarda döngü süresi ve DB boyutu ölçülmedi (tek tarama ~2–4 sn/motor).
+
+# A4 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 48. Gerçek bildirim kanalları
+E-posta ve Teams gönderimi testlerde taklit edildi; gerçek SMTP sunucusu ve Teams webhook'u denenmedi.
+
+## 49. Büyük veri
+Binlerce bulguda bildirim sorgusu, dışa aktarma ve liste sayfalarının süresi ölçülmedi.
+
+# A5 varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 50. Pilot betiği gerçek dağıtımlarda
+`pilot-check.sh` yalnız Debian konteynerinde ve sahte `docker` ile denendi. RHEL ailesi (`/var/log/secure`,
+journal biçimi), `sudo` kısıtları ve gerçek dockerd olay yoğunluğu denenmedi.
+
+## 51. Kaçan bulguların nedeni
+`expat` CVE-2026-139881 ve `imagemagick` CVE-2026-130657 için neden "veri zaman farkı" olarak tahmin
+edildi; yalnız yerel Grype DB'de ilgili kaydın olmadığı doğrulandı, Trivy DB incelenmedi.
+
+## 52. Ubuntu OVAL kriter metni
+"has been fixed" / "might be affected" ayrımı Canonical OVAL yorum metnine dayanır (2026-12-01
+dosyalarında görülen biçim); biçim değişirse ölçüm aracı güncellenmeli.
+
+# Lab pilotu varsayımları (2026-12-01) — DOĞRULANMADI
+
+## 53. Ev dizini değişikliği diğer dağıtımlarda
+root'a ait ev dizini yalnız Ubuntu 26.04 ve Debian 13 VM'lerinde denendi. RHEL ailesi / SELinux, eski
+`useradd` / `userdel` sürümleri denenmedi.
+
+## 54. `Identity` alanı
+Docker Engine API 1.53'te eklenen `Identity` alanının yerel build'i güvenle ayırdığı varsayımı yalnız web
+aramasına (resmî sürüm geçmişi tek satır + üçüncü taraf anlatımlar) dayanır; lab'daki API 1.52'de alan yok.
+Kaynak: https://docs.docker.com/reference/api/engine/version-history/
+
+## 55. Ubuntu 26.04 `containerd-app` / `docker.io-app` bulguları
+OVAL'de karşılığı yok; doğru ya da yanlış olduğu belirlenmedi.

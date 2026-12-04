@@ -9,6 +9,7 @@
      {% if finding.verification_status == "NEEDS_REVIEW" %}<span class="badge badge-NEEDS_REVIEW">NEEDS_REVIEW</span>{% endif %}</p>
   <table>
     <tr><th>Repo</th><td>{{ repo_name }}</td></tr>
+    <tr><th>Dal / etiket</th><td>{% if finding.ref == '@default' %}varsayılan dal{% else %}{{ finding.ref }}{% endif %}</td></tr>
     <tr><th>Lockfile</th><td>{{ finding.lockfile_path }}</td></tr>
     <tr><th>Ekosistem</th><td>{{ finding.ecosystem }}</td></tr>
     <tr><th>Purl</th><td>{{ finding.purl or "-" }}</td></tr>

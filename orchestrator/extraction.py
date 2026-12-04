@@ -20,14 +20,22 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from core.models import ComponentSnapshot, Repository, ScanRun
+from core.models import DEFAULT_REF, ComponentSnapshot, Repository, ScanRun
 from core.worker_protocol import (
     WorkerJob,
     clear_staging,
     is_result_ready,
     read_result,
+    serialized_staging,
     stage_input_file,
     write_job,
+)
+from orchestrator.blind_spots import (
+    add_blind_spot_sample,
+    classify_tree,
+    find_non_registry_dependencies,
+    find_unpinned_requirements,
+    merge_file_level_spots,
 )
 from orchestrator.github_auth import API_VERSION_HEADER, GitHubAppAuth
 
@@ -49,6 +57,12 @@ LOCKFILE_BASENAME_TO_PARSER_KEY: Dict[str, str] = {
     "packages.lock.json": "nuget",
     "gradle.lockfile": "gradle",
     "buildscript-gradle.lockfile": "gradle",
+    # V3-1 hibrit Hat A (B4): kendi ayristiricisi OLMAYAN, ama OSV-Scanner'in
+    # eslestirebildigi turler icin envanter worker'da Trivy ile alinir
+    # (adapters/trivy.py). Yalnizca V3-0/V3-1'de DOGRULANAN turler eklendi.
+    "pnpm-lock.yaml": "trivy",
+    "requirements.txt": "trivy",
+    "uv.lock": "trivy",
 }
 
 MAX_LOCKFILE_BLOB_BYTES = 10 * 1024 * 1024
@@ -114,6 +128,7 @@ def get_blob_content(
     return base64.b64decode(data["content"])
 
 
+@serialized_staging
 def run_lockfile_parse_job(
     staging_dir: Path, input_filename: str, lockfile_type: str, content: bytes,
     timeout_seconds: int = WORKER_JOB_TIMEOUT_SECONDS,
@@ -141,6 +156,38 @@ def run_lockfile_parse_job(
     raise RuntimeError(f"Worker lockfile_parse zaman asimi: {input_filename}")
 
 
+def _file_level_extras(path: str, content: bytes) -> Dict[str, Any]:
+    """R5: dosya bazli kor nokta sinyalleri (git/URL bagimliligi, sabitlenmemis
+    requirements satiri). Bos sinyaller anahtar olarak YAZILMAZ."""
+    basename = path.rsplit("/", 1)[-1]
+    extras: Dict[str, Any] = {}
+    non_registry = find_non_registry_dependencies(basename, content)
+    if non_registry:
+        extras["non_registry_deps"] = non_registry
+    if basename == "requirements.txt":
+        unpinned = find_unpinned_requirements(content)
+        if unpinned:
+            extras["unpinned_requirements"] = unpinned[:50]
+    return extras
+
+
+def _previous_file_extras(session: Session, repo_id: int, current_run_id: int, ref: str = DEFAULT_REF) -> Dict[str, Dict[str, Any]]:
+    """DEGISMEYEN lockfile'in icerigi bu calistirmada indirilmez; kor nokta
+    sinyallerini bir onceki extraction kaydindan tasiriz (aksi halde her
+    'unchanged' calistirmada kaybolurdu)."""
+    prev = session.execute(
+        select(ScanRun.details).where(
+            ScanRun.run_type == "extraction", ScanRun.repo_id == repo_id, ScanRun.ref == ref, ScanRun.id < current_run_id
+        ).order_by(ScanRun.id.desc()).limit(1)
+    ).scalar_one_or_none()
+    out: Dict[str, Dict[str, Any]] = {}
+    for entry in (prev or {}).get("files", []) or []:
+        extras = {k: entry[k] for k in ("non_registry_deps", "unpinned_requirements") if k in entry}
+        if extras:
+            out[entry.get("path", "")] = extras
+    return out
+
+
 def _latest_cached_components(session: Session, blob_sha: str) -> Optional[List[ComponentSnapshot]]:
     """Icerik-adresli onbellek: bu blob_sha (HANGI repo/lockfile_path'tan
     gelmis olursa olsun) daha once parse edildiyse, yeniden parse ETME."""
@@ -160,9 +207,11 @@ def _latest_cached_components(session: Session, blob_sha: str) -> Optional[List[
     return list(rows) if rows else None
 
 
-def _count_current_components(session: Session, repo_id: int) -> int:
+def _count_current_components(session: Session, repo_id: int, ref: str = DEFAULT_REF) -> int:
     return session.execute(
-        select(ComponentSnapshot).where(ComponentSnapshot.repo_id == repo_id, ComponentSnapshot.is_current.is_(True))
+        select(ComponentSnapshot).where(
+            ComponentSnapshot.repo_id == repo_id, ComponentSnapshot.ref == ref, ComponentSnapshot.is_current.is_(True)
+        )
     ).scalars().all().__len__()
 
 
@@ -173,6 +222,9 @@ def extract_repository(
     staging_dir: Path,
     repo: Repository,
     http_client: Optional[httpx.Client] = None,
+    ref: str = DEFAULT_REF,
+    commit_sha: Optional[str] = None,
+    collect_image_refs: bool = False,
 ) -> Tuple[ScanRun, Dict[str, Tuple[str, bytes]]]:
     """Bir repo icin Hat A'yi calistirir. Donen ScanRun zaten session'a
     eklenmis ve flush edilmistir (id okunabilir); commit cagiran tarafta.
@@ -180,15 +232,18 @@ def extract_repository(
     Donen ikinci deger (`changed_contents`): bu calistirmada DEGISEN
     lockfile'larin HAM icerigi (path -> bytes) -- cagiran taraf (main.py)
     bunu Hat B anlik eslestirmeye (S2) dogrudan besler, tekrar indirmez."""
+    # R2: ref == DEFAULT_REF -> varsayilan dal; aksi halde 'heads/<dal>' | 'tags/<etiket>'.
+    git_ref = repo.default_branch if ref == DEFAULT_REF else ref.split("/", 1)[1]
     scan_run = ScanRun(
-        run_type="extraction", repo_id=repo.github_repo_id, commit_sha=repo.last_seen_sha,
+        run_type="extraction", repo_id=repo.github_repo_id, ref=ref,
+        commit_sha=commit_sha or (repo.last_seen_sha if ref == DEFAULT_REF else None),
         status="success", details={},
     )
     session.add(scan_run)
     session.flush()
 
     try:
-        tree_entries, truncated = get_repo_tree(api_base_url, auth, repo.owner, repo.name, repo.default_branch, http_client)
+        tree_entries, truncated = get_repo_tree(api_base_url, auth, repo.owner, repo.name, git_ref, http_client)
     except Exception as exc:  # noqa: BLE001
         scan_run.status = "failed"
         scan_run.error = str(exc)
@@ -196,6 +251,7 @@ def extract_repository(
         return scan_run, {}
 
     lockfiles = find_lockfiles(tree_entries)
+    previous_extras = _previous_file_extras(session, repo.github_repo_id, scan_run.id, ref)
     file_statuses: List[Dict[str, Any]] = []
     # Pass 1: her lockfile icin YENI bilesen listesini (DB'ye DOKUNMADAN) topla.
     pending_writes: List[Tuple[str, str, List[Dict[str, Any]]]] = []  # (path, blob_sha, components)
@@ -207,13 +263,14 @@ def extract_repository(
         prev_blob_sha = session.execute(
             select(ComponentSnapshot.lockfile_blob_sha).where(
                 ComponentSnapshot.repo_id == repo.github_repo_id,
+                ComponentSnapshot.ref == ref,
                 ComponentSnapshot.lockfile_path == path,
                 ComponentSnapshot.is_current.is_(True),
             ).limit(1)
         ).scalar_one_or_none()
 
         if prev_blob_sha == blob_sha:
-            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "unchanged"})
+            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "unchanged", **previous_extras.get(path, {})})
             unchanged_paths.append(path)
             continue
 
@@ -225,6 +282,7 @@ def extract_repository(
             any_failure = True
             continue
         changed_contents[path] = (blob_sha, content)
+        extras = _file_level_extras(path, content)
 
         cached = _latest_cached_components(session, blob_sha)
         if cached is not None:
@@ -232,7 +290,7 @@ def extract_repository(
                 {"ecosystem": c.ecosystem, "name": c.name, "version": c.version, "scope": c.scope, "relation": c.relation, "purl": c.purl}
                 for c in cached
             ]
-            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "cache_hit", "component_count": len(components)})
+            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "cache_hit", "component_count": len(components), **extras})
             pending_writes.append((path, blob_sha, components))
             continue
 
@@ -242,7 +300,7 @@ def extract_repository(
                 file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "parse_failed", "exit_code": exit_code})
                 any_failure = True
                 continue
-            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "parsed", "component_count": len(components)})
+            file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "parsed", "component_count": len(components), **extras})
             pending_writes.append((path, blob_sha, components))
         except Exception as exc:  # noqa: BLE001 - bir lockfile'in hatasi digerlerini etkilemez (monorepo izolasyonu)
             LOG.exception("Lockfile isleme hatasi: %s", path)
@@ -250,16 +308,18 @@ def extract_repository(
             any_failure = True
 
     # Sanity gate: toplam bilesen sayisi beklenmedik bicimde cokuyor mu?
-    before_count = _count_current_components(session, repo.github_repo_id)
-    after_count = sum(len(c) for _, _, c in pending_writes) + _sum_unchanged_components(session, repo.github_repo_id, unchanged_paths)
+    before_count = _count_current_components(session, repo.github_repo_id, ref)
+    after_count = sum(len(c) for _, _, c in pending_writes) + _sum_unchanged_components(session, repo.github_repo_id, unchanged_paths, ref)
     collapsed = (
         before_count >= COLLAPSE_MIN_BASELINE_COMPONENTS
         and after_count < before_count * (1 - COLLAPSE_RATIO_THRESHOLD)
     )
 
+    blind_spots = merge_file_level_spots(classify_tree(tree_entries, [p for p, _, _ in lockfiles]), file_statuses)
     scan_run.details = {
         "files": file_statuses, "truncated": truncated,
         "component_count_before": before_count, "component_count_after": after_count,
+        "blind_spots": blind_spots,
     }
 
     if collapsed:
@@ -274,6 +334,7 @@ def extract_repository(
             update(ComponentSnapshot)
             .where(
                 ComponentSnapshot.repo_id == repo.github_repo_id,
+                ComponentSnapshot.ref == ref,
                 ComponentSnapshot.lockfile_path == path,
                 ComponentSnapshot.is_current.is_(True),
             )
@@ -282,24 +343,55 @@ def extract_repository(
         for comp in components:
             session.add(
                 ComponentSnapshot(
-                    repo_id=repo.github_repo_id, lockfile_path=path, lockfile_blob_sha=blob_sha,
+                    repo_id=repo.github_repo_id, ref=ref, lockfile_path=path, lockfile_blob_sha=blob_sha,
                     scan_run_id=scan_run.id, ecosystem=comp["ecosystem"], purl=comp.get("purl"),
                     name=comp["name"], version=comp["version"], scope=comp.get("scope", "unknown"),
                     relation=comp.get("relation", "unknown"), is_current=True,
                 )
             )
 
+    # R4: lockfile'siz manifest kisitlari (ayri tablo; bulgu uretimi daily Hat B'de).
+    from orchestrator.manifest_extract import sync_manifest_dependencies
+
+    try:
+        manifest_summary = sync_manifest_dependencies(
+            session, api_base_url, auth, repo, ref, scan_run.id, tree_entries, [p for p, _, _ in lockfiles],
+            changed_contents, truncated, http_client,
+        )
+    except Exception as exc:  # noqa: BLE001 - manifest hatasi lockfile taramasini bozmamali
+        LOG.exception("Manifest senkronu basarisiz: %s", repo.full_name)
+        manifest_summary = {"error": str(exc)[:200]}
+    details = dict(scan_run.details or {})
+    details["manifest"] = manifest_summary
+    spots = details.get("blind_spots") or {}
+    for spec in manifest_summary.get("skipped_specs", []) or []:
+        add_blind_spot_sample(spots, "manifest_spec_unparsed", spec)
+    details["blind_spots"] = spots
+    scan_run.details = details
+
+    # V3-2 D1: Dockerfile/compose imaj referanslari (yalniz varsayilan dal, ozellik aciksa).
+    if collect_image_refs and ref == DEFAULT_REF:
+        from orchestrator.image_refs import sync_repo_image_refs
+
+        try:
+            details["images"] = sync_repo_image_refs(session, api_base_url, auth, repo, tree_entries, truncated, http_client)
+        except Exception as exc:  # noqa: BLE001 - imaj referansi hatasi lockfile taramasini bozmamali
+            LOG.exception("Imaj referansi senkronu basarisiz: %s", repo.full_name)
+            details["images"] = {"error": str(exc)[:200]}
+        scan_run.details = dict(details)
+
     scan_run.status = "partial" if any_failure else "success"
     scan_run.finished_at = dt.datetime.now(dt.timezone.utc)
     return scan_run, changed_contents
 
 
-def _sum_unchanged_components(session: Session, repo_id: int, unchanged_paths: List[str]) -> int:
+def _sum_unchanged_components(session: Session, repo_id: int, unchanged_paths: List[str], ref: str = DEFAULT_REF) -> int:
     if not unchanged_paths:
         return 0
     rows = session.execute(
         select(ComponentSnapshot).where(
             ComponentSnapshot.repo_id == repo_id,
+            ComponentSnapshot.ref == ref,
             ComponentSnapshot.lockfile_path.in_(unchanged_paths),
             ComponentSnapshot.is_current.is_(True),
         )

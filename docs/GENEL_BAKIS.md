@@ -413,11 +413,12 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
 
 ## 11. Geliştiricinin günlük deneyimi
 
-- **Bugün** — Aksiyon odaklı giriş ekranı: açık bulgu sayısı, aktif
-  sömürülen (KEV) sayısı, SLA'sı geçmiş bulgular ve "bugün yapılacaklar"
-  listesi. Son ziyaretten sonra gelen bulgular "YENİ" etiketiyle gösterilir.
-- **Analitik** — Şiddet ve yama durumu dağılımı (pasta grafikler),
-  90 günlük eğilim, en riskli 10 repo, SLA performansı, ekosistem dağılımı.
+- **Özet** — Giriş ekranı: repolar, Docker imajları ve sunucular için ayrı
+  ayrı sayılar ve şiddet dağılımı.
+- **Repo / Docker / Sunucu analizi** — Her kategori için ayrı sayfa: şiddet ve
+  yama durumu, 90 günlük eğilim, SLA performansı, en riskli varlıklar ve
+  öncelikli bulgular. Repo sayfasında son bakıştan sonra gelenler "YENİ"
+  etiketiyle gösterilir.
 - **Blast Radius** — "Şu CVE / şu paket hangi repolarımızı etkiliyor?"
   sorusuna saniyeler içinde cevap. Bir açık gündem olduğunda en çok
   kullanılan ekran budur.
@@ -450,8 +451,9 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
 
 ## 12. İşletim: neyi izlemek gerekir?
 
-- **Sistem sağlığı** panelde "Bugün" ekranında görünür (her bileşenin son
-  başarılı çalışma zamanı). Watchdog servisi ayrıca sessiz ölümü yakalar.
+- **Sistem sağlığı** panelde kendi sayfasındadır (her bileşenin durumu ve son
+  başarılı çalışma zamanı); sorun varsa Özet'te uyarı çıkar. Watchdog servisi
+  ayrıca sessiz ölümü yakalar.
 - **Advisory DB tazeliği** panelde gösterilir. 2 günden eski veriyle
   hiçbir bulgu kapatılmaz — yani veri bayatlarsa sistem yanlış sonuç
   üretmek yerine "emin değilim" moduna geçer.

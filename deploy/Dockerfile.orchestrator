@@ -2,9 +2,34 @@
 # Asama 1'de "docker compose run orchestrator pytest ..." ile testler ayni
 # imajda calisiyor. Asama 5'te (minimal base imaj, kendi tedarik zincirimiz)
 # prod/test imajlari ayristirilacak.
+# V3-2: imaj hatti ikilileri YALNIZ build sirasinda indirilir (PINLI + SHA256 dogrulamali):
+#  - crane: daemon'suz registry istemcisi (digest cozumu + OCI layout cekimi), docs/VERIFIED_FACTS.md V3-0 #7
+#  - trivy: SADECE `image --download-db-only` (zafiyet DB mirror'i); tarama worker'da yapilir.
+FROM python:3.12-slim AS downloader
+ARG TRIVY_VERSION=0.76.2
+ARG TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+ARG CRANE_VERSION=0.22.1
+ARG CRANE_SHA256=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+# K4: ikinci eslestirme motoru. PINLI + SHA256: resmi grype_0.122.1_checksums.txt (2026-11-30).
+ARG GRYPE_VERSION=0.122.1
+ARG GRYPE_SHA256=f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
+WORKDIR /dl
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN curl -sL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+    && echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c - \
+    && tar -xzf trivy.tar.gz trivy && chmod +x trivy
+RUN curl -sL -o crane.tar.gz "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" \
+    && echo "${CRANE_SHA256}  crane.tar.gz" | sha256sum -c - \
+    && tar -xzf crane.tar.gz crane && chmod +x crane
+RUN curl -sL -o grype.tar.gz "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz"     && echo "${GRYPE_SHA256}  grype.tar.gz" | sha256sum -c -     && tar -xzf grype.tar.gz grype && chmod +x grype
+
 FROM python:3.12-slim
 
 WORKDIR /srv
+COPY --from=downloader /dl/trivy /usr/local/bin/trivy
+COPY --from=downloader /dl/crane /usr/local/bin/crane
+COPY --from=downloader /dl/grype /usr/local/bin/grype
+ENV TRIVY_BINARY=/usr/local/bin/trivy CRANE_BINARY=/usr/local/bin/crane GRYPE_BINARY=/usr/local/bin/grype
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 # git: Asama 3 secret taramasi icin kalici bare mirror onbellegi (git
@@ -15,7 +40,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # sunucusuyla MISMATCH: pg_dump 17 "SET transaction_timeout" gibi 16'da
 # TANINMAYAN GUC'lar yazar, pg_restore "ignored errors" ile GECER ama bu
 # garanti degil -- client/server surumu AYNI tutuluyor, kural 11).
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates gnupg lsb-release curl \
+# Taban imajdan sonra yayimlanan dagitim guvenlik yamalari (build aninda).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends git ca-certificates gnupg lsb-release curl \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
     && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
@@ -25,8 +51,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt requirements-dev.txt ./
-RUN pip install --no-cache-dir -r requirements-dev.txt
+# Kurulumdan sonra pip kaldirilir: calisma aninda paket yoneticisi yok (saldiri yuzeyi + acik).
+RUN pip install --no-cache-dir -r requirements-dev.txt && pip uninstall -y pip
 
+# /import (istege bagli imaj arsivi volume'u): executor (uid 10002) yazar, orchestrator okur/siler.
+RUN install -d -o 10002 -g 10002 -m 0750 /import
 COPY core ./core
 COPY adapters ./adapters
 COPY orchestrator ./orchestrator

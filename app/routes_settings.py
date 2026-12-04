@@ -5,6 +5,7 @@ tespiti BURADA YOK (kapsam disi birakildi, bkz. docs/ASSUMPTIONS.md)."""
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 from typing import Optional
 from urllib.parse import urlsplit
@@ -19,8 +20,9 @@ from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.config import load_settings
+from core.digest import build_digest, digest_counts
 from core.models import User
-from core.notifications import send_teams_message
+from core.notifications import parse_domains, send_teams_message, split_recipients
 from core.settings_store import (
     DEFAULT_NOTIFICATIONS,
     DEFAULT_TEAMS,
@@ -95,6 +97,15 @@ def _validate_webhook_url(url: str) -> Optional[str]:
     return None
 
 
+def _digest_preview(db: DbSession) -> dict:
+    """Gunluk ozetin BUGUN gonderilseydi nasil gorunecegi (orchestrator ile ayni core/digest.py)."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=_settings.daily_jobs_interval_hours)
+    counts = digest_counts(
+        db, since, images=_settings.image_scan_enabled or _settings.host_image_scan_enabled,
+        servers=_settings.host_scan_enabled)
+    return build_digest(counts, panel_url=_settings.panel_base_url or None)
+
+
 def _settings_context(db: DbSession) -> dict:
     teams = {**DEFAULT_TEAMS, **(get_setting(db, TEAMS_KEY) or {})}
     return {
@@ -104,6 +115,9 @@ def _settings_context(db: DbSession) -> dict:
         "default_sla_days": DEFAULT_SLA_DAYS,
         "teams": {**teams, "webhook_configured": bool(teams.get("webhook_url_encrypted"))},
         "teams_crypto_ready": _settings.teams_encryption_key_path is not None,
+        "mail_domains": parse_domains(_settings.smtp_allowed_recipient_domains),
+        "digest_preview": _digest_preview(db),
+        "digest_hours": _settings.daily_jobs_interval_hours,
     }
 
 
@@ -151,6 +165,16 @@ def update_notifications(
     _csrf: None = Depends(require_csrf),
 ):
     recipient_list = [r.strip() for r in recipients.replace("\n", ",").split(",") if r.strip()]
+    domains = parse_domains(_settings.smtp_allowed_recipient_domains)
+    if domains:
+        rejected = split_recipients(recipient_list, domains)[1]
+        if rejected:
+            return render_page(
+                request, "settings.html",
+                {**_settings_context(db), "error": "İzinli alan adı dışında ya da geçersiz alıcı: "
+                 f"{', '.join(rejected[:5])}. İzinli: {', '.join(domains)}"},
+                user=user, status_code=400,
+            )
     value = {"email_enabled": email_enabled, "recipients": recipient_list}
     set_setting(db, NOTIFICATIONS_KEY, value, updated_by_user_id=user.id)
     record_audit(db, user, "settings_notifications_updated", "settings", NOTIFICATIONS_KEY, {"email_enabled": email_enabled, "recipient_count": len(recipient_list)})
@@ -194,6 +218,8 @@ def update_teams(
     event_critical_sca: bool = Form(False),
     event_new_secret: bool = Form(False),
     event_daily_digest: bool = Form(False),
+    event_critical_infra: bool = Form(False),
+    event_host_key: bool = Form(False),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
@@ -216,6 +242,8 @@ def update_teams(
         "critical_sca_finding": event_critical_sca,
         "new_secret_finding": event_new_secret,
         "daily_digest": event_daily_digest,
+        "critical_infra_finding": event_critical_infra,
+        "host_key_mismatch": event_host_key,
     }
     value = {"enabled": enabled, "webhook_url_encrypted": webhook_url_encrypted, "events": events}
     set_setting(db, TEAMS_KEY, value, updated_by_user_id=user.id)

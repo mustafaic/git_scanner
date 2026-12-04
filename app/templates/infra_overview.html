@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_macros.html" import infra_nav %}
+{% block title %}Altyapı Güvenliği{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>Altyapı Güvenliği</h2>
+  <div class="page-actions">
+    <a class="btn" href="/infra/all-findings/export.csv" title="Repo, imaj ve sunucu açık bulguları tek dosyada">Tüm bulgular (CSV)</a>
+    <a class="btn" href="/infra/all-findings/export.json">Tüm bulgular (JSON)</a>
+  </div>
+</div>
+{{ infra_nav("/infra") }}
+
+{% if not cov.enabled_seen and not status_counts %}
+<div class="card">
+  <p>İmaj taraması henüz çalışmadı. Özellik varsayılan olarak <strong>kapalıdır</strong>: <code>IMAGE_SCAN_ENABLED=true</code> ayarlanıp registry izinli listesi (<code>IMAGE_REGISTRY_ALLOWLIST</code>) yapılandırılınca Dockerfile/compose referansları toplanır. Ayrıntı: RUNBOOK.</p>
+</div>
+{% endif %}
+
+<div class="stat-grid">
+  <div class="stat stat-primary"><div class="n">{{ open_total }}</div><div class="l">Açık imaj bulgusu</div></div>
+  <div class="stat"><div class="n">{{ open_default }}</div><div class="l">Varsayılan görünümde (CVSS ≥ 7, KEV veya skorsuz)</div></div>
+  <div class="stat {% if kev %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ kev }}</div><div class="l">KEV</div></div>
+  <div class="stat"><div class="n">{{ patchable }}</div><div class="l">Yeniden build ile kapanabilir (yama mevcut)</div></div>
+  <div class="stat"><div class="n">{{ cov.image_count }}</div><div class="l">Kullanımdaki imaj (digest)</div></div>
+</div>
+
+<div class="card">
+  <h3>Tarama sağlığı</h3>
+  <table>
+    <tbody>
+      <tr><td>Son imaj taraması</td><td>{% if cov.scan_age_hours is none %}hiç çalışmadı{% else %}{{ cov.scan_age_hours }} saat önce{% if cov.scan_overdue %} <span class="badge badge-OPEN">GECİKMİŞ</span>{% endif %}{% endif %}</td></tr>
+      <tr><td>Trivy DB yayın yaşı</td><td>{% if cov.trivy_db_age_hours is none %}bilinmiyor{% else %}{{ cov.trivy_db_age_hours }} saat{% endif %}</td></tr>
+      <tr><td>Trivy DB son senkron</td><td>{% if cov.trivy_db_sync_age_hours is none %}hiç{% else %}{{ cov.trivy_db_sync_age_hours }} saat önce{% endif %}</td></tr>
+      <tr><td>Grype DB yayın yaşı (ikinci motor)</td><td>{% if cov.grype_db_age_hours is none %}bilinmiyor{% else %}{{ cov.grype_db_age_hours }} saat{% endif %}</td></tr>
+      <tr><td>İmaj durumları</td><td>{% for s, n in status_counts.items() %}{{ s }}: {{ n }}{% if not loop.last %}, {% endif %}{% else %}-{% endfor %}</td></tr>
+    </tbody>
+  </table>
+  <p class="hint">Trivy DB 72 saatten, Grype DB 120 saatten eskiyse ya da bir motor çalışamazsa hiçbir bulgu kapanmaz (yalnızca yeni bulgular eklenir).</p>
+</div>
+
+<div class="card" id="host-health">
+  <h3>Sunucular</h3>
+  <ul class="hint">
+    <li>Kayıtlı sunucu: <strong>{{ hcov.hosts | length }}</strong> · son başarılı tarama hiç olmayan: <strong>{{ hcov.never | length }}</strong> · taraması gecikmiş (3× sıklık): <strong>{{ hcov.stale | length }}</strong></li>
+    <li>EOL işletim sistemi: <strong>{{ hcov.eol | length }}</strong> · desteklenmeyen OS (NOT_ASSESSED): <strong>{{ hcov.unsupported | length }}</strong> · toplama hatası: <strong>{{ hcov.collect_failed | length }}</strong>{% if hcov.key_mismatch %} · <span class="badge badge-OPEN">HOST ANAHTARI UYUŞMUYOR: {{ hcov.key_mismatch | length }}</span>{% endif %}</li>
+    <li>Executor son çalışma: {% if hcov.executor_age_hours is none %}hiç{% else %}{{ hcov.executor_age_hours }} saat önce{% endif %}</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>Dikkat gerektiren kapsam boşlukları</h3>
+  <ul class="hint">
+    <li>Çözülemeyen referans (UNRESOLVED_REF): <strong>{{ cov.unresolved | length }}</strong></li>
+    <li>Registry'den çözülemeyen/erişilemeyen referans: <strong>{{ cov.unreachable | length }}</strong></li>
+    <li>Değerlendirilemeyen imaj (NOT_ASSESSED): <strong>{{ cov.not_assessed | length }}</strong></li>
+    <li>Değerlendirilemeyen çalışan container (NOT_ASSESSED): <strong>{{ cov.containers_not_assessed | length }}</strong> / {{ cov.containers_total }}</li>
+    <li>Ömrünü tamamlamış (EOL) tabanlı imaj: <strong>{{ cov.eosl | length }}</strong> — sonuçlar bu imajlar için eksik olabilir</li>
+    <li>Taranması gecikmiş imaj: <strong>{{ cov.stale | length }}</strong></li>
+  </ul>
+  <p class="hint">Listeler <a href="/coverage#image-coverage">Coverage</a> sayfasında.</p>
+</div>
+{% endblock %}

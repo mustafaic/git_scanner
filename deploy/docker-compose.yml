@@ -1,9 +1,8 @@
-# Asama 2 iskeleti (+ Asama 1 servisleri). Tam mimari (proxy, egress-proxy,
-# backup, webhook-receiver) Asama 3/5'te eklenecek (master_prompt.md 3.4, 7).
-# Bilinen, belgelenmis sinirlama: orchestrator burada DOGRUDAN internete
-# cikar (egress-proxy henuz yok, bu Asama 3+ kapsami); GitHub App kimligi
-# konfigure edilmezse discovery/sync devre disi kalir ve servis sadece
-# iskelet/healthcheck modunda calisir.
+# Asama 2 iskeleti (+ Asama 1 servisleri). Bu dosyada orchestrator DOGRUDAN
+# internete cikar; cikisi allowlist'li proxy'ye zorlamak icin
+# docker-compose.egress.yml katmanini ekleyin (docs/RUNBOOK.md 14).
+# GitHub App kimligi konfigure edilmezse discovery/sync devre disi kalir ve
+# servis sadece iskelet/healthcheck modunda calisir.
 #
 # worker <-> orchestrator ILETISIMI DOSYA TABANLI (paylasilan `staging`
 # volume'u uzerinden, master_prompt.md 3.4) -- aralarinda hicbir ag baglantisi
@@ -25,15 +24,18 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    networks: [backend]
+    networks: [backend, executor-db]
 
   migrate:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
-    command: ["alembic", "upgrade", "head"]
+    # Sema + executor'in kisitli DB rolu (parola dosyasi yoksa rol NOLOGIN kalir).
+    command: ["sh", "-c", "alembic upgrade head && python tools/provision_db_roles.py"]
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres:5432/${POSTGRES_DB:-scanner}
+    volumes:
+      - ./executor-secrets/db:/run/executor-db:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -48,6 +50,7 @@ services:
   # testleri `DATABASE_URL`'i BU servise isaret edecek sekilde CALISTIRILMALI,
   # asla varsayilan (canli) DATABASE_URL ile degil.
   postgres-test:
+    profiles: ["test"]
     image: postgres:16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-scanner}
@@ -63,6 +66,7 @@ services:
     networks: [backend]
 
   migrate-test:
+    profiles: ["test"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
@@ -79,6 +83,7 @@ services:
   #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env \
   #     run --rm test-runner pytest tests/ -q
   test-runner:
+    profiles: ["test"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
@@ -117,7 +122,50 @@ services:
       DB_CACHE_DIR: /dbs
       GIT_MIRRORS_DIR: /mirrors
       DAILY_JOBS_INTERVAL_HOURS: ${DAILY_JOBS_INTERVAL_HOURS:-24}
+      MIRROR_SYNC_INTERVAL_HOURS: ${MIRROR_SYNC_INTERVAL_HOURS:-24}
+      HAT_B_INTERVAL_HOURS: ${HAT_B_INTERVAL_HOURS:-6}
+      CANARY_INTERVAL_HOURS: ${CANARY_INTERVAL_HOURS:-24}
+      EXTRA_REFS_BRANCH_PATTERNS: ${EXTRA_REFS_BRANCH_PATTERNS:-}
+      EXTRA_REFS_LAST_TAGS: ${EXTRA_REFS_LAST_TAGS:-0}
+      EXTRA_REFS_MAX_PER_REPO: ${EXTRA_REFS_MAX_PER_REPO:-10}
+      EXTRA_REFS_CHECK_INTERVAL_MINUTES: ${EXTRA_REFS_CHECK_INTERVAL_MINUTES:-60}
       ADVISORY_MAX_AGE_SECONDS: ${ADVISORY_MAX_AGE_SECONDS:-172800}
+      # V3-2 imaj CVE taramasi (VARSAYILAN KAPALI). Bkz. docs/RUNBOOK.md 12.
+      IMAGE_SCAN_ENABLED: ${IMAGE_SCAN_ENABLED:-false}
+      # A2: sunucularda CALISAN imajlar da cekilip taransin (VARSAYILAN KAPALI).
+      HOST_IMAGE_SCAN_ENABLED: ${HOST_IMAGE_SCAN_ENABLED:-false}
+      # BOS = hicbir registry'ye baglanilmaz. Kurum ici registry alan adini ops yazar.
+      IMAGE_REGISTRY_ALLOWLIST: ${IMAGE_REGISTRY_ALLOWLIST:-}
+      IMAGE_REGISTRY_DOCKER_CONFIG_DIR: ${IMAGE_REGISTRY_DOCKER_CONFIG_DIR:-}
+      IMAGE_PLATFORM: ${IMAGE_PLATFORM:-linux/amd64}
+      IMAGE_MAX_COMPRESSED_BYTES: ${IMAGE_MAX_COMPRESSED_BYTES:-1610612736}
+      IMAGE_MAX_LAYERS: ${IMAGE_MAX_LAYERS:-120}
+      IMAGE_MIN_FREE_BYTES: ${IMAGE_MIN_FREE_BYTES:-3221225472}
+      IMAGE_CYCLE_INTERVAL_HOURS: ${IMAGE_CYCLE_INTERVAL_HOURS:-6}
+      IMAGE_RESOLVE_INTERVAL_HOURS: ${IMAGE_RESOLVE_INTERVAL_HOURS:-24}
+      IMAGE_MAX_PULLS_PER_CYCLE: ${IMAGE_MAX_PULLS_PER_CYCLE:-5}
+      TRIVY_DB_REPOSITORY: ${TRIVY_DB_REPOSITORY:-}
+      # A3 (K4): OS paketlerinde ikinci motor. DB ~3.5 GB (2 surum); dis alan adi grype.anchore.io.
+      GRYPE_ENABLED: ${GRYPE_ENABLED:-true}
+      GRYPE_DB_UPDATE_URL: ${GRYPE_DB_UPDATE_URL:-}
+      GRYPE_DB_MAX_AGE_SECONDS: ${GRYPE_DB_MAX_AGE_SECONDS:-432000}
+      # RHEL KAPISI: gercek RHEL lab dogrulamasi onaylanmadan true YAPMAYIN.
+      RHEL_VALIDATED: ${RHEL_VALIDATED:-false}
+      TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
+      TRIVY_DB_MAX_AGE_SECONDS: ${TRIVY_DB_MAX_AGE_SECONDS:-259200}
+      # V3-3 sunucu OS CVE taramasi (VARSAYILAN KAPALI). Bkz. docs/RUNBOOK.md 13.
+      HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
+      # A1: kuru envanter (VARSAYILAN true): yalniz envanter; eslestirme/bulgu/imaj cekimi yok.
+      HOST_DRY_INVENTORY: ${HOST_DRY_INVENTORY:-true}
+      HOST_MIN_COLLECT_INTERVAL_HOURS: ${HOST_MIN_COLLECT_INTERVAL_HOURS:-24}
+      HOST_JITTER_SECONDS: ${HOST_JITTER_SECONDS:-900}
+      HOST_PACKAGE_MIN_RATIO: ${HOST_PACKAGE_MIN_RATIO:-0.5}
+      HOST_PACKAGE_MAX_RATIO: ${HOST_PACKAGE_MAX_RATIO:-2.0}
+      HOST_IMAGE_CHECKS_PER_CYCLE: ${HOST_IMAGE_CHECKS_PER_CYCLE:-100}
+      EXECUTOR_SSH_TIMEOUT_SECONDS: ${EXECUTOR_SSH_TIMEOUT_SECONDS:-90}
+      HOST_CYCLE_INTERVAL_MINUTES: ${HOST_CYCLE_INTERVAL_MINUTES:-2}
+      HOST_MATCH_INTERVAL_HOURS: ${HOST_MATCH_INTERVAL_HOURS:-6}
+      HOST_SBOM_KEEP_SCANS: ${HOST_SBOM_KEEP_SCANS:-3}
       # Teams webhook bildirimleri (docs/THREAT_MODEL.md 9): URL'nin kendisi
       # admin panelden (DB, sifreli) girilir -- burada SADECE sifreleme
       # anahtarinin dosya yolu (bkz. deploy/secrets/README.md).
@@ -128,11 +176,26 @@ services:
       # kullanir (bkz. deploy/secrets/README.md "repo_token_encryption_key").
       REPO_TOKEN_ENCRYPTION_KEY_PATH: ${REPO_TOKEN_ENCRYPTION_KEY_PATH:-/run/secrets/repo_token_encryption_key}
       PANEL_BASE_URL: ${PANEL_BASE_URL:-}
+      # Kurum ici e-posta (VARSAYILAN KAPALI: host/gonderen/izinli alan adi bos). Bkz. docs/RUNBOOK.md 17.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      SMTP_IMPLICIT_TLS: ${SMTP_IMPLICIT_TLS:-false}
+      SMTP_CA_FILE: ${SMTP_CA_FILE:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      # Parola .env'e YAZILMAZ: deploy/secrets/smtp_password dosyasi, yol /run/secrets/smtp_password.
+      SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
+      SMTP_ALLOWED_RECIPIENT_DOMAINS: ${SMTP_ALLOWED_RECIPIENT_DOMAINS:-}
     volumes:
       - ./secrets:/run/secrets:ro
       - staging:/staging
       - osv_db_cache:/dbs
       - git_mirrors:/mirrors
+      # V3-2: imaj icerigi YALNIZ gecici (envanterden sonra silinir); Trivy DB mirror'i buraya iner.
+      - image_store:/images
+      - trivy_db:/trivy_db
+      - grype_db:/grype_db
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -154,14 +217,72 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs:
-      - /tmp
+      # V3-2: Trivy imaj katmanlarini buraya acar; 2 GB sinir = imaj bombasina karsi ikinci savunma.
+      - /tmp:size=2g
     volumes:
       - staging:/staging
       - osv_db_cache:/dbs:ro
       - git_mirrors:/mirrors:ro
+      - image_store:/images:ro
+      - trivy_db:/trivy_db:ro
+      - grype_db:/grype_db:ro
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
+
+  # executor (V3-3 + A1): SSH ozel anahtarlarinin yasadigi TEK servis. Ciktiyi yorumlamaz.
+  # Ag: YALNIZ internetsiz iki ag -- `executor-db` (Postgres, kisitli `secscan_executor` rolu) ve
+  # `executor-gate` (ssh-gate). Disari tek yol ssh-gate'in izinli IP/port listesidir. Ek olarak kurum
+  # guvenlik duvarinda da kisitlayin (docs/RUNBOOK.md 13). Anahtarlar salt-okunur mount, rootfs salt-okunur.
+  executor:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.executor
+    environment:
+      SERVICE_NAME: executor
+      DATABASE_URL: postgresql+psycopg://secscan_executor@postgres:5432/${POSTGRES_DB:-scanner}
+      EXECUTOR_DB_PASSWORD_FILE: /run/executor-db/password
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
+      EXECUTOR_KEY_DIR: /run/ssh-keys
+      EXECUTOR_SSH_PROXY: ssh-gate:3128
+      EXECUTOR_MAX_CONCURRENCY: ${EXECUTOR_MAX_CONCURRENCY:-2}
+      EXECUTOR_POLL_SECONDS: ${EXECUTOR_POLL_SECONDS:-15}
+      EXECUTOR_SSH_TIMEOUT_SECONDS: ${EXECUTOR_SSH_TIMEOUT_SECONDS:-90}
+      EXECUTOR_MAX_OUTPUT_BYTES: ${EXECUTOR_MAX_OUTPUT_BYTES:-9437184}
+    volumes:
+      - ./executor-secrets/ssh-keys:/run/ssh-keys:ro
+      - ./executor-secrets/db:/run/executor-db:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      ssh-gate:
+        condition: service_started
+    restart: unless-stopped
+    networks: [executor-db, executor-gate]
+
+  # ssh-gate: yalniz izinli hedef IP/CIDR + porta CONNECT (deploy/proxy/ssh-gate.conf). Varsayilan
+  # liste BOS = her sey reddedilir. Ops: SSH_GATE_ALLOW_DIR=<targets.txt + ports.txt dizini>.
+  ssh-gate:
+    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    entrypoint: ["squid"]
+    command: ["-N", "-f", "/etc/squid/gate.conf"]
+    user: "13:13"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - ./proxy/ssh-gate.conf:/etc/squid/gate.conf:ro
+      - ${SSH_GATE_ALLOW_DIR:-./proxy/ssh-gate-allow}:/etc/squid/gate:ro
+    restart: unless-stopped
+    networks: [executor-gate, ssh-egress]
 
   app:
     build:
@@ -184,6 +305,30 @@ services:
       # bkz. orchestrator servisindeki ayni degiskenin yorumu -- app burada
       # SIFRELER (form submit), orchestrator cozup kullanir.
       REPO_TOKEN_ENCRYPTION_KEY_PATH: ${REPO_TOKEN_ENCRYPTION_KEY_PATH:-/run/secrets/repo_token_encryption_key}
+      # Ayarlar sayfasi alicilari bu alan adlarina gore denetler (SMTP kimligi app'e VERILMEZ).
+      SMTP_ALLOWED_RECIPIENT_DOMAINS: ${SMTP_ALLOWED_RECIPIENT_DOMAINS:-}
+      # Sunucu sayfalari: mod rozeti ve gunluk toplama limiti mesaji (orchestrator ile AYNI degerler).
+      HOST_SCAN_ENABLED: ${HOST_SCAN_ENABLED:-false}
+      HOST_DRY_INVENTORY: ${HOST_DRY_INVENTORY:-true}
+      HOST_IMAGE_SCAN_ENABLED: ${HOST_IMAGE_SCAN_ENABLED:-false}
+      RHEL_VALIDATED: ${RHEL_VALIDATED:-false}
+      GRYPE_ENABLED: ${GRYPE_ENABLED:-true}
+      HOST_MIN_COLLECT_INTERVAL_HOURS: ${HOST_MIN_COLLECT_INTERVAL_HOURS:-24}
+      # "Sistem sagligi" sayfasi: orchestrator ile AYNI periyot ve yas sinirlari.
+      IMAGE_SCAN_ENABLED: ${IMAGE_SCAN_ENABLED:-false}
+      MIRROR_SYNC_INTERVAL_HOURS: ${MIRROR_SYNC_INTERVAL_HOURS:-24}
+      HAT_B_INTERVAL_HOURS: ${HAT_B_INTERVAL_HOURS:-6}
+      CANARY_INTERVAL_HOURS: ${CANARY_INTERVAL_HOURS:-24}
+      DAILY_JOBS_INTERVAL_HOURS: ${DAILY_JOBS_INTERVAL_HOURS:-24}
+      # Ayarlar > gunluk ozet onizlemesindeki panel linki (orchestrator ile AYNI deger).
+      PANEL_BASE_URL: ${PANEL_BASE_URL:-}
+      TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
+      IMAGE_CYCLE_INTERVAL_HOURS: ${IMAGE_CYCLE_INTERVAL_HOURS:-6}
+      HOST_CYCLE_INTERVAL_MINUTES: ${HOST_CYCLE_INTERVAL_MINUTES:-2}
+      ADVISORY_MAX_AGE_SECONDS: ${ADVISORY_MAX_AGE_SECONDS:-172800}
+      TRIVY_DB_MAX_AGE_SECONDS: ${TRIVY_DB_MAX_AGE_SECONDS:-259200}
+      GRYPE_DB_MAX_AGE_SECONDS: ${GRYPE_DB_MAX_AGE_SECONDS:-432000}
+      HEARTBEAT_STALE_THRESHOLD_SECONDS: ${HEARTBEAT_STALE_THRESHOLD_SECONDS:-1800}
     volumes:
       - ./secrets:/run/secrets:ro
     depends_on:
@@ -209,6 +354,12 @@ services:
       HEARTBEAT_URL: ${HEARTBEAT_URL:-}
       HEARTBEAT_STALE_THRESHOLD_SECONDS: ${HEARTBEAT_STALE_THRESHOLD_SECONDS:-1800}
       WATCHDOG_CHECK_INTERVAL_SECONDS: ${WATCHDOG_CHECK_INTERVAL_SECONDS:-60}
+      MIRROR_SYNC_INTERVAL_HOURS: ${MIRROR_SYNC_INTERVAL_HOURS:-24}
+      HAT_B_INTERVAL_HOURS: ${HAT_B_INTERVAL_HOURS:-6}
+      CANARY_INTERVAL_HOURS: ${CANARY_INTERVAL_HOURS:-24}
+      TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
+      IMAGE_CYCLE_INTERVAL_HOURS: ${IMAGE_CYCLE_INTERVAL_HOURS:-6}
+      HOST_CYCLE_INTERVAL_MINUTES: ${HOST_CYCLE_INTERVAL_MINUTES:-2}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -220,6 +371,7 @@ services:
   # cron/Task Scheduler ile yapilir (bkz. RUNBOOK.md) -- compose icinde
   # otomatik tekrarlanan bir loop YOK (kural 11: basit baslanir).
   backup:
+    profiles: ["tools"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
@@ -238,6 +390,7 @@ services:
   # olmasini HER ZAMAN reddeder (bkz. deploy/docker-compose.yml ustteki
   # 2026-11-08 canli veri kaybi olayi notu, postgres-test servisi).
   restore:
+    profiles: ["tools"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
@@ -257,9 +410,17 @@ volumes:
   staging:
   osv_db_cache:
   git_mirrors:
+  image_store:
+  grype_db:
+  trivy_db:
   staging-test:
   git_mirrors_test:
   backups:
 
 networks:
   backend:
+  executor-db:
+    internal: true
+  executor-gate:
+    internal: true
+  ssh-egress:

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{% if edit_host %}Sunucuyu düzenle{% else %}Sunucu ekle{% endif %}{% endblock %}
+{% block content %}
+<div class="page-header"><h2>{% if edit_host %}{{ edit_host.hostname }}: düzenle{% else %}Sunucu ekle{% endif %}</h2><div class="page-actions"><a class="btn" href="{% if edit_host %}/infra/servers/{{ edit_host.id }}{% else %}/infra/servers{% endif %}">{% if edit_host %}Vazgeç{% else %}Sunucular{% endif %}</a></div></div>
+{% for e in errors %}<div class="flash flash-error">{{ e }}</div>{% endfor %}
+<div class="card">
+  <p class="hint">Önce hedefe toplayıcıyı kurun (deploy/host-collector/INSTALL.md): sudo'suz özel hesap, <code>install.sh</code> ile <code>secscanner</code> hesabı, <code>authorized_keys</code>'te forced command + <code>restrict</code> + <code>from=</code>. SSH ÖZEL anahtarı panelde girilmez: yalnızca executor'daki dosya adı (<code>credential_ref</code>) girilir. Host anahtarı PİNLENİR; farklı bir anahtarla bağlanılmaz.</p>
+  {% if edit_host %}<p class="hint">Bulgu ve tarama geçmişi korunur. Host anahtarını değiştiriyorsanız parmak izini sunucu konsolundan doğrulayıp girmek zorunludur.</p>{% endif %}
+  <form method="post" action="{% if edit_host %}/infra/servers/{{ edit_host.id }}/edit{% else %}/infra/servers{% endif %}" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="hostname">Sunucu adı</label>
+    <input type="text" id="hostname" name="hostname" value="{{ form.get('hostname', '') }}" required maxlength="255">
+    <label for="ip">IP adresi</label>
+    <input type="text" id="ip" name="ip" value="{{ form.get('ip', '') }}" required maxlength="64">
+    <label for="ssh_port">SSH portu</label>
+    <input type="text" id="ssh_port" name="ssh_port" value="{{ form.get('ssh_port', '22') }}" maxlength="5">
+    <label for="ssh_user">SSH kullanıcısı (sudo'suz, root değil)</label>
+    <input type="text" id="ssh_user" name="ssh_user" value="{{ form.get('ssh_user', '') }}" required maxlength="32">
+    <label for="environment">Ortam</label>
+    <select id="environment" name="environment">
+      {% for e in environments %}<option value="{{ e }}" {% if form.get('environment') == e %}selected{% endif %}>{{ e }}</option>{% endfor %}
+    </select>
+    <label for="credential_ref">Anahtar referansı (prod ve nonprod anahtarları AYRIDIR: <code>prod-…</code> / <code>nonprod-…</code>)</label>
+    <input type="text" id="credential_ref" name="credential_ref" value="{{ form.get('credential_ref', '') }}" required maxlength="64">
+    <label for="host_key">Host genel anahtarı (<code>ssh-keyscan -t ed25519 HOST</code> çıktısındaki <code>ssh-ed25519 AAAA…</code>)</label>
+    <input type="text" id="host_key" name="host_key" value="{{ form.get('host_key', '') }}" required>
+    <label for="expected_fingerprint">Beklenen parmak izi (isteğe bağlı ama ÖNERİLİR: sunucu konsolundan <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>; eşleşmezse kayıt reddedilir)</label>
+    <input type="text" id="expected_fingerprint" name="expected_fingerprint" value="{{ form.get('expected_fingerprint', '') }}" placeholder="SHA256:…">
+    <label for="owner">Sahip (ekip/e-posta)</label>
+    <input type="text" id="owner" name="owner" value="{{ form.get('owner', '') }}" maxlength="255">
+    <label for="scan_frequency_hours">Tarama sıklığı (saat, varsayılan 24)</label>
+    <input type="text" id="scan_frequency_hours" name="scan_frequency_hours" value="{{ form.get('scan_frequency_hours', '') }}" maxlength="3">
+    <label for="maintenance_window">Bakım penceresi, UTC (isteğe bağlı; boş = her saat; örn. <code>22:00-04:00</code>)</label>
+    <input type="text" id="maintenance_window" name="maintenance_window" value="{{ form.get('maintenance_window', '') }}" maxlength="11" placeholder="22:00-04:00">
+    <button type="submit" class="btn btn-primary">Kaydet</button>
+  </form>
+</div>
+{% endblock %}

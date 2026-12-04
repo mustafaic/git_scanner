@@ -1,0 +1,2 @@
+# Izinli SSH portlari, satir basina bir port.
+22

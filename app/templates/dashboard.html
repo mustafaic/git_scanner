@@ -1,98 +1,81 @@
 {% extends "base.html" %}
-{% block title %}Bugün{% endblock %}
+{% from "_charts.html" import stat, severity_bar %}
+{% block title %}Özet{% endblock %}
 {% block content %}
-<h2>Bugün</h2>
-<div class="stat-grid animate-in">
-  <div class="stat stat-primary"><div class="n">{{ open_findings }}</div><div class="l">Açık SCA bulgusu</div></div>
-  <div class="stat {% if kev_findings > 0 %}stat-alert{% else %}stat-zero{% endif %}" title="KEV = CISA'nın 'Aktif Olarak Sömürülen Zafiyetler' listesi. CVSS'ten farklı olarak teorik değil, gerçekten saldırganlarca kullanılan CVE'leri gösterir. 0 olması iyi bir işarettir.">
-    <div class="n">{{ kev_findings }}</div><div class="l">KEV (aktif sömürülen) ⓘ</div>
-  </div>
-  <div class="stat {% if needs_review > 0 %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ needs_review }}</div><div class="l">İnceleme gerektiren</div></div>
-  <div class="stat {% if open_secrets > 0 %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ open_secrets }}</div><div class="l">Açık secret bulgusu</div></div>
-  <div class="stat {% if overdue_findings > 0 %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ overdue_findings }}</div><div class="l">SLA'sı geçmiş bulgu (<a href="/findings">listeye git</a>)</div></div>
-  <div class="stat"><div class="n">{{ active_repos }}</div><div class="l">Aktif repo</div></div>
+<div class="page-header">
+  <h2>Özet</h2>
 </div>
 
-{% if open_findings > 0 %}
-<div class="card">
-  <h3>Açık bulguların şiddet dağılımı</h3>
-  <div class="sev-bar">
-    {% if severity_pct.critical %}<span class="seg-critical" style="width:{{ severity_pct.critical }}%"></span>{% endif %}
-    {% if severity_pct.high %}<span class="seg-high" style="width:{{ severity_pct.high }}%"></span>{% endif %}
-    {% if severity_pct.medium %}<span class="seg-medium" style="width:{{ severity_pct.medium }}%"></span>{% endif %}
-    {% if severity_pct.low %}<span class="seg-low" style="width:{{ severity_pct.low }}%"></span>{% endif %}
-    {% if severity_pct.none %}<span class="seg-none" style="width:{{ severity_pct.none }}%"></span>{% endif %}
-  </div>
-  <div class="sev-legend">
-    <span><span class="dot" style="background:var(--sev-critical)"></span>Critical ({{ severity_buckets.critical }})</span>
-    <span><span class="dot" style="background:var(--sev-high)"></span>High ({{ severity_buckets.high }})</span>
-    <span><span class="dot" style="background:var(--sev-medium)"></span>Medium ({{ severity_buckets.medium }})</span>
-    <span><span class="dot" style="background:var(--sev-low)"></span>Low ({{ severity_buckets.low }})</span>
-    {% if severity_buckets.none %}<span><span class="dot" style="background:var(--sev-none)"></span>Skor yok ({{ severity_buckets.none }})</span>{% endif %}
-  </div>
-</div>
+{% if health.canary_failed %}
+<div class="flash flash-error" role="alert" id="canary-alert"><strong>CANARY BAŞARISIZ:</strong> sentetik advisory ile uçtan uca test bulgu üretemedi — hat yeni bulguları kaçırıyor olabilir. <a href="/health">Sistem sağlığı</a></div>
+{% endif %}
+{% if health.problems %}
+<div class="flash flash-error" id="health-banner">Sistem sağlığında <strong>{{ health.problems | length }}</strong> sorun var; sonuçlar eksik ya da bayat olabilir. <a href="/health">Ayrıntılar</a></div>
 {% endif %}
 
-<div class="card">
-  <h3>Bugün yapılacaklar</h3>
-  <form method="get" action="/" class="filter-bar">
-    <label for="owner">Sahip/ekip filtresi</label>
-    <select name="owner" id="owner" class="auto-submit">
-      <option value="" {% if not owner_filter %}selected{% endif %}>Tümü</option>
-      {% for o in all_owners %}
-      <option value="{{ o }}" {% if owner_filter == o %}selected{% endif %}>{{ o }}</option>
-      {% endfor %}
-    </select>
-  </form>
-  <div class="table-wrap">
-  <table>
-    <thead><tr><th class="col-num">#</th><th></th><th>Repo</th><th>Paket</th><th>Zafiyet</th><th>CVSS</th><th>KEV</th><th>Durum</th></tr></thead>
-    <tbody>
-      {% for f in action_findings %}
-      <tr class="row-link" data-href="/findings/{{ f.id }}">
-        <td class="col-num">{{ loop.index }}</td>
-        <td>{% if f.id in new_ids %}<span class="badge badge-OPEN">YENİ</span>{% endif %}</td>
-        <td>{{ action_repo_names.get(f.repo_id, f.repo_id) }}</td>
-        <td><a class="row-link-target" href="/findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
-        <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
-        <td>{{ f.severity_cvss_score | severity_badge }}</td>
-        <td>{% if f.kev %}<span class="badge sev-critical" title="CISA KEV: aktif olarak sömürülüyor">⚠️ KEV</span>{% endif %}</td>
-        <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
-      </tr>
-      {% else %}
-      <tr><td colspan="8">Bugün için aksiyon gereken bir şey yok.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+<section class="card" id="summary-repos" aria-labelledby="summary-repos-title">
+  <div class="page-header">
+    <h3 id="summary-repos-title">Repolar</h3>
+    <div class="page-actions"><a class="btn" href="/findings">Bulgular</a><a class="btn btn-primary" href="/analytics/repos">Repo analizi</a></div>
   </div>
-</div>
+  {% if repos.active or repos.findings.open or repos.secrets %}
+  <div class="stat-grid compact summary">
+    {{ stat(repos.active, "Aktif repo", href="/repositories") }}
+    {{ stat(repos.findings.open, "Açık SCA bulgusu", "primary", href="/findings") }}
+    {{ stat(repos.findings.severity.critical, "Kritik (CVSS ≥ 9)", "alert") }}
+    {{ stat(repos.findings.kev, "KEV (aktif sömürülen)", "alert", title="CISA 'Aktif Olarak Sömürülen Zafiyetler' listesi") }}
+    {{ stat(repos.secrets, "Açık secret bulgusu", "alert", href="/secrets") }}
+    {{ stat(repos.findings.overdue, "SLA'sı geçmiş bulgu", "alert") }}
+    {{ stat(repos.needs_review, "İnceleme gerektiren", "alert") }}
+  </div>
+  {{ severity_bar(repos.findings) }}
+  {% else %}
+  <p class="donut-empty">Henüz taranan repo yok. <a href="/repositories">Repo ekleyin</a>.</p>
+  {% endif %}
+</section>
 
-<div class="card">
-  <h3>Sistem sağlığı (heartbeat)</h3>
-  <table>
-    <thead><tr><th class="col-num">#</th><th>Bileşen</th><th>Son başarıdan geçen süre</th></tr></thead>
-    <tbody>
-      {% for h in heartbeat_rows %}
-      <tr><td class="col-num">{{ loop.index }}</td><td>{{ h.component }}</td><td>{{ h.age_seconds }} sn</td></tr>
-      {% else %}
-      <tr><td colspan="3">Henüz heartbeat kaydı yok.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+<section class="card" id="summary-images" aria-labelledby="summary-images-title">
+  <div class="page-header">
+    <h3 id="summary-images-title">Docker imajları</h3>
+    <div class="page-actions"><a class="btn" href="/infra/findings">Bulgular</a><a class="btn btn-primary" href="/analytics/images">Docker analizi</a></div>
+  </div>
+  {% if images.images or images.containers or images.findings.open %}
+  <div class="stat-grid compact summary">
+    {{ stat(images.images, "Kullanımdaki imaj", href="/infra/images") }}
+    {{ stat(images.containers, "Çalışan container") }}
+    {{ stat(images.not_assessed, "Taranamayan container", "alert", href="/coverage#image-coverage") }}
+    {{ stat(images.findings.open, "Açık imaj bulgusu", "primary", href="/infra/findings") }}
+    {{ stat(images.findings.severity.critical, "Kritik (CVSS ≥ 9)", "alert") }}
+    {{ stat(images.findings.kev, "KEV (aktif sömürülen)", "alert") }}
+    {{ stat(images.findings.patchable, "Yeniden build ile kapanabilir") }}
+    {{ stat(images.eosl, "Ömrü dolmuş (EOL) tabanlı imaj", "alert") }}
+  </div>
+  {{ severity_bar(images.findings) }}
+  {% else %}
+  <p class="donut-empty">Henüz imaj verisi yok. İmaj taraması varsayılan olarak kapalıdır (RUNBOOK §12).</p>
+  {% endif %}
+</section>
 
-<div class="card">
-  <h3>Advisory DB tazeliği</h3>
-  <table>
-    <thead><tr><th class="col-num">#</th><th>Kaynak</th><th>Son başarılı senkrondan geçen süre</th></tr></thead>
-    <tbody>
-      {% for m in mirror_sync_rows %}
-      <tr><td class="col-num">{{ loop.index }}</td><td>{{ m.source }}</td><td>{{ m.age_seconds }} sn</td></tr>
-      {% else %}
-      <tr><td colspan="3">Henüz senkron kaydı yok.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p class="hint">Taze olmayan advisory DB hiçbir bulguyu RESOLVED yapamaz.</p>
-</div>
+<section class="card" id="summary-servers" aria-labelledby="summary-servers-title">
+  <div class="page-header">
+    <h3 id="summary-servers-title">Sunucular</h3>
+    <div class="page-actions"><a class="btn" href="/infra/host-findings">Bulgular</a><a class="btn btn-primary" href="/analytics/servers">Sunucu analizi</a></div>
+  </div>
+  {% if hosts.hosts or hosts.findings.open %}
+  <div class="stat-grid compact summary">
+    {{ stat(hosts.hosts, "Kayıtlı sunucu", href="/infra/servers") }}
+    {{ stat(hosts.collect_failed, "Toplanamayan sunucu", "alert", href="/coverage#host-coverage") }}
+    {{ stat(hosts.never, "Hiç başarılı taranmamış", "alert") }}
+    {{ stat(hosts.eol, "EOL işletim sistemi", "alert") }}
+    {{ stat(hosts.findings.open, "Açık sunucu bulgusu", "primary", href="/infra/host-findings") }}
+    {{ stat(hosts.findings.severity.critical, "Kritik (CVSS ≥ 9)", "alert") }}
+    {{ stat(hosts.findings.kev, "KEV (aktif sömürülen)", "alert") }}
+    {{ stat(hosts.findings.patchable, "Yaması olan") }}
+  </div>
+  {{ severity_bar(hosts.findings) }}
+  {% else %}
+  <p class="donut-empty">Henüz sunucu yok. <a href="/infra/servers">Sunucu ekleyin</a>.</p>
+  {% endif %}
+</section>
+<p class="hint">Sayılar tüm önem derecelerini kapsar. Bulgu olmaması "temiz" demek değildir: taranamayanlar <a href="/coverage">Coverage</a> sayfasındadır.</p>
 {% endblock %}

@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_charts.html" import stat, donut, hbar_card, trend_card, sla_card, analytics_nav %}
+{% from "_macros.html" import engine_badges %}
+{% block title %}Sunucu analizi{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>Sunucu analizi</h2>
+  <div class="page-actions"><a class="btn" href="/infra/servers">Sunucu listesi</a><a class="btn" href="/infra/host-findings">Sunucu bulguları</a></div>
+</div>
+{{ analytics_nav("/analytics/servers") }}
+
+<div class="stat-grid animate-in">
+  {{ stat(data.open, "Açık sunucu bulgusu", "primary", href="/infra/host-findings?show=all") }}
+  {{ stat(data.kev, "KEV (aktif sömürülen)", "alert") }}
+  {{ stat(data.epss_high, "Yüksek istismar olasılığı (EPSS ≥ %10)", "alert") }}
+  {{ stat(data.patchable, "Yaması olan") }}
+  {{ stat(data.overdue, "SLA'sı geçmiş bulgu", "alert") }}
+</div>
+<div class="stat-grid">
+  {{ stat(host_count, "Kayıtlı sunucu") }}
+  {{ stat(collect_failed, "Toplanamayan sunucu", "alert", href="/coverage#host-coverage") }}
+  {{ stat(never, "Hiç başarılı taranmamış", "alert") }}
+  {{ stat(eol, "EOL işletim sistemi", "alert") }}
+</div>
+
+<div class="donut-row">
+  {{ donut(severity_donut, "Önem derecesi dağılımı", "açık bulgu", "Şu an açık sunucu bulgusu yok.") }}
+  {{ donut(fix_donut, "Yama durumu dağılımı", "açık bulgu", "Şu an açık sunucu bulgusu yok.") }}
+  {{ donut(kernel_donut, "Çekirdek ve diğer paketler", "açık bulgu", "Şu an açık sunucu bulgusu yok.") }}
+</div>
+
+{{ trend_card("Son 90 günde açık sunucu bulgusu", trend, "Henüz trend gösterecek kadar veri yok.") }}
+{{ sla_card(sla_rows) }}
+
+<div class="card">
+  <h3>Sunucu bazında durum</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>İşletim sistemi</th><th>Açık</th><th>Critical</th><th>High</th><th>KEV</th><th>Yaması olan</th><th>Son başarılı tarama</th></tr></thead>
+    <tbody>
+      {% for r in host_rows %}
+      <tr class="row-link" data-href="/infra/servers/{{ r.host.id }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="/infra/servers/{{ r.host.id }}">{{ r.host.hostname }}</a> <span class="badge badge-neutral">{{ r.host.environment }}</span>{% if r.host.last_collect_status == "failed" %} <span class="badge badge-danger">toplanamıyor</span>{% endif %}</td>
+        <td>{{ r.host.os_pretty or "-" }}{% if r.eol %} <span class="badge badge-danger">EOL</span>{% endif %}</td>
+        <td>{{ r.open }}</td><td>{{ r.critical }}</td><td>{{ r.high }}</td><td>{{ r.kev }}</td><td>{{ r.patch }}</td>
+        <td>{{ r.host.last_success_scan_at | ts }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9">Henüz sunucu yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="analytics-grid">
+  {{ hbar_card("En riskli sunucular (critical + high)", top_hosts, "Critical/high bulgusu olan sunucu yok.") }}
+  {{ hbar_card("En çok bulgu taşıyan kaynak paketler", packages, "Açık bulgu yok.") }}
+  {{ hbar_card("İşletim sistemi dağılımı", os_dist, "Sunucu yok.") }}
+  {{ hbar_card("Bulguyu bildiren motor", engines, "Açık bulgu yok.", hint="Yalnız tek motorun bildirdiği bulgular elle doğrulanmaya daha açıktır.") }}
+</div>
+
+<div class="card" id="priority">
+  <h3>Öncelikli sunucu bulguları</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Paket</th><th>Zafiyet</th><th>CVSS</th><th>KEV</th><th>Fix</th></tr></thead>
+    <tbody>
+      {% for f in priority %}
+      <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td>{{ host_names.get(f.host_id, f.host_id) }}</td>
+        <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
+        <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+        <td>{{ f.severity_cvss_score | severity_badge }}</td>
+        <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %}</td>
+        <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{{ engine_badges(f) }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">Aksiyon gereken bulgu yok.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

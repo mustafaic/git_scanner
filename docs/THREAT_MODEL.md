@@ -258,3 +258,199 @@ tekilligiyle AYNI risk sinifi, bkz. madde 3).
 | Zehirlenmiş mirror | Düşük (checksum + tazelik kontrolü) |
 | Egress/veri sızdırma | Düşük (bkz. EGRESS_REPORT.md) |
 | Panelden PAT ile repo ekleme | Düşük-Orta (şifreli, tek kullanım alanı orchestrator, ama izin kapsamı sunucu tarafında doğrulanmaz) |
+
+## V3-1 eklemeleri (2026-11-24)
+
+- **Trivy ikilisi worker'da (hibrit Hat A):** sürüm + SHA-256 pinli indirilir
+  (`deploy/Dockerfile.worker`); yalnız envanter için ve **her çağrıda** `--scanners ""`
+  (secret/misconfig/vuln tarayıcısı yok), `--offline-scan --skip-db-update
+  --disable-telemetry`; worker `network_mode: none` olduğundan ağa çıkamaz. Girdi
+  (lockfile) ve Trivy çıktısı güvenilmeyen veridir: purl türleri beyaz liste, ad/sürüm
+  uzunluk sınırı, bilinmeyen kayıtlar atılır (`adapters/trivy.py`, testli).
+- **Canary `db_profile` alanı:** orchestrator→worker protokolüne eklendi; worker yalnız
+  allowlist'teki değeri (`canary`) kabul eder, serbest yol YOK (`../../etc` testi:
+  `test_worker_rejects_unknown_db_profile`). Canary DB'si gerçek OSV DB'sinden ayrı dizindedir.
+- **Kör nokta örnekleri repo içeriğidir (güvenilmeyen metin):** dosya yolları ve bağımlılık
+  satırları Coverage'da Jinja otomatik escape ile gösterilir; `<script>` içeren örnekle
+  entegrasyon testi vardır (`test_coverage_shows_blind_spots_...`).
+- **Manifest kısıtları** (`package.json`/`requirements.txt`) `univers`'e verilmeden önce
+  uzunluk + karakter beyaz listesinden geçer; ayrıştırılamayan kısıt kod çalıştırmaz, yalnız
+  "belirsiz → Needs Review" üretir. Orchestrator OSV `all.zip`'i okur (üye boyutu ≤ 20 MB
+  sınırı; veri kaynağı allowlist'li GCS). Zip-bomb'a karşı toplam açılmış boyut sınırı YOK
+  (kaynak güvenilir/public; V3-2'de imaj arşivleri için ayrıca ele alınacak).
+- **Mirror yazımı atomik ve doğrulanmış:** geçerli zip değilse mevcut DB'nin üzerine yazılmaz
+  (yakalama portalı/HTML yanıtı DB'yi bozmasın).
+## V3-2: Docker imaj taraması (D6, 2026-11-24)
+
+Varlıklar: registry kimlik bilgisi, orchestrator/worker izolasyonu, panel (XSS), disk.
+Genel ilke: **imaj = tamamen güvenilmeyen girdi**; çekme yalnız orchestrator'da, açma/analiz yalnız
+worker'da (ağsız, salt-okunur rootfs, cap_drop ALL, no-new-privileges, non-root).
+
+| # | Tehdit | Savunma | Doğrulama |
+|---|---|---|---|
+| D6-1 | **Registry kimlik bilgisi sızması** | Yalnız pull-only kimlik; yalnız orchestrator'da `DOCKER_CONFIG` dizininden (`./secrets/registry`, salt-okunur); crane ortamı **minimal** (yalnız PATH/HOME/TMPDIR/proxy/SSL_CERT_FILE + DOCKER_CONFIG; DATABASE_URL, GitHub anahtarı geçmez); worker'a ve DB'ye yazılmaz, loglanmaz (hata metni 300 karakter, kimlik içermez). Kimlik config.json'da registry'ye ANAHTARLI → saldırgan alan adına gönderilmez. | `test_crane_env_is_minimal_and_passes_docker_config_only_when_given` |
+| D6-2 | **SSRF / rastgele alan adı** (repo içeriği registry adı belirler: `169.254.169.254/x`, iç ağ) | Allowlist (varsayılan yalnız `docker.io`); listede olmayan için **hiç ağ çağrısı yok**; IP-literal/localhost ancak açıkça yazılırsa. | `test_allowlist_blocks_unknown_registries_without_any_call` |
+| D6-3 | **Argüman enjeksiyonu** (`--insecure`, `;`, `$(..)`) | `normalize_image_reference` katı regex; liste argümanı (shell yok); `--` ayırıcı; `crane`'e daima `registry/repo@digest`. | `test_hostile_reference_never_reaches_crane` |
+| D6-4 | **İmaj bombası / zip-bomb katmanlar** | Çekim ÖNCESİ manifestten toplam sıkıştırılmış boyut (`IMAGE_MAX_COMPRESSED_BYTES`) + katman sayısı limiti → aşarsa ÇEKİLMEZ; çekim sonrası dizin boyutu kontrolü; worker `/tmp` 2 GB; iş zaman aşımı (600 sn); çekim başına `IMAGE_MAX_PULLS_PER_CYCLE`; `IMAGE_MIN_FREE_BYTES`. Sıkıştırılmamış bomba: zaman aşımı + tmpfs sınırı (LIMITATIONS #40). | `test_evaluate_manifest_rejects`, `test_insufficient_disk_defers...` |
+| D6-5 | **tar path traversal / symlink** | Katmanlar orchestrator'da ASLA açılmaz; açma Trivy ile worker'da, ağsız/salt-okunur rootfs'te yapılır; çıktı olarak yalnız envanter (JSON) alınır. Worker'a yalnız doğrulanmış `image_dir` (`^[a-f0-9]{16,64}$`) ve salt-okunur mount verilir. | `test_image_sbom_job_rejects_bad_image_dir...` |
+| D6-6 | **Imaj meta verisi = güvenilmeyen girdi (XSS)** | Paket adı/sürüm/vendor metni ayrıştırmada beyaz liste + uzunluk limiti; saklanan SBOM'dan supplier/lisans/hash/açıklama atılır; arayüz Jinja autoescape; digest URL parametresi katı regex. `ImageConfig` (Env) HİÇ okunmaz/saklanmaz. | `test_untrusted_package_name_is_escaped_everywhere`, `test_parse_ignores_image_config_secrets...` |
+| D6-7 | **Disk kotası / temizlik** | İmaj içeriği envanterden sonra HER durumda silinir (`finally`); 1 saatten eski yetim çekimler her döngüde silinir; Trivy DB yalnız 2 sürüm (aktif + önceki) tutulur; kullanılmayan imaj envanteri 14 gün sonra silinir. E2E sonunda `/images` boş (doğrulandı). | `test_acquire_success_stores_sanitized_inventory_and_deletes_image_content` |
+| D6-8 | **Zehirli/boş çıktıyla yanlış RESOLVED** | Sanity gate: boş sonuç + dolu envanter, OS değişimi/kaybı, bayat DB, exit≠0, ayrıştırma hatası → tarama `partial/failed`, **hiçbir bulgu kapanmaz** (yeni bulgular yine eklenir). Digest kullanılmıyorsa ancak referans toplama başarılıysa `IMAGE_NOT_REFERENCED`. | `test_failed_empty_or_poisoned_output_never_resolves_findings` (11 senaryo) |
+| D6-9 | **Staging çapraz konuşması** (v2'den kalma hata) | `STAGING_LOCK` ile tüm iş turu serileştirildi. | `test_v3_staging_lock.py` |
+| D6-10 | **Egress içeriği** | Trivy DB: `mirror.gcr.io` (yedek `ghcr.io`, `pkg-containers.githubusercontent.com`) — yalnız toplu indirme, şirket verisi yok. Registry: `index.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` (+ ops'un eklediği kurum registry'si) — **çözülen imaj adı registry'ye gider** (LIMITATIONS #37). Telemetri kapalı (`--disable-telemetry`). | docs/EGRESS_REPORT.md (V3-5'te proxy ile yeniden ölçülecek) |
+## V3-3: Sunucu taraması (S7, 2026-11-24)
+
+**Scanner = lateral movement hedefidir.** Executor ele geçirilirse saldırgan, anahtarların erişebildiği hostlara bağlanabilir; bu yüzden
+her hostta yetki **forced command + restrict + sudo'suz hesap** ile "yalnız envanter okuma"ya indirilmiştir.
+
+| # | Tehdit | Savunma | Doğrulama |
+|---|---|---|---|
+| S7-1 | SSH özel anahtarının sızması | Anahtarlar YALNIZ `executor` servisinde (salt-okunur mount, rootfs salt-okunur, cap_drop ALL, non-root UID 10002); worker/orchestrator/app'te ve DB'de YOK (DB'de yalnız `credential_ref` dosya adı). Executor anahtarı 64 MB tmpfs'e 0600 kopyalar, kullanımdan sonra sıfırlar+siler. SSH ortamı minimal (DATABASE_URL vb. geçmez). | `test_collect_success_passes_pinned_known_hosts_and_0600_key_then_wipes` |
+| S7-2 | prod anahtarıyla non-prod (veya tersi) erişim | **Ortam ayrı anahtar:** `credential_ref` adı `prod-`/`nonprod-` ile başlamak ZORUNDA ve host ortamıyla eşleşmeli; panel + executor ikisi de reddeder. | `test_invalid_host_input_is_rejected`, `test_executor_refuses_bad_or_mismatched_records...` |
+| S7-3 | Çalınan anahtarla hostta komut çalıştırma | Hedefte `command=` forced command + `restrict` + `from=SCANNER_IP`; hesap sudo'suz/root değil; toplayıcı root'a ait ve yazılamaz; argüman/`SSH_ORIGINAL_COMMAND` yok sayılır. Executor uzak komut argümanı HİÇ göndermez. | gerçek sshd: `id; cat /etc/shadow` çalışmadı (VERIFIED_FACTS #25) |
+| S7-4 | MITM / host kimliği sahteciliği | Host anahtarı ZORUNLU ve PİNLİ (`StrictHostKeyChecking=yes`, geçici known_hosts, TOFU yok); onboarding'de parmak izi bağımsız kanaldan doğrulanır; uyuşmazlıkta bağlantı kurulmaz, **alarm** (log + Coverage/Overview rozeti) ve otomatik yeniden deneme 24 saatte bir. Parola/klavye-etkileşimli giriş KAPALI. | gerçek sshd: `host_key_mismatch` |
+| S7-5 | Host çıktısı = güvenilmeyen girdi (kötü niyetli/bozuk toplayıcı) | Ayrıştırma anahtar tutan executor'da DEĞİL orchestrator'da; katı şema (başlık/bölümler/`[end]`), boyut (8 MiB) / satır / alan limitleri, beyaz liste regex, kontrol karakteri ve NUL reddi; çok sayıda geçersiz satır = tüm çıktı reddi; arayüzde Jinja autoescape; ham çıktı işlendikten sonra silinir. | `test_poisoned_or_malformed_output_is_rejected` (20 durum), UI XSS testi |
+| S7-6 | Zehirli/eksik çıktıyla yanlış RESOLVED | S6 sanity gate: OS tespit edilemedi / desteklenmeyen OS / paket sayısı 0.5×–2× dışı / OS ailesi değişimi / bayat DB / boş eşleştirme → PARTIAL, **hiçbir bulgu kapanmaz**. | `test_poisoned_collector_output_never_resolves_findings`, `test_package_count_collapse...` |
+| S7-7 | SSH ile kaynak tüketimi / hedefe yük / hesap kilitleme | Eşzamanlılık ≤ 2 (`EXECUTOR_MAX_CONCURRENCY`), bağlantı zaman aşımı 90 sn, tek yeniden deneme; gecici hatada en fazla saatte 1, kalıcı hatada (yetki/host anahtarı) günde 1 deneme. | `test_due_logic_respects_frequency_and_backoff`, `test_cycle_respects_concurrency_limit...` |
+| S7-8 | Kontrolsüz tarama (olay anında) | **Kill-switch** (panel, yalnız admin, audit'li): her döngüde ve her bağlantıdan hemen önce kontrol edilir; bağlantı sırasında açılırsa yeniden deneme yapılmaz. | `test_kill_switch_stops_everything_including_mid_flight` |
+| S7-9 | İzlenebilirlik | Her SSH eylemi (başlangıç + sonuç + süre + bayt) ve her yönetim eylemi (ekle/sil/aç-kapat/kill-switch/şimdi-tara) `audit_log`'a yazılır (`executor` / kullanıcı). | `test_collect_one_success_stores_raw_output_and_audits...` |
+| S7-10 | DB yazma yetkisi olan saldırgan host kaydını değiştirir (ör. IP'yi kendi sunucusuna) | Host anahtarı PİNLİ olduğundan farklı bir sunucuya bağlanılamaz; yine de saldırgan SSH denemesini yönlendirebilir (yalnız SSH, anahtar kimlik doğrulaması özel anahtarı AÇIĞA ÇIKARMAZ). Önlem: kurum güvenlik duvarında executor çıkışını yalnız bilinen host/port'lara kısıtla; DB erişimini sınırla. | LIMITATIONS #51 |
+
+Kalan risk: executor makinesi ele geçirilirse saldırgan, anahtarların erişebildiği hostlarda **yalnız envanter okuyabilir** (shell/yan hareket yok) —
+envanter (paket+sürüm listesi) hassastır; anahtarları ortam başına ayırın, `from=` ile IP'ye bağlayın, düzenli döndürün.
+
+## A0: açık güvenlik boşlukları (2026-12-01, düzeltme A1)
+
+Aşağıdakiler kapanana kadar `HOST_SCAN_ENABLED` ve `IMAGE_SCAN_ENABLED` **kapalı** kalmalı. Ayrıntı ve
+kanıt: [A0_REPORT.md](A0_REPORT.md) §2-3.
+
+| # | Boşluk | Etkilenen iddia |
+|---|---|---|
+| A0-G1 | Paket çöküşü / OS değişimi ikinci taramada sanity gate'i geçer → yanlış RESOLVED | S7-6 tam doğru değil |
+| A0-G2 | NUL içeren host çıktısı executor'da DB hatası → sürekli yeniden SSH | S7-5, S7-7 tam doğru değil |
+| A0-G3 | Executor SSH çıktısını sınırsız belleğe alır (DoS) | S7-5 |
+| A0-G4 | Executor internete çıkabilir; hedef port kısıtı yalnız kurum firewall'ına bırakılmış | S7-10 |
+| A0-G5 | Executor ana DB kullanıcısıyla bağlanır; ele geçirilirse tüm tablolara erişir | S7 genel |
+| A0-G6 | Yerel build imaj adları (compose `build:` + `image:`) Docker Hub'a sorulabilir (veri çıkışı) | D6-10 |
+| A0-G7 | Egress-proxy yok: orchestrator doğrudan internete çıkar | D6-2, D6-10 |
+
+## A1: executor, toplayıcı, kuru envanter (2026-12-01)
+
+A0-G1…G6 kapatıldı; G7 isteğe bağlı katmanla kapanır. Yeni: **G8** — `app`, `orchestrator`, `backup`,
+`restore` servisleri `./secrets`'ı komple mount ettiği için SSH anahtarlarını görebiliyordu (A0'da
+kaçırıldı); anahtarlar `deploy/executor-secrets/`'a taşındı. Eski konumda anahtar tutulduysa yenilenmeli.
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| executor ↔ DB | Ele geçirilmiş executor veri okur/değiştirir, audit sahteler | `secscan_executor`: job okuma, 4 kolon güncelleme, ham sonuç INSERT; audit aktörü/hedefi fonksiyonda job'dan türetilir; payload ≤10 MiB DB kısıtı | `test_executor_role_*`, `test_database_rejects_oversized_raw_payload_even_from_executor` |
+| executor ağı | SSH anahtarıyla veri sızdırma / yanal hareket | İki `internal` ağ; tek çıkış `ssh-gate` (CONNECT, izinli IP+port, varsayılan boş) | E2E: doğrudan çıkış engelli; izinsiz hedef/port 403 |
+| SSH çıktısı | Devasa/ikili/NUL çıktı ile DoS ya da döngü | Akışlı limit + süreç grubu sonlandırma; ham veri `bytea`; host başına hata izolasyonu | `test_oversized_output_is_cut_off_without_buffering_it`, NUL testi |
+| ProxyCommand | Kabuk enjeksiyonu | Proxy adresi katı regex (yalnız ops config); `%h` doğrulanmış IP, `%p` tamsayı | `test_proxy_command_is_added_only_for_a_valid_proxy` |
+| Toplayıcı | Argüman/ortam enjeksiyonu, dosya yazma | Forced command + `restrict` + `from=`; argüman yok sayılır; sabit PATH | E2E: istenen komut çalışmadı, port yönlendirme ve başka IP reddedildi |
+| Wrapper + sudo | Yetki yükseltme (docker = root) | root:root 0755; sudoers tek yol, `""` (argümansız), `env_reset`; `env -i`; yalnız `ps`/`inspect` sabit şablon; ID regex; `secscanner` docker grubunda değil | E2E: argüman, `-E`, başka komut, doğrudan docker, `DOCKER_HOST` enjeksiyonu başarısız; dockerd debug logunda toplayıcıdan yalnız GET/HEAD |
+| Kurulum betiği | `--from`/anahtar ile `authorized_keys` seçenek enjeksiyonu; kurcalanmış dosya | Karakter beyaz listesi, tek satır, anahtar türü, SHA256SUMS, `visudo -c` | Debian/Ubuntu/UBI 7/9'da ret senaryoları + kaldırma sonrası fark yok |
+| Container envanteri | Zehirli ad/ref/JSON → XSS, ayrıştırıcı çökmesi, yanlış "çalışmıyor" | Alan regex'leri, boyut/sayı limiti, autoescape; bozuk kayıt → `partial`; yalnız tam+gate'ten geçen envanter container'ı durdurur | `test_v2_poisoned_*`, `test_only_a_complete_trusted_inventory_marks_containers_stopped`, UI XSS testi |
+| Registry doğrulama | Host, registry adresi belirler → SSRF / iç ad sızıntısı | Allowlist (varsayılan boş), listede değilse ağ çağrısı yok; yalnız manifest, sınırlı sayıda | `test_no_network_call_for_local_or_disallowed_images` |
+| Panel: taban kabulü | Yetkisiz/CSRF ile gate'i aşıp bulgu kapatma | admin + CSRF + yalnız en son gate'li envanter + audit | `test_admin_accepts_only_the_latest_gated_inventory_with_audit` |
+| Rapor aracı | Host metniyle Markdown/HTML enjeksiyonu; şirket verisinin commit'i | Karakter temizleme; dosya `.gitignore`'da; `--anonymize` | `test_inventory_report_counts_images_and_escapes_untrusted_text` |
+| egress-proxy | Orchestrator'dan serbest çıkış | İsteğe bağlı katman: internetsiz ağ + alan adı allowlist'i, IP-literal reddi, yalnız 443 | E2E: gerçek httpx/git/crane/trivy |
+
+Kalan risk: Docker host'u ele geçiren saldırgan için ağ ayrımları geçerli değildir; executor ele
+geçirilirse anahtarların eriştiği hostlarda envanter okunabilir (shell yok); `app`/`orchestrator` ana DB
+kullanıcısıyla çalışır ve `hosts` kaydını/izinli job içeriğini değiştirebilir (pinli host anahtarı ve
+ssh-gate listesi hedefi sınırlar).
+
+## A2: çalışan imaj hattı ve isteğe bağlı imaj arşivi (2026-12-01)
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| Host → imaj çekimi | Ele geçirilmiş host registry/digest dayatır (SSRF, ad sızıntısı, kaynak tüketimi) | Yalnız allowlist'li registry; manifest çalışan imaj kimliğiyle eşleşmeli; boyut/katman limiti; tur başına çekim sınırı; bayrak varsayılan kapalı | `test_unverified_or_local_images_are_never_pulled`, E2E |
+| Kapanış mantığı | Zehirli/eksik envanterle bulguları kapattırma | Yalnız tam + gate'li envanter container durdurur; imaj değişiminde `held_digest`; doğrulama hatasında kimlik korunur; aynı imaj ID'sinde kimlik ağsız kopyalanır | `test_failed_or_untrusted_inventory_never_closes`, `test_old_digest_is_held_*`, E2E |
+| Kalan risk | Ele geçirilmiş host **şemaya uygun** sahte container listesi döndürürse o imajlar kapanır (bütünlük aracı değil) | Paket sayısı gate'i; kapanış olayı ve nedeni kayıtlı, geri gelince REOPENED | LIMITATIONS |
+| Imaj meta verisi (container adı, referans) | XSS | Autoescape; ayrıştırıcı alan regex'leri | `test_pages_separate_exact_and_approximate_sources_*` |
+| Kötü niyetli katmanlar | Traversal/symlink ile worker'dan kaçış | Analiz ağsız, salt-okunur, yetkisiz worker'da; orchestrator açmaz | E2E A2-4 |
+| `secscan-docker-save` (root) | Argüman/girdi enjeksiyonu, keyfi imaj/dosya okuma, yük | Varsayılan kurulmaz; ayrı anahtar + forced command; sudoers argümansız; `env -i`; 72 bayt sınırlı stdin, hex doğrulama; yalnız çalışan imaj; boyut + süre sınırı; `image save` dışında komut yok | E2E A2-6, A2-8 |
+| `executor.image_save` | Disk doldurma, yarım dosya, sahte çıktı | Elle çalışır + global bayrak + kill-switch; akışlı limit; `.part` + atomik taşıma; tar imzası; başlangıç/sonuç audit (rol yalnız iki eylem yazabilir) | `test_fetch_*`, `test_restricted_role_*` |
+| `image_import` volume | Executor ele geçirilirse orchestrator'a dosya sokma (yeni paylaşım) | Yalnız overlay ile var; arşiv açılmaz (extract yok); yol/tür/boyut/tekrar denetimi, imaj ID hash zinciri; yalnız admin onaylı kayıt işlenir; işlenen dosya silinir | `test_hostile_members_are_rejected`, `test_other_invalid_archives` |
+| `import_image_archive` | Yetkisiz onay | Konteyner içi CLI; aktif admin adı, çalışan container, audit. Not: CLI'ye erişen kişi admin adını beyan eder (parola sorulmaz) | `test_approval_is_refused` |
+| Hata sınıflama (düzeltildi) | Digest/port içindeki `404`/`401` rakamları kalıcı hata sayılıp imaj NOT_ASSESSED oluyordu | Durum kodu ayrı sözcük olarak aranır | `test_registry_error_classification` |
+
+## A3: ikinci motor, runtime eşlemesi, RHEL kapısı (2026-12-01)
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| Grype DB indirme | Yeni egress; zehirli/yarım DB ile bulgu bastırma | Yalnız orchestrator, tek alan adı; grype bütünlük kontrolü + `valid`; boyut alt sınırı; sürümlü dizin + atomik yayın; bayat/eksik DB → hiçbir kapanış yok | `test_grype_db_is_published_atomically_*`, E2E A3-1/7 |
+| Grype ikilisi | Tedarik zinciri; çevrimiçi sorgu/telemetri | Sürüm + SHA256 pinli; ağsız worker; güncelleme/harici kaynak/yaş env ile kapalı, minimal ortam (sır geçmez) | `test_grype_runs_fully_offline_*` |
+| Grype çıktısı | Güvenilmeyen metin (paket adı → XSS), boş çıktıyla yanlış kapanış | Beyaz liste alanlar + limit; distro tanınmazsa motor başarısız; autoescape | `test_second_engine_failure_never_closes_anything` |
+| Birleştirme | Farklı zafiyetlerin tek bulguya çökmesi (kayıp) | Vendor danışma paketleri (RHSA/DSA/USN…) kimlik sayılmaz; birden çok ilişkili kimlik eş anlamlı sayılmaz | `test_alias_merges_but_vendor_advisory_bundles_do_not` |
+| Motor kaybı | Motoru kapatarak/bozarak bulgu kapattırma | Kapanış, bulguyu bildiren motorların hepsini ve etkin motorların başarısını ister | `test_disabling_the_second_engine_does_not_close_its_findings` |
+| Runtime eşlemesi | Host, sürüm metniyle SBOM/argüman enjeksiyonu | Sürüm katı semver regex'i; modül adı sabit tablodan; eşlenemeyen NOT_ASSESSED ve eski bulgusu korunur | `test_upstream_version_extraction`, `test_unmappable_runtime_version_*` |
+| RHEL kapısı | Doğrulanmamış sonuçların prod'da güvenilir sanılması | Yalnız ops env (panelden değişmez), varsayılan kapalı, eşleştirme fonksiyonunda da denetlenir | `test_rhel_gate_*` |
+| Migration 0015 | Bulgu/olay kaybı | Birleştirmede olaylar taşınır, `KEY_MERGED` kaydı; yedek şartı | A3-10 |
+
+Kalan risk: Grype DB'sinin içeriği anchore'un yayın zincirine güvenilerek alınır; ele geçirilmiş bir yayın
+yanlış bulgu ekleyebilir veya (yalnız Grype'ın bildirdiği bulguları) kaldırabilir.
+
+## A4: elle durum, bildirim, dışa aktarma (2026-12-01)
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| Durum değiştirme (imaj/sunucu) | Yetkisiz bastırma, CSRF, sahte RESOLVED, izsiz kabul | admin + CSRF; RESOLVED reddedilir; bastırma için gerekçe zorunlu; olay (kim/ne/neden) + audit log; motorlar bastırılmışı değiştirmez | `test_viewer_and_missing_csrf_*`, `test_status_rules`, `test_engines_never_override_*` |
+| E-posta gövdesi | Sunucu/container/paket adıyla başlık ya da satır enjeksiyonu | Kontrol karakterleri temizlenir, uzunluk sınırı, düz metin; konu yalnız sayı içerir | `test_host_key_mismatch_*` |
+| Teams (dış hizmet) | Şirket verisinin dışarı çıkması | Yalnız sayı + panel bağlantısı; olay başına açma anahtarı | `test_teams_message_never_contains_*` |
+| Bildirim güvenilirliği | Gönderim hatasında sessiz kayıp; tekrar seli | Kayıt+gönderim savepoint'te (hata = yeniden dene); (olay öğesi, kanal, alıcı) tekil; konsolide mesaj; döngü hatadan etkilenmez | `test_failed_delivery_*`, `test_new_critical_findings_*` |
+| CSV dışa aktarma | Elektronik tablo formül enjeksiyonu (tüm dışa aktarmalar; repo CSV'leri de dahil) | `= + - @ TAB CR` ile başlayan hücreye tırnak | `test_csv_exports_neutralise_spreadsheet_formulas` |
+| Yeni API uçları | Yetkisiz toplu okuma (sunucu adları, paketler) | Mevcut salt-okunur token (hash'li, iptal/süre); satır limiti; süzgeçler beyaz liste + parametreli | `test_api_serves_infrastructure_findings_to_tokens_only` |
+
+Kalan risk: API token'ları kapsam (scope) ayrımı yapmaz; repo bulgularını okuyabilen token artık imaj ve
+sunucu bulgularını da (sunucu adları dahil) okur.
+
+## A5: denetim ve pilot araçları (2026-12-01)
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| `deploy/egress-audit` (TLS'i açan proxy) | Üretimde çalıştırılırsa tüm trafik ve token'lar açık okunur ve diske yazılır | Ayrı overlay + ayrı compose projesi; sürücü `EGRESS_AUDIT=1` ve **boş veritabanı** ister; sentetik veri; CA volume'u iş bitince silinir. Üretim `.env` sırları bu projeye verilmemelidir | `test_driver_refuses_to_run_outside_the_isolated_audit` |
+| `tools/egress_audit.py` | Sızıntının kaçırılması (yanlış güven) | Düz / URL / base64 / Basic başlık araması; pozitif kontrol (izinli adlar görülmezse denetim KALIR); beklenen hedef görülmezse KALIR; yeni ağ modülü testi düşürür | `test_leaked_name_is_detected_in_every_encoding`, `test_every_outbound_call_site_is_known_to_the_audit` |
+| Denetim raporu / kayıtları | `flows.jsonl` istek başlıklarını içerir | Çıktı dizini `.gitignore`'da; yalnız sentetik kimlik bilgisi kullanılır | |
+| `pilot-check.sh` (root) | Yönetici sunucuda betik çalıştırır; sunucuyu değiştirme riski; argüman enjeksiyonu | Depodan stdin ile çalışır (sunucuda kalıcı değil); yalnız okuma; sayı/kullanıcı adı doğrulaması; tarama kullanıcısı ve sudoers kuralı **değişmez** | `test_pilot_script_is_read_only_and_lf`, `test_pilot_script_runs_from_stdin_and_rejects_bad_input` |
+| Pilot çıktıları | Süreç komut satırları ve günlük satırları hassas olabilir | Yönetici makinesinde kalır; depoya eklenmez; yalnız özet sayılar IMPACT_REPORT'a yazılır | |
+| `tools/accuracy_report.py` | İndirilen büyük XML/JSON'un ayrıştırılması | Yalnız elle, ağsız konteynerde, açık veriyle; ürün hattında kullanılmaz | |
+
+Kalan risk: denetim, kodun **gönderdiği** istekleri gösterir. Ele geçirilmiş bir bağımlılığa karşı ağ
+engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator için vardır.
+
+## Lab pilotu sonrası (2026-12-01)
+
+| Konu | Değişiklik / risk | Doğrulama |
+|---|---|---|
+| Tarama hesabının ev dizini | root'a ait, hesap yazamaz: oturum açılışı hostta dosya bırakmaz; hesap ele geçirilse de ev dizinine kalıcı dosya koyamaz. Yükseltmede eski dosyalar silinir, `.ssh` sembolik bağlantıysa kaldırılır | `test_installer_validates_sudoers_before_changing_the_host_and_supports_sudo_rs`; iki VM'de iz denetimi |
+| `sudo-rs` | Argümansız komut kısıtı `""` ile uygulanıyor (argümanlı çağrı reddedildi) | Ubuntu 26.04 VM |
+| Java arşivlerini atlama | Kapsam boşluğu; imaj sayfalarında yazılı | `test_java_archives_are_skipped_so_one_jar_cannot_fail_the_whole_image_inventory` |
+| **Açık risk:** containerd deposu + genel registry izni | Yerel imaj adı genel registry'ye sızar. Varsayılan (boş izinli liste) güvenli | Lab'da `registry_unverified`; LIMITATIONS 93 |
+
+## Kurum içi e-posta (2026-12-01)
+
+| Tehdit | Savunma | Doğrulama |
+|---|---|---|
+| Araya girme: `smtplib` varsayılanı sertifika doğrulamaz | Her TLS bağlantısında doğrulayan bağlam; kapatma ayarı yok | `test_tls_always_verifies_the_server_certificate`; lab: CA'sız gönderim reddedildi |
+| Parolanın açık gitmesi | TLS yoksa gönderim reddedilir | `test_password_is_never_sent_without_tls` |
+| Verinin dış adrese gitmesi (panelden alıcı ekleme) | Sunucu config'inde alan adı izin listesi; boş = gönderim yok; panel de reddeder | `test_recipients_are_limited_to_configured_domains`, `test_notification_recipients_outside_allowed_domains_are_rejected` |
+| Parolanın sızması | Dosyadan okunur, yalnız orchestrator'da; compose parola değişkeni taşımaz; log maskeleme | `test_compose_wires_smtp_to_orchestrator_without_a_plaintext_password`; lab: loglarda yok |
+| İzinli listedeki sunucunun kendisi | İçerik varlık / paket / CVE adı taşır: yalnız kurum içi SMTP (operatör sorumluluğu) | |
+
+## Özet, analiz, sağlık, envanter arama ve sunucu düzenleme (2026-12-01)
+
+| Yüzey | Risk | Savunma | Doğrulama |
+|---|---|---|---|
+| `/health` (viewer görür) | Servis / sunucu durumu bilgisi | Oturum zorunlu; yalnız ad, durum, hata kodu (sır, yol, IP yok) | `test_health_page_flags_stale_failed_and_disabled_components` |
+| Analiz sayfaları ve grafik verisi | Güvenilmeyen adlarla XSS | Jinja autoescape; SVG'ye yalnız sayı; imleç metni `textContent` | `test_category_analytics_pages_show_their_own_findings_and_escape_names` |
+| Envanter araması | Büyük / bozuk SBOM ile bellek tüketimi, XSS | Açılmış boyut sınırı, sonuç sınırı, tür denetimi, autoescape; sürüm yorumu yok | `test_package_search_lists_installed_hosts_and_images_without_any_finding`, `test_unreadable_inventory_is_reported_not_hidden` |
+| Sunucu düzenleme | Pinli anahtar / IP değiştirerek bağlantıyı yönlendirme | Yalnız admin + CSRF; anahtar değişiminde parmak izi zorunlu; bekleyen işler iptal; eski / yeni değer audit'te | `test_server_edit_keeps_history_and_requires_confirmation_for_a_new_host_key` |
+
+## Günlük özet bildirimi (2026-12-02)
+
+| Yüzey | Risk | Savunma | Doğrulama |
+|---|---|---|---|
+| Günlük özet metni (e-posta + Teams) | Varlık / paket / CVE adı sızması | `core/digest.py` yalnız sayı üretir; ad alanı almaz | `test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open` |
+| `tools/send_daily_digest.py --send` | Alıcı listesini / kanalı aşan gönderim | Panelde açık kanal ve izinli alan adı kuralları aynen geçerli; `force` yalnız dedup anahtarına zaman ekler | `test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced` |
+| "Hâlâ açık: 0" yanlış güvence | Taranmayan alan temiz sanılır | Kapalı kategori yazılmaz; taranamayan varsa uyarı satırı | `test_digest_reports_what_could_not_be_scanned` |

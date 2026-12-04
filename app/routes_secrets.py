@@ -63,7 +63,7 @@ def secret_detail(request: Request, secret_id: int, db: DbSession = Depends(get_
 @router.post("/secrets/{secret_id}/status")
 def update_secret_status(
     secret_id: int,
-    new_status: str = Form(...),
+    new_status: str = Form(""),
     note: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),

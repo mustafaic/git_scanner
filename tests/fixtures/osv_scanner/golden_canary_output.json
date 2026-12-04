@@ -1,0 +1,74 @@
+{
+ "results": [
+  {
+   "source": {
+    "path": "/staging/input/bom.json",
+    "type": "sbom"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "scanner-canary-pkg",
+      "version": "1.0.0",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/scanner-canary-pkg@1.0.0"
+     },
+     "groups": [
+      {
+       "ids": [
+        "CANARY-2026-0001"
+       ],
+       "aliases": [
+        "CANARY-2026-0001"
+       ],
+       "max_severity": "9.8"
+      }
+     ],
+     "vulnerabilities": [
+      {
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "scanner-canary-pkg"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "9.9.9"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ],
+       "details": "Injected daily by the canary job into an isolated offline DB.",
+       "id": "CANARY-2026-0001",
+       "modified": "2026-01-01T00:00:00Z",
+       "published": "2026-01-01T00:00:00Z",
+       "schema_version": "1.6.0",
+       "severity": [
+        {
+         "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+         "type": "CVSS_V3"
+        }
+       ],
+       "summary": "Scanner end-to-end canary (synthetic, never a real vulnerability)"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "experimental_config": {
+  "licenses": {
+   "summary": false,
+   "allowlist": null
+  }
+ }
+}

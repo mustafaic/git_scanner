@@ -79,12 +79,16 @@ class FindingLite:
     ecosystem: str
     canonical_vulnerability_id: str
     aliases: List[str] = field(default_factory=list)
+    # V3-1: 'lockfile' (dogrulanmis/VERIFIED yol) | 'manifest' (lockfile'siz aralik kesisimi,
+    # Needs Review). Dependabot alert'i yalniz manifest bulgusuyla eslesirse AYRI sayilir.
+    origin: str = "lockfile"
 
 
 @dataclass
 class AlertComparisonResult:
     repo_full_name: str
     matched_alert_numbers: List[int] = field(default_factory=list)
+    matched_only_via_manifest_alert_numbers: List[int] = field(default_factory=list)  # V3-1: POSSIBLY_AFFECTED ile yakalanan
     missed_alert_numbers: List[int] = field(default_factory=list)  # RECALL GAP -- kritik metrik
     unsupported_ecosystem_alert_numbers: List[int] = field(default_factory=list)
     extra_findings_without_alert: List[str] = field(default_factory=list)  # bilgi amacli, FP ANLAMINA GELMEZ
@@ -115,12 +119,16 @@ def compare_alerts_to_findings(
 
         alert_ids = alert_vulnerability_ids(alert)
         found = False
+        found_lockfile = False
         for i, (ids, eco) in enumerate(zip(finding_id_sets, finding_ecosystems)):
             if eco == our_ecosystem and ids & alert_ids:
                 found = True
+                found_lockfile = found_lockfile or findings[i].origin == "lockfile"
                 matched_finding_indices.add(i)
         if found:
             result.matched_alert_numbers.append(number)
+            if not found_lockfile:
+                result.matched_only_via_manifest_alert_numbers.append(number)
         else:
             result.missed_alert_numbers.append(number)
 
@@ -129,3 +137,57 @@ def compare_alerts_to_findings(
             result.extra_findings_without_alert.append(f.canonical_vulnerability_id)
 
     return result
+
+
+# --- V3-1: kacirilan alert'lerin ACIKLANMASI ----------------------------------
+
+import re as _re  # noqa: E402
+
+from orchestrator.blind_spots import (  # noqa: E402
+    _UNRECOGNIZED_PATTERNS, _VENDOR_DIR_RE, UNRECOGNIZED_MANIFEST_BASENAMES,
+)
+
+EXPLAIN_UNRECOGNIZED_MANIFEST = "BILINEN_KOR_NOKTA:tanimayan_manifest"
+EXPLAIN_VENDORED = "BILINEN_KOR_NOKTA:vendored"
+EXPLAIN_PNPM_DEV_ONLY = "OLASI_NEDEN:pnpm_yalniz_dev_bagimlilik_envanterde_yok"
+EXPLAIN_UNPINNED = "BILINEN_KOR_NOKTA:requirements_surum_sabit_degil"
+EXPLAIN_GIT_URL = "BILINEN_KOR_NOKTA:git_url_bagimlilik"
+EXPLAIN_UNMATCHED = "OLASI_NEDEN:eslesmeyen_zafiyetli_paket(ad/surum uyusmazligi)"
+EXPLAIN_UNEXPLAINED = "ACIKLANAMADI(gercek recall acigi adayi)"
+
+
+def classify_missed_alert(alert: Dict[str, Any], blind_spots: Dict[str, Any], unmatched_samples: List[str]) -> str:
+    """KACIRILAN bir alert'in bilinen bir kor noktaya/hataya denk gelip gelmedigi.
+    `blind_spots`: repo'nun son extraction `details.blind_spots`. ACIKLANAMAYAN
+    kalemler asil recall acigi adaylaridir -- elle incelenmeli."""
+    dep = alert.get("dependency") or {}
+    manifest_path = dep.get("manifest_path") or ""
+    base = manifest_path.rsplit("/", 1)[-1]
+    name = ((dep.get("package") or {}).get("name") or "").lower()
+    if _VENDOR_DIR_RE.search(manifest_path):
+        return EXPLAIN_VENDORED
+    if base in UNRECOGNIZED_MANIFEST_BASENAMES or any(p.match(base) for p in _UNRECOGNIZED_PATTERNS):
+        return EXPLAIN_UNRECOGNIZED_MANIFEST
+    if base == "requirements.txt" and (blind_spots.get("unpinned_requirement") or {}).get("count"):
+        return EXPLAIN_UNPINNED
+    if any(name and name in s.lower() for s in ((blind_spots.get("git_url_dependency") or {}).get("samples") or [])):
+        return EXPLAIN_GIT_URL
+    if base == "pnpm-lock.yaml":
+        return EXPLAIN_PNPM_DEV_ONLY
+    if any(name and name in s.lower() for s in unmatched_samples):
+        return EXPLAIN_UNMATCHED
+    return EXPLAIN_UNEXPLAINED
+
+
+def missed_alert_id_prefixes(alerts: List[Dict[str, Any]], missed_numbers: List[int]) -> Dict[str, int]:
+    """Kacirilanlarin kimlik oneki dagilimi (CVE'siz/GHSA-only advisory'lerin
+    kacip kacmadigini gormek icin; V3 'CVE- onekine gore filtreleme YOK' kontrolu)."""
+    wanted = set(missed_numbers)
+    counts: Dict[str, int] = {}
+    for a in alerts:
+        if a.get("number") in wanted:
+            ids = alert_vulnerability_ids(a)
+            kinds = {i.split("-")[0] for i in ids} or {"?"}
+            for k in kinds:
+                counts[k] = counts.get(k, 0) + 1
+    return counts

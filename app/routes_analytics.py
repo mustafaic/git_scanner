@@ -1,210 +1,214 @@
-"""Analiz sayfasi: gelistiricilere/yoneticilere "gercekten onemli ne var"
-sorusuna donut/trend/bar grafiklerle ozet cevap. Sadece OKUMA -- yeni bir
-tablo/model gerektirmez, mevcut findings/secret_findings/repositories
-verisinden agregat sorgularla uretilir (dashboard.py ile ayni desen:
-veri DB'den cekilir, agregasyon Python'da yapilir -- bu olcekte SQL'de
-karmasik tarih/yuzde aritmetigi yazmaktan daha basit, kural 11).
+"""Kategori analiz sayfalari: repo (SCA + secret), Docker imaji, sunucu. SALT-OKUNUR (repo sayfasi yalniz
+kullanicinin "son ziyaret" zamanini gunceller).
 
-Grafikler sunucu tarafinda inline SVG olarak render edilir (app/chart_helpers.py
-SADECE sayisal geometri uretir); hicbir kullanici-kontrollu metin (repo/paket/
-kural adi) ham SVG'ye gömülmez, her zaman normal Jinja auto-escape ile ayri
-HTML metin dugumlerinde gosterilir (bkz. docs/THREAT_MODEL.md madde 1)."""
+Grafikler sunucu tarafinda inline SVG olarak render edilir (app/chart_helpers.py YALNIZ sayisal geometri
+uretir); kullanici kontrollu metin (repo/paket/imaj/host adi) ham SVG'ye gomulmez, Jinja auto-escape ile ayri
+metin dugumlerinde gosterilir (docs/THREAT_MODEL.md madde 1). `app` orchestrator modullerini import ETMEZ."""
 
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, or_, select
+from fastapi.responses import RedirectResponse
+from sqlalchemy import func, not_, or_, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
-from app.chart_helpers import bar_percentages, daily_open_counts, donut_segments, trend_polyline_points
+from app.category_stats import (
+    OPEN_STATUSES, bars, donut, engine_split, fix_donut, open_series, priority_findings, severity_donut, sla_rows,
+    top_values, totals, trend_chart,
+)
 from app.deps import get_db, get_repo_names, render_page, require_user
-from core.models import Finding, RepoOwner, SecretFinding, User
+from app.infra_queries import container_assessments, referenced_by_digest, running_by_digest
+from core.config import load_settings
+from core.eol import eol_status
+from core.image_usage import digests_in_use
+from core.models import Finding, Host, HostFinding, Image, ImageFinding, RepoOwner, SecretFinding, User
 from core.settings_store import SLA_DAYS_KEY, get_setting
-from core.sla import compute_due_date, is_overdue, merged_sla_days
+from core.sla import merged_sla_days
 
 router = APIRouter()
+_settings = load_settings()
 
-_OPEN_LIKE = ("OPEN", "IN_PROGRESS", "REOPENED")
-_TREND_WINDOW_DAYS = 90
-_EPSS_HIGH_THRESHOLD = 0.10  # epss_badge ile ayni esik (app/deps.py)
-_TOP_RISKY_REPO_LIMIT = 10
-_TOP_ECOSYSTEM_LIMIT = 8
-_TOP_SECRET_RULE_LIMIT = 8
-
-# Donut dolgulari EVRENSEL severity tokenlarindan gelir (bkz.
-# app/static/css/tokens.css): Low yesil / Medium sari / High turuncu /
-# Critical kirmizi -- temadan bagimsiz, uygulamanin her yerinde ayni.
-# "none" bir seviye degil, "skor yok" durumu: notr gri.
-_SEVERITY_COLORS = {
-    "critical": "var(--sev-critical)", "high": "var(--sev-high)",
-    "medium": "var(--sev-medium)", "low": "var(--sev-low)", "none": "var(--sev-none)",
-}
-_SEVERITY_LABELS = {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low", "none": "Skor yok"}
-
-_FIX_BUCKET_COLORS = {
-    "patch_available": "var(--success-text)", "no_fix_yet": "var(--warning-text)",
-    "unknown": "var(--neutral-text)", "other": "var(--sev-none)",
-}
-_FIX_BUCKET_LABELS = {
-    "patch_available": "Yama mevcut", "no_fix_yet": "Henüz yama yok",
-    "unknown": "Durum bilinmiyor", "other": "Diğer",
-}
-_FIX_STATUS_TO_BUCKET = {
-    "PATCH_AVAILABLE": "patch_available", "NO_FIX_YET": "no_fix_yet", "FIX_UNKNOWN": "unknown",
-    "WONT_FIX": "other", "CONSTRAINT_BLOCKED": "other", "WORKAROUND": "other",
-}
+_TOP = 10
+_PRIORITY_LIMIT = 20
 
 
-def _owner_repo_ids(db: DbSession, owner: str) -> list[int]:
-    return db.execute(select(RepoOwner.repo_id).where(RepoOwner.owner_identifier == owner)).scalars().all()
-
-
-def _donut_chart(buckets: dict[str, int], colors: dict[str, str], labels: dict[str, str]) -> dict:
-    keys = [k for k in colors if buckets.get(k)]
-    values = [buckets[k] for k in keys]
-    segments = donut_segments(values)
-    rows = [
-        {"label": labels[k], "value": v, "pct": seg.pct, "color": colors[k], "dash_array": seg.dash_array, "dash_offset": seg.dash_offset}
-        for k, v, seg in zip(keys, values, segments)
-    ]
-    return {"rows": rows, "total": sum(buckets.values())}
+def _sla_days(db: DbSession) -> dict:
+    return merged_sla_days(get_setting(db, SLA_DAYS_KEY))
 
 
 @router.get("/analytics")
-def analytics(request: Request, owner: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    finding_query = select(Finding).where(Finding.lifecycle_status.in_(_OPEN_LIKE))
-    secret_query = select(SecretFinding).where(SecretFinding.lifecycle_status == "OPEN")
-    owner_repo_ids: list[int] | None = None
+def analytics_index(owner: str = "", user: User = Depends(require_user)):
+    suffix = f"?{urlencode({'owner': owner})}" if owner else ""
+    return RedirectResponse(f"/analytics/repos{suffix}", status_code=303)
+
+
+@router.get("/analytics/repos")
+def repo_analytics(request: Request, owner: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    where: tuple = ()
+    secret_where: tuple = ()
     if owner:
-        owner_repo_ids = _owner_repo_ids(db, owner)
-        finding_query = finding_query.where(Finding.repo_id.in_(owner_repo_ids))
-        secret_query = secret_query.where(SecretFinding.repo_id.in_(owner_repo_ids))
+        repo_ids = db.execute(select(RepoOwner.repo_id).where(RepoOwner.owner_identifier == owner)).scalars().all()
+        where = (Finding.repo_id.in_(repo_ids),)
+        secret_where = (SecretFinding.repo_id.in_(repo_ids),)
+    data = totals(db, Finding, _sla_days(db), *where)
+    open_secrets = db.execute(
+        select(func.count()).select_from(SecretFinding).where(SecretFinding.lifecycle_status == "OPEN", *secret_where)
+    ).scalar_one()
+    needs_review = db.execute(
+        select(func.count()).select_from(Finding).where(
+            Finding.verification_status == "NEEDS_REVIEW", Finding.lifecycle_status.in_(OPEN_STATUSES), *where)
+    ).scalar_one()
+    trend = trend_chart([
+        {"label": "SCA bulguları", "css": "trend-sca", "color": "var(--chart-sca)",
+         "data": open_series(db, Finding, Finding.resolved_at, *where)},
+        {"label": "Secret bulguları", "css": "trend-secret", "color": "var(--chart-secret)",
+         "data": open_series(db, SecretFinding, SecretFinding.rotated_at, *secret_where)},
+    ])
 
-    open_findings = db.execute(finding_query).scalars().all()
-    open_secrets = db.execute(secret_query).scalars().all()
-
-    kev_count = sum(1 for f in open_findings if f.kev)
-    epss_high_count = sum(1 for f in open_findings if f.epss_score is not None and float(f.epss_score) >= _EPSS_HIGH_THRESHOLD)
-
-    # --- Siddet + yama durumu donut'lari (ayni open_findings'i yeniden kullanir) ---
-    severity_buckets = {"critical": 0, "high": 0, "medium": 0, "low": 0, "none": 0}
-    fix_buckets = {"patch_available": 0, "no_fix_yet": 0, "unknown": 0, "other": 0}
-    for f in open_findings:
-        score = float(f.severity_cvss_score) if f.severity_cvss_score is not None else None
-        if score is None:
-            severity_buckets["none"] += 1
-        elif score >= 9.0:
-            severity_buckets["critical"] += 1
-        elif score >= 7.0:
-            severity_buckets["high"] += 1
-        elif score >= 4.0:
-            severity_buckets["medium"] += 1
-        else:
-            severity_buckets["low"] += 1
-        fix_buckets[_FIX_STATUS_TO_BUCKET.get(f.fix_status, "unknown")] += 1
-    severity_donut = _donut_chart(severity_buckets, _SEVERITY_COLORS, _SEVERITY_LABELS)
-    fix_donut = _donut_chart(fix_buckets, _FIX_BUCKET_COLORS, _FIX_BUCKET_LABELS)
-
-    # --- SLA performansi: siddet katmani basina zamaninda/gecikmis sayisi ---
-    sla_days = merged_sla_days(get_setting(db, SLA_DAYS_KEY))
-    sla_on_time = {k: 0 for k in severity_buckets}
-    sla_overdue = {k: 0 for k in severity_buckets}
-    for f in open_findings:
-        score = float(f.severity_cvss_score) if f.severity_cvss_score is not None else None
-        bucket = (
-            "none" if score is None else "critical" if score >= 9.0 else "high" if score >= 7.0
-            else "medium" if score >= 4.0 else "low"
-        )
-        due = compute_due_date(kev=f.kev, cvss_score=score, first_seen_at=f.first_seen_at, sla_days=sla_days)
-        if is_overdue(due):
-            sla_overdue[bucket] += 1
-        else:
-            sla_on_time[bucket] += 1
-    sla_rows = []
-    for key in ("critical", "high", "medium", "low", "none"):
-        total = sla_on_time[key] + sla_overdue[key]
-        if total == 0:
-            continue
-        sla_rows.append({
-            "label": _SEVERITY_LABELS[key], "on_time": sla_on_time[key], "overdue": sla_overdue[key],
-            "on_time_pct": round(sla_on_time[key] * 100 / total, 1), "overdue_pct": round(sla_overdue[key] * 100 / total, 1),
-        })
-
-    # --- 90 gunluk trend (yaklasik -- bkz. chart_helpers.daily_open_counts docstring) ---
-    today = dt.datetime.now(dt.timezone.utc).date()
-    window_start = today - dt.timedelta(days=_TREND_WINDOW_DAYS - 1)
-    sca_hist_query = select(Finding.first_seen_at, Finding.resolved_at)
-    secret_hist_query = select(SecretFinding.first_seen_at, SecretFinding.rotated_at)
-    if owner_repo_ids is not None:
-        sca_hist_query = sca_hist_query.where(Finding.repo_id.in_(owner_repo_ids))
-        secret_hist_query = secret_hist_query.where(SecretFinding.repo_id.in_(owner_repo_ids))
-    sca_hist_rows = [(fs.date(), ra.date() if ra else None) for fs, ra in db.execute(sca_hist_query).all()]
-    secret_hist_rows = [(fs.date(), ra.date() if ra else None) for fs, ra in db.execute(secret_hist_query).all()]
-    sca_series = daily_open_counts(sca_hist_rows, window_start, _TREND_WINDOW_DAYS)
-    secret_series = daily_open_counts(secret_hist_rows, window_start, _TREND_WINDOW_DAYS)
-    trend = {
-        "sca_points": trend_polyline_points(sca_series) if sca_series else "",
-        "secret_points": trend_polyline_points(secret_series) if secret_series else "",
-        "start_label": window_start.isoformat(),
-        "mid_label": (window_start + dt.timedelta(days=_TREND_WINDOW_DAYS // 2)).isoformat(),
-        "end_label": today.isoformat(),
-        "sca_latest": sca_series[-1] if sca_series else 0,
-        "secret_latest": secret_series[-1] if secret_series else 0,
-        "has_data": bool(sca_hist_rows or secret_hist_rows),
-    }
-
-    # --- En riskli repolar (acik critical+high sayisina gore) ---
-    risk_query = (
+    risk = db.execute(
         select(Finding.repo_id, func.count())
-        .where(Finding.lifecycle_status.in_(_OPEN_LIKE), or_(Finding.kev.is_(True), Finding.severity_cvss_score >= 7))
-        .group_by(Finding.repo_id).order_by(func.count().desc()).limit(_TOP_RISKY_REPO_LIMIT)
-    )
-    if owner_repo_ids is not None:
-        risk_query = risk_query.where(Finding.repo_id.in_(owner_repo_ids))
-    risk_rows = db.execute(risk_query).all()
-    risk_repo_names = get_repo_names(db, [r[0] for r in risk_rows])
-    risk_widths = bar_percentages([r[1] for r in risk_rows])
-    top_risky_repos = [
-        {"label": risk_repo_names.get(repo_id, str(repo_id)), "count": count, "width_pct": width}
-        for (repo_id, count), width in zip(risk_rows, risk_widths)
-    ]
+        .where(Finding.lifecycle_status.in_(OPEN_STATUSES), or_(Finding.kev.is_(True), Finding.severity_cvss_score >= 7), *where)
+        .group_by(Finding.repo_id).order_by(func.count().desc()).limit(_TOP)
+    ).all()
+    names = get_repo_names(db, [r[0] for r in risk])
+    top_repos = bars([{"label": names.get(repo_id, str(repo_id)), "count": count} for repo_id, count in risk])
+    rules = db.execute(
+        select(SecretFinding.rule_id, func.count()).where(SecretFinding.lifecycle_status == "OPEN", *secret_where)
+        .group_by(SecretFinding.rule_id).order_by(func.count().desc()).limit(8)
+    ).all()
 
-    # --- Ekosistem dagilimi ---
-    eco_query = (
-        select(Finding.ecosystem, func.count()).where(Finding.lifecycle_status.in_(_OPEN_LIKE))
-        .group_by(Finding.ecosystem).order_by(func.count().desc()).limit(_TOP_ECOSYSTEM_LIMIT)
-    )
-    if owner_repo_ids is not None:
-        eco_query = eco_query.where(Finding.repo_id.in_(owner_repo_ids))
-    eco_rows = db.execute(eco_query).all()
-    eco_widths = bar_percentages([r[1] for r in eco_rows])
-    ecosystem_dist = [{"label": eco, "count": count, "width_pct": width} for (eco, count), width in zip(eco_rows, eco_widths)]
+    # Oncelikli bulgular (eski "Bugun" listesi): sahip filtresi + son ziyaretten beri yeni rozeti.
+    previous_visit = user.last_dashboard_visit_at  # GUNCELLEMEDEN ONCE yakala
+    priority = priority_findings(db, Finding, _PRIORITY_LIMIT, *where)
+    new_ids = {f.id for f in priority if previous_visit is not None and f.first_seen_at > previous_visit}
+    user.last_dashboard_visit_at = dt.datetime.now(dt.timezone.utc)
 
-    # --- Secret kural tipi dagilimi ---
-    rule_query = (
-        select(SecretFinding.rule_id, func.count()).where(SecretFinding.lifecycle_status == "OPEN")
-        .group_by(SecretFinding.rule_id).order_by(func.count().desc()).limit(_TOP_SECRET_RULE_LIMIT)
-    )
-    if owner_repo_ids is not None:
-        rule_query = rule_query.where(SecretFinding.repo_id.in_(owner_repo_ids))
-    rule_rows = db.execute(rule_query).all()
-    rule_widths = bar_percentages([r[1] for r in rule_rows])
-    secret_rule_dist = [{"label": rule, "count": count, "width_pct": width} for (rule, count), width in zip(rule_rows, rule_widths)]
-
-    all_owners = db.execute(select(RepoOwner.owner_identifier).distinct().order_by(RepoOwner.owner_identifier)).scalars().all()
-
+    owners = db.execute(select(RepoOwner.owner_identifier).distinct().order_by(RepoOwner.owner_identifier)).scalars().all()
     return render_page(
-        request, "analytics.html",
-        {
-            "kev_count": kev_count, "epss_high_count": epss_high_count,
-            "open_findings_count": len(open_findings), "open_secrets_count": len(open_secrets),
-            "severity_donut": severity_donut, "fix_donut": fix_donut,
-            "sla_rows": sla_rows, "trend": trend,
-            "top_risky_repos": top_risky_repos, "ecosystem_dist": ecosystem_dist, "secret_rule_dist": secret_rule_dist,
-            "all_owners": all_owners, "owner_filter": owner,
-        },
+        request, "analytics_repos.html",
+        {"data": data, "open_secrets": open_secrets, "needs_review": needs_review,
+         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
+         "top_repos": top_repos, "ecosystems": top_values(db, Finding, Finding.ecosystem, 8, *where),
+         "secret_rules": bars([{"label": rule, "count": count} for rule, count in rules]),
+         "priority": priority, "priority_repo_names": get_repo_names(db, [f.repo_id for f in priority]),
+         "new_ids": new_ids, "all_owners": owners, "owner_filter": owner},
+        user=user,
+    )
+
+
+def _image_labels(db: DbSession, digests: list) -> dict:
+    """digest -> okunur ad (registry deposu ya da repo referansi) + kisa digest."""
+    if not digests:
+        return {}
+    running = running_by_digest(db, digests)
+    refs = referenced_by_digest(db, digests)
+    out = {}
+    for digest in digests:
+        instances = running.get(digest, [])
+        name = next((i.registry_repo or i.image_ref for i, _ in instances if i.registry_repo or i.image_ref), None)
+        if name is None:
+            name = next((r.image_name for r in refs.get(digest, []) if r.image_name), "imaj")
+        out[digest] = f"{name} ({digest[7:19]})"
+    return out
+
+
+@router.get("/analytics/images")
+def image_analytics(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    data = totals(db, ImageFinding, _sla_days(db))
+    in_use = list(digests_in_use(db))
+    images = db.execute(select(Image).where(Image.digest.in_(in_use))).scalars().all() if in_use else []
+    containers = container_assessments(db, _settings.host_image_scan_enabled)
+    not_assessed = [c for c in containers if c["reason"]]
+    trend = trend_chart([{"label": "İmaj bulguları", "css": "trend-sca", "color": "var(--chart-sca)",
+                          "data": open_series(db, ImageFinding, ImageFinding.resolved_at)}])
+    risky = db.execute(
+        select(
+            ImageFinding.image_digest,
+            func.count().filter(or_(ImageFinding.kev.is_(True), ImageFinding.severity_cvss_score >= 7)),
+            func.count(), func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
+            func.count().filter(ImageFinding.kev.is_(True)),
+        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES)).group_by(ImageFinding.image_digest)
+        .order_by(func.count().filter(or_(ImageFinding.kev.is_(True), ImageFinding.severity_cvss_score >= 7)).desc(),
+                  func.count().desc()).limit(_TOP)
+    ).all()
+    running = running_by_digest(db, [r[0] for r in risky])
+    labels = _image_labels(db, [r[0] for r in risky])
+    image_rows = [
+        {"digest": digest, "label": labels.get(digest, digest[:19]), "high": high, "open": total, "patch": patch, "kev": kev,
+         "containers": len(running.get(digest, [])), "hosts": len({h.id for _, h in running.get(digest, [])})}
+        for digest, high, total, patch, kev in risky
+    ]
+    os_counts = Counter(f"{i.os_family or '?'} {i.os_name or ''}".strip() + (" (EOL)" if i.eosl else "") for i in images)
+    reasons = Counter(c["reason"] for c in not_assessed)
+    return render_page(
+        request, "analytics_images.html",
+        {"data": data, "image_count": len(images), "ready": sum(1 for i in images if i.status == "ready"),
+         "eosl": sum(1 for i in images if i.eosl), "containers": len(containers), "not_assessed": len(not_assessed),
+         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
+         "image_rows": image_rows,
+         "packages": top_values(db, ImageFinding, ImageFinding.package_name, _TOP),
+         "os_dist": bars([{"label": k, "count": v} for k, v in os_counts.most_common(_TOP)]),
+         "reasons": bars([{"label": k, "count": v} for k, v in reasons.most_common()]),
+         "engines": engine_split(db, ImageFinding),
+         "priority": priority_findings(db, ImageFinding, _PRIORITY_LIMIT)},
+        user=user,
+    )
+
+
+@router.get("/analytics/servers")
+def server_analytics(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    data = totals(db, HostFinding, _sla_days(db))
+    hosts = db.execute(select(Host).order_by(Host.hostname)).scalars().all()
+    per_host = {
+        row[0]: row[1:] for row in db.execute(
+            select(
+                HostFinding.host_id, func.count(),
+                func.count().filter(HostFinding.severity_cvss_score >= 9.0),
+                func.count().filter(HostFinding.severity_cvss_score >= 7.0, HostFinding.severity_cvss_score < 9.0),
+                func.count().filter(HostFinding.kev.is_(True)),
+                func.count().filter(HostFinding.fix_status == "PATCH_AVAILABLE"),
+            ).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES)).group_by(HostFinding.host_id)
+        ).all()
+    }
+    host_rows = []
+    for h in hosts:
+        total, critical, high, kev, patch = per_host.get(h.id, (0, 0, 0, 0, 0))
+        eol = bool(h.eosl or (h.os_id and eol_status(h.os_id, h.os_version_id)[0] == "eol"))
+        host_rows.append({"host": h, "open": total, "critical": critical, "high": high, "kev": kev, "patch": patch, "eol": eol})
+    host_rows.sort(key=lambda r: (-r["kev"], -r["critical"], -r["high"], -r["open"], r["host"].hostname))
+    top_hosts = bars([
+        {"label": r["host"].hostname, "count": r["critical"] + r["high"], "href": f"/infra/servers/{r['host'].id}"}
+        for r in sorted(host_rows, key=lambda r: -(r["critical"] + r["high"]))[:_TOP] if r["critical"] + r["high"]
+    ])
+    kernel_clause = or_(HostFinding.source_package == "linux", HostFinding.source_package.like("linux-%"))
+    kernel = db.execute(
+        select(func.count().filter(kernel_clause), func.count().filter(not_(func.coalesce(kernel_clause, False))))
+        .select_from(HostFinding).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES))
+    ).one()
+    os_counts = Counter(
+        (f"{h.os_id} {h.os_version_id or ''}".strip() if h.os_id else "bilinmiyor") for h in hosts)
+    trend = trend_chart([{"label": "Sunucu bulguları", "css": "trend-sca", "color": "var(--chart-sca)",
+                          "data": open_series(db, HostFinding, HostFinding.resolved_at)}])
+    priority = priority_findings(db, HostFinding, _PRIORITY_LIMIT)
+    return render_page(
+        request, "analytics_servers.html",
+        {"data": data, "host_count": len(hosts),
+         "collect_failed": sum(1 for h in hosts if h.enabled and h.last_collect_status == "failed"),
+         "never": sum(1 for h in hosts if h.enabled and h.last_success_scan_at is None),
+         "eol": sum(1 for r in host_rows if r["eol"]),
+         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
+         "kernel_donut": donut({"kernel": kernel[0], "other": kernel[1]},
+                               {"kernel": "var(--chart-secret)", "other": "var(--chart-sca)"},
+                               {"kernel": "Çekirdek (linux*) paketleri", "other": "Diğer paketler"}),
+         "top_hosts": top_hosts, "host_rows": host_rows,
+         "packages": top_values(db, HostFinding, HostFinding.source_package, _TOP),
+         "os_dist": bars([{"label": k, "count": v} for k, v in os_counts.most_common(_TOP)]),
+         "engines": engine_split(db, HostFinding),
+         "priority": priority, "host_names": {h.id: h.hostname for h in hosts}},
         user=user,
     )

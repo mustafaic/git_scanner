@@ -17,9 +17,11 @@ Dosya duzeni:
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shutil
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -33,11 +35,34 @@ OUTPUT_DIRNAME = "output"
 
 STDERR_TAIL_MAX_BYTES = 4096
 
+# V3-2 duzeltmesi (V3-0'da gozden kacmisti, v2'den kalma): staging dizini TEK SLOTLUDUR
+# (bkz. dosya basi). Orchestrator'in birden cok thread'i (claim, Hat B, canary, imaj
+# dongusu...) bunu eszamanli kullanirsa biri digerinin job.json/input/output'unu
+# EZER; kotu senaryoda bir thread baskasinin (bos) ciktisini okuyup kendi girdisinin
+# sonucu sanir ve bulgu KAPATABILIRDI. Tum "isi hazirla -> bekle -> sonucu oku -> temizle"
+# sirasi bu kilitle serilestirilir. Varsayim: orchestrator TEK surec (compose'ta tek
+# replika, uvicorn tek worker) -- cok surecli calistirma icin dosya kilidi gerekir
+# (docs/LIMITATIONS.md).
+STAGING_LOCK = threading.RLock()
+
+
+def serialized_staging(fn):
+    """`fn`'i STAGING_LOCK altinda calistirir (isi hazirla + sonucu bekle + temizle bir bütündür)."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with STAGING_LOCK:
+            return fn(*args, **kwargs)
+
+    return wrapper
+
 
 @dataclass
 class WorkerJob:
     job_id: str
-    # 'osv_scan' (Hat B) | 'lockfile_parse' (Hat A) | 'secret_scan' (Asama 3).
+    # 'osv_scan' (Hat B) | 'lockfile_parse' (Hat A) | 'secret_scan' (Asama 3) |
+    # 'trivy_image_sbom' | 'trivy_sbom_match' (V3-2 imaj hatti) | 'trivy_archive_sbom' (A2 arsiv) |
+    # 'grype_sbom_match' (A3 ikinci motor).
     job_kind: str
     # job_kind in ('osv_scan','lockfile_parse') icin: staging/input/ altindaki dosya adi.
     input_filename: str = ""
@@ -49,6 +74,15 @@ class WorkerJob:
     # job_kind == 'secret_scan' icin opsiyonel: "sha1..sha2" (incremental);
     # bos ise TAM tarama (ilk tarama/force-push/ruleset degisimi, 4.4).
     log_opts: Optional[str] = None
+    # job_kind == 'osv_scan' icin opsiyonel: ALLOWLIST'li bir DB profili
+    # ('canary' -> <db_cache>/canary; bkz. orchestrator/canary.py). Serbest
+    # yol DEGIL -- worker yalnizca bilinen degerleri kabul eder.
+    db_profile: Optional[str] = None
+    # V3-2: job_kind == 'trivy_image_sbom' icin IMAGE_STORE_DIR (salt-okunur mount)
+    # altindaki OCI layout dizin adi (yalnizca [a-f0-9]; worker dogrular).
+    image_dir: Optional[str] = None
+    # V3-2: job_kind == 'trivy_sbom_match' icin TRIVY_DB_DIR altindaki surumlu DB dizin adi.
+    db_version: Optional[str] = None
 
 
 def write_job(staging_dir: Path, job: WorkerJob) -> None:
@@ -63,6 +97,9 @@ def write_job(staging_dir: Path, job: WorkerJob) -> None:
                 "lockfile_type": job.lockfile_type,
                 "mirror_subdir": job.mirror_subdir,
                 "log_opts": job.log_opts,
+                "db_profile": job.db_profile,
+                "image_dir": job.image_dir,
+                "db_version": job.db_version,
             }
         ),
         encoding="utf-8",
@@ -78,6 +115,9 @@ def read_job(staging_dir: Path) -> WorkerJob:
         lockfile_type=data.get("lockfile_type"),
         mirror_subdir=data.get("mirror_subdir"),
         log_opts=data.get("log_opts"),
+        db_profile=data.get("db_profile"),
+        image_dir=data.get("image_dir"),
+        db_version=data.get("db_version"),
     )
 
 

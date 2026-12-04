@@ -1,0 +1,114 @@
+"""V3-1 UI entegrasyon testleri: R6 gizlenen sayi + tek tikla acma, Coverage kor nokta/eslesmeyen/tazelik bolumleri.
+Gercek Postgres gerekir (bkz. test_app_panel_postgres.py'deki ayni kurallar)."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL ayarli degil (gercek Postgres gerekir)")
+
+if DATABASE_URL:
+    os.environ.setdefault("SESSION_COOKIE_SECURE", "false")
+    from fastapi.testclient import TestClient
+
+    from app.csrf import CSRF_COOKIE_NAME
+    from app.main import app
+    from core import auth
+    from core.models import AdvisoryMirrorSync, Finding, Repository, ScanRun, User
+
+PASSWORD = "Str0ng!Passw0rd#2026"
+
+
+@pytest.fixture()
+def engine():
+    eng = create_engine(DATABASE_URL, future=True)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean(engine):
+    with engine.begin() as conn:
+        for table in ("finding_events", "finding_sources", "findings", "api_tokens", "audit_log", "sessions", "users",
+                      "repositories", "scan_triggers", "scan_runs", "advisory_mirror_syncs", "repo_owners"):
+            conn.execute(text(f"DELETE FROM {table}"))
+    yield
+
+
+def _login_client(engine):
+    Session = sessionmaker(bind=engine, future=True)
+    with Session() as s:
+        s.add(User(username="viewer1", password_hash=auth.hash_password(PASSWORD), role="viewer", is_active=True))
+        s.commit()
+    client = TestClient(app)
+    client.get("/login")
+    token = client.cookies.get(CSRF_COOKIE_NAME)
+    resp = client.post("/login", data={"username": "viewer1", "password": PASSWORD, "csrf_token": token}, follow_redirects=False)
+    assert resp.status_code in (302, 303), resp.text
+    return client
+
+
+def _finding(repo_id, vuln, score, kev=False):
+    return Finding(repo_id=repo_id, lockfile_path="package-lock.json", ecosystem="npm", package_name=f"p-{vuln}",
+                   version="1", purl=f"pkg:npm/p-{vuln}@1", canonical_vulnerability_id=vuln, verification_status="VERIFIED",
+                   lifecycle_status="OPEN", severity_cvss_score=score, kev=kev)
+
+
+def test_default_findings_view_hides_low_severity_but_shows_count_and_one_click_opens(engine):
+    Session = sessionmaker(bind=engine, future=True)
+    with Session() as s:
+        s.add(Repository(github_repo_id=1, full_name="acme/r", owner="acme", name="r", default_branch="main", visibility="private"))
+        s.add_all([_finding(1, "GHSA-high", 9.1), _finding(1, "GHSA-low1", 3.0), _finding(1, "GHSA-low2", 5.5),
+                   _finding(1, "GHSA-kevlow", 2.0, kev=True), _finding(1, "GHSA-noscore", None)])
+        s.commit()
+    client = _login_client(engine)
+
+    page = client.get("/findings").text
+    assert "GHSA-high" in page and "GHSA-kevlow" in page and "GHSA-noscore" in page
+    assert "GHSA-low1" not in page and "GHSA-low2" not in page
+    assert 'id="hidden-findings-note"' in page and "<strong>2</strong>" in page and "show=all" in page
+
+    page_all = client.get("/findings?show=all").text
+    assert "GHSA-low1" in page_all and "GHSA-low2" in page_all and "hidden-findings-note" not in page_all
+
+
+def test_exports_still_contain_hidden_low_severity_findings(engine):
+    """R6: her sey saklanir -- gorunum politikasi disa aktarimi DARALTMAZ."""
+    Session = sessionmaker(bind=engine, future=True)
+    with Session() as s:
+        s.add(Repository(github_repo_id=1, full_name="acme/r", owner="acme", name="r", default_branch="main", visibility="private"))
+        s.add(_finding(1, "GHSA-lowexport", 1.0))
+        s.commit()
+    client = _login_client(engine)
+    assert "GHSA-lowexport" in client.get("/findings/export.csv").text
+
+
+def test_coverage_shows_blind_spots_unmatched_and_stale_sources(engine):
+    Session = sessionmaker(bind=engine, future=True)
+    with Session() as s:
+        s.add(Repository(github_repo_id=7, full_name="acme/blind", owner="acme", name="blind", default_branch="main", visibility="private"))
+        s.add(ScanRun(run_type="extraction", repo_id=7, status="success", details={
+            "files": [], "blind_spots": {"submodule": {"count": 1, "samples": ["ext/<script>alert(1)</script>"]},
+                                          "vendored": {"count": 3, "samples": ["vendor/a.js"]}}}))
+        s.add(ScanRun(run_type="immediate_match", repo_id=7, status="success", details={
+            "unmatched_vulnerable_packages": 2, "unmatched_sample": ["PyPI:django@2.2.0"]}))
+        s.add(AdvisoryMirrorSync(source="osv-npm", succeeded=True))
+        s.add(AdvisoryMirrorSync(source="osv-PyPI", succeeded=True))
+        s.commit()
+        s.execute(text("UPDATE advisory_mirror_syncs SET synced_at = now() - interval '5 days' WHERE source = 'osv-PyPI'"))
+        s.commit()
+    client = _login_client(engine)
+    page = client.get("/coverage").text
+    assert 'id="blind-spots"' in page and "Git submodule" in page and "vendor/a.js" in page
+    assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page  # repo icerigi ESCAPE edilir
+    assert 'id="unmatched-packages"' in page and "PyPI:django@2.2.0" in page
+    assert 'id="advisory-freshness"' in page and "BAYAT" in page

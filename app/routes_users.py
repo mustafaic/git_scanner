@@ -31,8 +31,8 @@ def list_users(request: Request, db: DbSession = Depends(get_db), user: User = D
 @router.post("/users")
 def create_user(
     request: Request,
-    username: str = Form(...),
-    password: str = Form(...),
+    username: str = Form(""),
+    password: str = Form(""),
     role: str = Form("viewer"),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
@@ -40,6 +40,13 @@ def create_user(
 ):
     if role not in ("admin", "viewer"):
         raise HTTPException(status_code=400, detail="gecersiz rol")
+
+    username = username.strip()
+    if not 1 <= len(username) <= 100:  # kolon siniri
+        users = db.execute(select(User).order_by(User.username)).scalars().all()
+        return render_page(
+            request, "users.html", {"users": users, "error": "Kullanıcı adı zorunlu (en çok 100 karakter)."},
+            user=user, status_code=400)
 
     existing = db.execute(select(User).where(User.username == username)).scalar_one_or_none()
     if existing is not None:
@@ -81,7 +88,7 @@ def toggle_active(
 def reset_password(
     request: Request,
     user_id: int,
-    new_password: str = Form(...),
+    new_password: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),

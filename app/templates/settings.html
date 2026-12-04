@@ -26,6 +26,11 @@
 <div class="card">
   <h3>İç e-posta bildirimleri</h3>
   <p class="hint">Varsayılan KAPALI (master_prompt.md 5: "kanallar admin tarafından açılıp kapatılır, varsayılan kapalı"). SMTP sunucu adresi/kimlik bilgisi sunucu config'inde (env) kalır, burada SADECE açık/kapalı ve alıcı listesi var.</p>
+  {% if mail_domains %}
+  <p class="hint">İzinli alıcı alan adları: <strong>{{ mail_domains | join(", ") }}</strong></p>
+  {% else %}
+  <div class="flash flash-error">Sunucuda SMTP_ALLOWED_RECIPIENT_DOMAINS boş: e-posta gönderilmez. Bkz. RUNBOOK.md §17.</div>
+  {% endif %}
   <form method="post" action="/settings/notifications">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="checkbox-row"><input type="checkbox" name="email_enabled" value="true" {% if notifications.email_enabled %}checked{% endif %}> E-posta bildirimlerini etkinleştir</label>
@@ -34,6 +39,13 @@
     <p><button class="btn btn-primary" type="submit">Bildirim ayarlarını kaydet</button></p>
   </form>
   <p class="hint">Teams webhook entegrasyonu için aşağıdaki "Microsoft Teams bildirimleri" kartına bakın.</p>
+</div>
+
+<div class="card" id="digest-preview">
+  <h3>Günlük özet önizlemesi</h3>
+  <p class="hint">E-posta ve Teams'e günde bir kez aynı sade metin gider: yalnız CVSS 7 ve üzeri açıkların son {{ digest_hours }} saatte kapananları ve hâlâ açık olanları. Repo, paket, CVE ya da sunucu adı içermez. Bugünkü verilerle şöyle görünür:</p>
+  <p><strong>{{ digest_preview.subject }}</strong></p>
+  <pre class="digest-preview">{{ digest_preview.body }}</pre>
 </div>
 
 <div class="card">
@@ -54,6 +66,8 @@
       <label class="checkbox-row"><input type="checkbox" name="event_critical_sca" value="true" {% if teams.events.critical_sca_finding %}checked{% endif %}> Kritik SCA bulgusu (KEV veya CVSS ≥ 9)</label>
       <label class="checkbox-row"><input type="checkbox" name="event_new_secret" value="true" {% if teams.events.new_secret_finding %}checked{% endif %}> Yeni secret bulgusu</label>
       <label class="checkbox-row"><input type="checkbox" name="event_daily_digest" value="true" {% if teams.events.daily_digest %}checked{% endif %}> Günlük özet</label>
+      <label class="checkbox-row"><input type="checkbox" name="event_critical_infra" value="true" {% if teams.events.critical_infra_finding %}checked{% endif %}> Kritik imaj/sunucu bulgusu (KEV veya CVSS ≥ 9)</label>
+      <label class="checkbox-row"><input type="checkbox" name="event_host_key" value="true" {% if teams.events.host_key_mismatch %}checked{% endif %}> Sunucu host anahtarı uyuşmazlığı</label>
     </div>
     <p><button class="btn btn-primary" type="submit">Teams ayarlarını kaydet</button></p>
   </form>
