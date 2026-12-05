@@ -16,7 +16,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
    Kimlik doğrulama tek faktörlüdür (kullanıcı adı + parola). Argon2id
    hash'leme, giriş rate-limit + geçici kilitleme ve oturum güvenliği
    (HttpOnly+SameSite, boşta zaman aşımı) değişmedi.
-3. **Teams webhook entegrasyonu** (`app/routes_settings.py` `/settings/teams`,
+3. **Teams webhook entegrasyonu** (`app/routes_notifications.py` `/settings/teams`,
    `core/notifications.py`) eklendi (2026-11-09, kullanıcı kararı). Webhook
    URL'si admin panelden girilir, Fernet ile şifrelenip DB'de saklanır
    (`TEAMS_ENCRYPTION_KEY_PATH`, bkz. `deploy/secrets/README.md`), sadece

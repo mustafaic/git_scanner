@@ -41,10 +41,20 @@ DEFAULT_HOST_SCHEDULE: dict[str, Any] = {"min_interval_hours": None, "default_wi
 # TUTULMAZ (bkz. core/backup_crypto.py, Teams webhook ile AYNI desen).
 DEFAULT_NETBOX: dict[str, Any] = {"base_url": "", "api_key_encrypted": None}
 DEFAULT_GITHUB: dict[str, Any] = {"api_base_url": ""}
-DEFAULT_SCAN_SCHEDULE: dict[str, Any] = {"image_cycle_interval_hours": None, "advisory_db_sync_interval_hours": None}
+# Yeni alanlar (2026-12-06, "Tarama plani" sayfasi): repo_poll_interval_minutes, hat_b_interval_hours,
+# mirror_sync_interval_hours. Etkin deger cozumlemesi: core/schedule.py.
+DEFAULT_SCAN_SCHEDULE: dict[str, Any] = {
+    "image_cycle_interval_hours": None, "advisory_db_sync_interval_hours": None,
+    "repo_poll_interval_minutes": None, "hat_b_interval_hours": None, "mirror_sync_interval_hours": None,
+}
 DEFAULT_DIGEST_SCHEDULE: dict[str, Any] = {"interval_hours": None, "send_hour_utc": None}
 
-DEFAULT_NOTIFICATIONS: dict[str, Any] = {"email_enabled": False, "recipients": []}
+# events: e-posta kanalinda hangi olaylarin gonderilecegi (Teams'teki olay setiyle ayni). Kayitli
+# deger yoksa/anahtar eksikse olay ACIK sayilir -- 2026-12-06 oncesi davranis korunur.
+NOTIFICATION_EVENTS = (
+    "critical_sca_finding", "new_secret_finding", "daily_digest", "critical_infra_finding", "host_key_mismatch",
+)
+DEFAULT_NOTIFICATIONS: dict[str, Any] = {"email_enabled": False, "recipients": [], "events": {e: True for e in NOTIFICATION_EVENTS}}
 # webhook_url_encrypted: Fernet token (str) ya da None -- DUZ METIN URL
 # BURADA ASLA TUTULMAZ (bkz. core/backup_crypto.py, docs/THREAT_MODEL.md 9).
 DEFAULT_TEAMS: dict[str, Any] = {

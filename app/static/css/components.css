@@ -1194,3 +1194,36 @@ main > h2.section-title {
 .action-warn { color: var(--warning-text); font-weight: 600; }
 .action-wait { color: var(--muted); }
 .action-note { font-size: var(--fs-xs); color: var(--warning-text); }
+
+
+/* ---- Plan sayfalari: Tarama plani + Bildirimler (2026-12-06) ---- */
+.plan-table td { vertical-align: top; }
+.plan-table .plan-group > th {
+  width: auto;
+  padding-top: 0.7rem;
+  padding-bottom: 0.35rem;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.plan-table tbody tr.plan-group:hover { background: var(--surface-2); }
+.plan-job { font-weight: 500; }
+.plan-table .hint { margin-top: 0.15rem; }
+.plan-off .plan-job { color: var(--muted); }
+.plan-yes { color: var(--success-text); font-weight: 600; white-space: nowrap; }
+.plan-sentence { font-size: var(--fs-md, 1rem); font-weight: 500; }
+th.col-center, td.col-center { text-align: center; }
+.input-unit { display: flex; align-items: center; gap: 0.5rem; }
+.input-unit > input { margin: 0; flex: 0 0 7.5rem; width: 7.5rem; }
+.input-unit > span { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+select.input-sm { width: auto; min-width: 11rem; }
+.channel-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.channel-head h3 { margin: 0; }
+.channel-problems { margin: 0; padding-left: 1.1rem; color: var(--warning-text); font-size: var(--fs-sm); }
+fieldset.checkbox-list { border: 0; padding: 0; margin: 0.6rem 0 0.5rem; min-width: 0; }
+fieldset.checkbox-list > legend { padding: 0; margin-bottom: 0.25rem; font-weight: 500; font-size: var(--fs-sm); }
+details.inline-disclosure > summary { cursor: pointer; color: var(--brand); font-size: var(--fs-sm); font-weight: 500; }
+details.inline-disclosure[open] > summary { margin-bottom: var(--space-2, 0.5rem); }
+.settings-moved p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0; }

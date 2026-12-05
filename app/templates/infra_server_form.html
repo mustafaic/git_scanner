@@ -35,8 +35,8 @@
     <input type="text" id="owner" name="owner" value="{{ form.get('owner', '') }}" maxlength="255">
     <label for="scan_frequency_hours">{{ _("Tarama sıklığı (saat, varsayılan 24)") }}</label>
     <input type="text" id="scan_frequency_hours" name="scan_frequency_hours" value="{{ form.get('scan_frequency_hours', '') }}" maxlength="3">
-    <label for="maintenance_window">{{ _("Bakım penceresi, UTC (isteğe bağlı; boş = her saat; örn.") }} <code>22:00-04:00</code>)</label>
-    <input type="text" id="maintenance_window" name="maintenance_window" value="{{ form.get('maintenance_window', '') }}" maxlength="11" placeholder="22:00-04:00">
+    <label for="maintenance_window">{{ _("Bakım penceresi, %(tz)s (isteğe bağlı; boş = her saat; örn.", tz=tz_label()) }} <code>01:00-07:00</code>)</label>
+    <input type="text" id="maintenance_window" name="maintenance_window" value="{{ form.get('maintenance_window', '') }}" maxlength="11" placeholder="01:00-07:00">
     <button type="submit" class="btn btn-primary">{{ _("Kaydet") }}</button>
   </form>
 </div>

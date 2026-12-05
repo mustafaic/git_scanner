@@ -291,6 +291,25 @@ def _display_tz() -> dt.tzinfo:
 _DISPLAY_TZ: Optional[dt.tzinfo] = None
 
 
+def tz_label() -> str:
+    """Saat girislerinin yanindaki dilim etiketi: 'Türkiye saati' / 'Turkey time', diger dilimlerde IANA adi."""
+    name = getattr(_display_tz(), "key", None) or "UTC"
+    return _("Türkiye saati") if name == "Europe/Istanbul" else name
+
+
+templates.env.globals["tz_label"] = tz_label
+
+
+def local_window(value: object) -> str:
+    """Kayitli UTC bakim penceresi -> gosterim dilimi ('22:00-04:00' UTC -> '01:00-07:00')."""
+    from app.time_display import utc_window_to_local
+
+    return utc_window_to_local(value if isinstance(value, str) else None)
+
+
+templates.env.filters["local_window"] = local_window
+
+
 def timestamp(value: object) -> Markup:
     """Tarih/saat gosterimi: `2026-11-11 18:08:58`.
 
@@ -336,6 +355,64 @@ def age_label(seconds: object) -> str:
 
 
 templates.env.filters["age"] = age_label
+
+
+def every_label(hours: object) -> str:
+    """Periyot -> sade siklik: '6 saatte bir', 'dakikada bir', 'günde bir'."""
+    try:
+        h = float(hours)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return "-"
+    if h < 1:
+        m = max(round(h * 60), 1)
+        return _("dakikada bir kez") if m == 1 else _("{n} dakikada bir").format(n=m)
+    if h % 24 == 0:
+        d = int(h // 24)
+        return _("günde bir") if d == 1 else _("{n} günde bir").format(n=d)
+    if h == 1:
+        return _("saatte bir kez")
+    return _("{n} saatte bir").format(n=f"{h:g}")
+
+
+templates.env.filters["every"] = every_label
+
+
+def relative_label(value: object) -> str:
+    """Zaman -> simdiye gore: '3 sa sonra' / '5 dk önce' / 'şimdi'."""
+    if not isinstance(value, dt.datetime):
+        return "-"
+    aware = value if value.tzinfo is not None else value.replace(tzinfo=dt.timezone.utc)
+    delta = (aware - dt.datetime.now(dt.timezone.utc)).total_seconds()
+    if abs(delta) < 60:
+        return _("şimdi")
+    return _("{t} sonra").format(t=age_label(delta)) if delta > 0 else _("{t} önce").format(t=age_label(-delta))
+
+
+templates.env.filters["relative"] = relative_label
+
+
+def when_label(value: object) -> Markup:
+    """Plan sayfalari icin kisa yerel zaman: 'bugün 14:30', 'yarın 02:00', '2026-12-09 10:00'. Tam deger title'da."""
+    if not isinstance(value, dt.datetime):
+        return Markup('<span class="muted">-</span>')
+    aware = value if value.tzinfo is not None else value.replace(tzinfo=dt.timezone.utc)
+    tz = _display_tz()
+    local = aware.astimezone(tz)
+    today = dt.datetime.now(tz).date()
+    days = (local.date() - today).days
+    hm = local.strftime("%H:%M")
+    if days == 0:
+        text = _("bugün {hm}").format(hm=hm)
+    elif days == 1:
+        text = _("yarın {hm}").format(hm=hm)
+    elif days == -1:
+        text = _("dün {hm}").format(hm=hm)
+    else:
+        text = local.strftime("%Y-%m-%d %H:%M")
+    return Markup(f'<span class="ts" title="{escape(local.isoformat())}">{escape(text)}</span>')
+
+
+templates.env.filters["when"] = when_label
 
 
 def format_number(value: object) -> str:

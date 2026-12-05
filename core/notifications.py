@@ -53,6 +53,12 @@ class SmtpSettings:
     password: Optional[str] = None
     implicit_tls: bool = False
     ca_file: Optional[str] = None
+    # Panel "Bildirimler" sayfasindan e-posta kanali icin olay secimi (Teams'teki `events` ile ayni anahtarlar).
+    # None = tum olaylar acik (2026-12-06 oncesi davranis); eksik anahtar da ACIK sayilir.
+    events: Optional[Dict[str, bool]] = None
+
+    def wants(self, event_type: str) -> bool:
+        return self.events is None or bool(self.events.get(event_type, True))
 
 
 _ADDRESS_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@([A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*)$")
@@ -270,6 +276,8 @@ def record_and_maybe_send(
     burada da 0 doner (hicbir seffaf olmayan yan etki yok)."""
     if smtp_settings is None or not recipients:
         return 0
+    if not smtp_settings.wants(event_type):
+        return 0  # bu olay e-posta kanalinda kapali (Bildirimler sayfasi)
 
     sent_count = 0
     for recipient in recipients:

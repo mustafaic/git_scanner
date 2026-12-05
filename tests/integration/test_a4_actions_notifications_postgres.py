@@ -485,20 +485,27 @@ def test_host_schedule_settings_validate_and_apply(session):
     assert bad.status_code == 400 and "1-336" in bad.text
     bad_window = client.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "", "default_window": "nope"})
     assert bad_window.status_code == 400 and "bakım penceresi" in bad_window.text
-    ok = client.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "6", "default_window": "22:00-04:00"})
-    assert ok.status_code == 200 and "zamanlaması kaydedildi" in ok.text
+    # Pencere Turkiye saatiyle girilir (UTC+3), UTC saklanir; Tarama plani sayfasi yine yerel gosterir.
+    ok = client.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "6", "default_window": "01:00-07:00"})
+    assert ok.status_code == 200 and "zamanlaması kaydedildi" in ok.text and 'value="01:00-07:00"' in ok.text
     stored = session.execute(text("SELECT value FROM settings WHERE key = 'host_schedule'")).scalar()
     assert stored == {"min_interval_hours": 6.0, "default_window": "22:00-04:00"}
 
 
-def test_host_exclusion_toggle_is_reachable_from_settings_page(session):
+def test_host_exclusion_toggle_is_reachable_from_schedule_page(session):
     host = _host(session)
     client = _client(session)
-    page = client.get("/settings").text
+    page = client.get("/schedule").text
     assert host.hostname in page and f"/infra/servers/{host.id}/toggle" in page
-    token = _csrf(client, "/settings")
-    r = client.post(f"/infra/servers/{host.id}/toggle", data={"csrf_token": token}, follow_redirects=False)
-    assert r.status_code == 303
+    token = _csrf(client, "/schedule")
+    r = client.post(f"/infra/servers/{host.id}/toggle", data={"csrf_token": token, "next": "/schedule#host-plan"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/schedule#host-plan"
+    # Acik yonlendirme yok: uygulama disi hedef ana sayfaya duser.
+    r2 = client.post(f"/infra/servers/{host.id}/toggle", data={"csrf_token": token, "next": "//evil.example"},
+                     follow_redirects=False)
+    assert r2.headers["location"] == "/"
+    client.post(f"/infra/servers/{host.id}/toggle", data={"csrf_token": token}, follow_redirects=False)
     session.expire_all()
     assert session.get(Host, host.id).enabled is False
 

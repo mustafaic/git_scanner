@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session as DbSession
 from app.i18n import N_, gettext as _
 from core.health import STATUS_NEVER, STATUS_OK, STATUS_STALE, component_status, components
 from core.models import AdvisoryMirrorSync, CollectionJob, Host, Job, SystemHeartbeat
+from core.schedule import effective_digest_interval_hours, effective_scan_schedule
 from core.settings_store import HOST_KILL_SWITCH_KEY, get_setting
 
 _ORCHESTRATOR_LABEL = N_("Orchestrator (ana servis)")
@@ -34,7 +35,10 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
              "limit": settings.heartbeat_stale_threshold_seconds}]
     if status != STATUS_OK:
         problems.append(_("{label} yanıt vermiyor: taramalar işlenmiyor olabilir.").format(label=_(_ORCHESTRATOR_LABEL)))
-    for component in components(settings):
+    schedule = effective_scan_schedule(db, settings)
+    digest_hours, _source = effective_digest_interval_hours(db, settings)
+    loop_components = components(settings, schedule, digest_hours)
+    for component in loop_components:
         beat = heartbeats.get(component.name)
         age = _age(now, beat.last_success_at if beat else None)
         status = component_status(component, age)
@@ -68,7 +72,7 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
     databases = []
     wanted = {"mirror_trivy": ("Trivy", settings.trivy_db_max_age_seconds),
               "mirror_grype": ("Grype", settings.grype_db_max_age_seconds)}
-    enabled = {c.name: c.enabled for c in components(settings)}
+    enabled = {c.name: c.enabled for c in loop_components}
     for name, (label, limit) in wanted.items():
         beat = heartbeats.get(name)
         updated = (beat.detail or {}).get("updated_at") if beat else None

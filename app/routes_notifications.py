@@ -1,0 +1,334 @@
+"""Bildirimler (2026-12-06): hangi olayda hangi kanala ne gittigini HERKES gorur, ayarlari yalniz admin degistirir.
+
+E-posta: SMTP sunucu parametreleri sunucu config'inde (orchestrator env) kalir; burada yalniz ac/kapat, alici
+listesi ve olay secimi. Teams: webhook URL'si SIFRELI saklanir (docs/THREAT_MODEL.md 9). Gunluk ozet saati
+gosterim diliminde (Turkiye saati) girilir, `send_hour_utc` olarak saklanir. Form adresleri eski Ayarlar
+sayfasindakiyle ayni (`/settings/...`). `_settings` app/routes_settings.py ile ORTAK nesnedir."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Depends, Form
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DbSession
+from starlette.requests import Request
+
+from app.auth_service import record_audit
+from app.csrf import require_csrf
+from app.deps import get_db, render_page, require_admin, require_user
+from app.i18n import N_, gettext as _
+from app.routes_settings import _settings
+from app.time_display import local_hour_to_utc, utc_hour_to_local
+from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
+from core.digest import build_digest, digest_counts
+from core.models import SystemHeartbeat, User
+from core.notifications import parse_domains, send_teams_message, split_recipients
+from core.schedule import effective_digest_interval_hours
+from core.settings_store import (
+    DEFAULT_DIGEST_SCHEDULE, DEFAULT_NOTIFICATIONS, DEFAULT_TEAMS, DIGEST_SCHEDULE_KEY, NOTIFICATIONS_KEY,
+    NOTIFICATION_EVENTS, TEAMS_KEY, get_setting, set_setting,
+)
+
+LOG = logging.getLogger(__name__)
+router = APIRouter()
+
+# docs/THREAT_MODEL.md madde 9/10: webhook URL'si admin panelden girilir (SSRF: sunucu bu URL'ye POST atar) --
+# yalniz resmi MS Teams/Power Automate webhook host'larina izin verilir.
+# - .webhook.office.com: klasik Office 365 Connector (Incoming Webhook).
+# - .logic.azure.com: klasik Azure Logic Apps HTTP trigger.
+# - .environment.api.powerplatform.com: guncel Power Automate "Instant cloud flow" HTTP tetikleyicisi.
+_ALLOWED_WEBHOOK_HOST_SUFFIXES = (
+    ".webhook.office.com",
+    ".logic.azure.com",
+    ".environment.api.powerplatform.com",
+)
+
+# Olay -> (form alani, ad, ne zaman tetiklenir). Sira = sayfadaki sira. Anahtarlar Teams ve e-posta icin ORTAK.
+EVENTS = (
+    ("critical_sca_finding", "event_critical_sca", N_("Kritik repo bulgusu"),
+     N_("Bir repoda KEV listesinde olan ya da CVSS ≥ 9 yeni bir bağımlılık zafiyeti bulununca, hemen.")),
+    ("new_secret_finding", "event_new_secret", N_("Yeni secret bulgusu"),
+     N_("Bir repoda yeni sızdırılmış parola/anahtar bulununca, hemen (ilk taramadaki mevcutlar hariç).")),
+    ("critical_infra_finding", "event_critical_infra", N_("Kritik imaj/sunucu bulgusu"),
+     N_("Bir imaj ya da sunucuda KEV listesinde olan ya da CVSS ≥ 9 yeni bir zafiyet bulununca.")),
+    ("host_key_mismatch", "event_host_key", N_("Sunucu host anahtarı uyuşmazlığı"),
+     N_("Bir sunucunun SSH anahtarı kayıtlı olandan farklı çıkınca (araya girme şüphesi; toplama durdurulur).")),
+    ("daily_digest", "event_daily_digest", N_("Günlük özet"),
+     N_("Planlanan saatte: CVSS 7 ve üzeri açıkların kapanan ve hâlâ açık sayıları.")),
+)
+assert {e[0] for e in EVENTS} == set(NOTIFICATION_EVENTS)
+
+
+def _teams_fernet_key() -> Optional[bytes]:
+    if not _settings.teams_encryption_key_path:
+        return None
+    try:
+        return load_fernet_key(_settings.teams_encryption_key_path)
+    except OSError:
+        LOG.error("TEAMS_ENCRYPTION_KEY_PATH okunamadi: %s", _settings.teams_encryption_key_path)
+        return None
+
+
+def _encrypt_webhook_url(url: str) -> str:
+    key = _teams_fernet_key()
+    if key is None:
+        raise RuntimeError("teams_encryption_key_path yapilandirilmamis")
+    return encrypt_bytes(url.encode("utf-8"), key).decode("ascii")
+
+
+def _decrypt_webhook_url(token: Optional[str]) -> Optional[str]:
+    if not token:
+        return None
+    key = _teams_fernet_key()
+    if key is None:
+        return None
+    try:
+        return decrypt_bytes(token.encode("ascii"), key).decode("utf-8")
+    except InvalidToken:
+        LOG.error("Teams webhook URL'si cozulemedi (anahtar degismis olabilir)")
+        return None
+
+
+def _validate_webhook_url(url: str) -> Optional[str]:
+    """Gecersizse kullaniciya gosterilecek hata metnini, gecerliyse None doner."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        return N_("Webhook URL'si https:// ile başlamalı.")
+    if not any(parts.hostname.endswith(suffix) for suffix in _ALLOWED_WEBHOOK_HOST_SUFFIXES):
+        return N_("Webhook URL'si resmi bir Microsoft Teams/Power Automate adresi olmalı (*.webhook.office.com, *.logic.azure.com veya *.environment.api.powerplatform.com).")
+    return None
+
+
+def _digest_preview(db: DbSession, digest_hours: float) -> dict:
+    """Gunluk ozetin BUGUN gonderilseydi nasil gorunecegi (orchestrator ile ayni core/digest.py)."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=digest_hours)
+    counts = digest_counts(
+        db, since, images=_settings.image_scan_enabled or _settings.host_image_scan_enabled,
+        servers=_settings.host_scan_enabled)
+    return build_digest(counts, panel_url=_settings.panel_base_url or None)
+
+
+def next_digest_at(last: Optional[dt.datetime], interval_hours: float, send_hour_utc: Optional[int],
+                   now: dt.datetime) -> dt.datetime:
+    """Tahmini sonraki ozet ani (orchestrator/main.py::_digest_due_after_hours ile ayni kural): esik dolunca,
+    saat secilmisse o saatin basinda. Gecmise dusen tahmin `now` olur (sirada)."""
+    if send_hour_utc is None:
+        earliest = last + dt.timedelta(hours=interval_hours) if last else now
+        return max(earliest, now)
+    earliest = last + dt.timedelta(hours=max(interval_hours - 1, 1)) if last else now
+    start = max(earliest, now)
+    if start.hour == send_hour_utc:
+        return start
+    candidate = start.replace(hour=send_hour_utc, minute=0, second=0, microsecond=0)
+    return candidate if candidate > start else candidate + dt.timedelta(days=1)
+
+
+def _channel_states(db: DbSession, notifications: dict, teams: dict) -> Dict[str, Dict[str, Any]]:
+    """Kanal 'acik' isaretli olsa bile gonderim yapamayabilir: nedenleri kullaniciya acikca gosterilir."""
+    orch = db.get(SystemHeartbeat, "orchestrator")
+    smtp_known = orch is not None and "smtp_configured" in (orch.detail or {})
+    smtp_ok = bool((orch.detail or {}).get("smtp_configured")) if smtp_known else None
+    domains = parse_domains(_settings.smtp_allowed_recipient_domains)
+    recipients = [r for r in notifications.get("recipients") or [] if r]
+    allowed = split_recipients(recipients, domains)[0] if domains else []
+    email_problems: List[str] = []
+    if smtp_ok is False:
+        email_problems.append(N_("Sunucuda SMTP yapılandırılmamış."))
+    if not domains:
+        email_problems.append(N_("Sunucuda izinli alıcı alan adı (SMTP_ALLOWED_RECIPIENT_DOMAINS) tanımlı değil."))
+    if not allowed:
+        email_problems.append(N_("Geçerli alıcı yok."))
+    teams_problems: List[str] = []
+    if not teams.get("webhook_url_encrypted"):
+        teams_problems.append(N_("Webhook URL'si kayıtlı değil."))
+    if not _settings.teams_encryption_key_path:
+        teams_problems.append(N_("Sunucuda TEAMS_ENCRYPTION_KEY_PATH yapılandırılmamış."))
+    return {
+        "email": {"on": bool(notifications.get("email_enabled")), "problems": email_problems,
+                  "recipients": allowed, "recipient_count": len(allowed), "domains": domains, "smtp_ok": smtp_ok},
+        "teams": {"on": bool(teams.get("enabled")), "problems": teams_problems,
+                  "webhook_configured": bool(teams.get("webhook_url_encrypted"))},
+    }
+
+
+def _notifications_context(db: DbSession) -> dict:
+    now = dt.datetime.now(dt.timezone.utc)
+    notifications = {**DEFAULT_NOTIFICATIONS, **(get_setting(db, NOTIFICATIONS_KEY) or {})}
+    email_events = {**DEFAULT_NOTIFICATIONS["events"], **(notifications.get("events") or {})}
+    teams = {**DEFAULT_TEAMS, **(get_setting(db, TEAMS_KEY) or {})}
+    teams_events = teams.get("events") or {}
+    digest_schedule = {**DEFAULT_DIGEST_SCHEDULE, **(get_setting(db, DIGEST_SCHEDULE_KEY) or {})}
+    digest_hours, digest_source = effective_digest_interval_hours(db, _settings)
+    send_hour_utc = digest_schedule.get("send_hour_utc")
+    beat = db.get(SystemHeartbeat, "daily_digest")
+    last_digest = beat.last_success_at if beat else None
+    channels = _channel_states(db, notifications, teams)
+    events = [
+        {"key": key, "field": field, "label": label, "when": when,
+         "email": bool(email_events.get(key, True)), "teams": bool(teams_events.get(key, False))}
+        for key, field, label, when in EVENTS
+    ]
+    return {
+        "notifications": notifications,
+        "teams": {**teams, "events": teams_events, "webhook_configured": bool(teams.get("webhook_url_encrypted"))},
+        "teams_crypto_ready": _settings.teams_encryption_key_path is not None,
+        "channels": channels,
+        "events": events,
+        "mail_domains": channels["email"]["domains"],
+        "digest_hours": digest_hours,
+        "digest_hours_is_panel": digest_source == "panel",
+        "digest_hours_default": _settings.daily_jobs_interval_hours,
+        "digest_send_hour_local": None if send_hour_utc is None else utc_hour_to_local(int(send_hour_utc)),
+        "digest_last": last_digest,
+        "digest_next": next_digest_at(last_digest, digest_hours, None if send_hour_utc is None else int(send_hour_utc), now),
+        "digest_schedule": digest_schedule,
+        "digest_preview": _digest_preview(db, digest_hours),
+        "now": now,
+    }
+
+
+def _page(request: Request, db: DbSession, user: User, *, status_code: int = 200, **extra: Any):
+    return render_page(request, "notifications.html", {**_notifications_context(db), **extra}, user=user,
+                       status_code=status_code)
+
+
+@router.get("/notifications")
+def notifications_page(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    return _page(request, db, user)
+
+
+@router.post("/settings/notifications")
+def update_notifications(
+    request: Request,
+    email_enabled: bool = Form(False),
+    recipients: str = Form(""),
+    events_submitted: bool = Form(False),
+    event_critical_sca: bool = Form(False),
+    event_new_secret: bool = Form(False),
+    event_daily_digest: bool = Form(False),
+    event_critical_infra: bool = Form(False),
+    event_host_key: bool = Form(False),
+    db: DbSession = Depends(get_db),
+    user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    """`events_submitted` yoksa (eski istemci/otomasyon) kayitli olay secimi KORUNUR."""
+    recipient_list = [r.strip() for r in recipients.replace("\n", ",").split(",") if r.strip()]
+    domains = parse_domains(_settings.smtp_allowed_recipient_domains)
+    if domains:
+        rejected = split_recipients(recipient_list, domains)[1]
+        if rejected:
+            return _page(request, db, user, status_code=400,
+                         error=_("İzinli alan adı dışında ya da geçersiz alıcı: {rejected}. İzinli: {allowed}").format(
+                             rejected=", ".join(rejected[:5]), allowed=", ".join(domains)))
+    existing = {**DEFAULT_NOTIFICATIONS, **(get_setting(db, NOTIFICATIONS_KEY) or {})}
+    if events_submitted:
+        flags = {"event_critical_sca": event_critical_sca, "event_new_secret": event_new_secret,
+                 "event_daily_digest": event_daily_digest, "event_critical_infra": event_critical_infra,
+                 "event_host_key": event_host_key}
+        events = {key: flags[field] for key, field, _label, _when in EVENTS}
+    else:
+        events = {**DEFAULT_NOTIFICATIONS["events"], **(existing.get("events") or {})}
+    value = {"email_enabled": email_enabled, "recipients": recipient_list, "events": events}
+    set_setting(db, NOTIFICATIONS_KEY, value, updated_by_user_id=user.id)
+    record_audit(db, user, "settings_notifications_updated", "settings", NOTIFICATIONS_KEY,
+                 {"email_enabled": email_enabled, "recipient_count": len(recipient_list), "events": events})
+    return _page(request, db, user, flash_ok=_("E-posta bildirim ayarları kaydedildi."))
+
+
+@router.post("/settings/teams")
+def update_teams(
+    request: Request,
+    enabled: bool = Form(False),
+    webhook_url: str = Form(""),
+    event_critical_sca: bool = Form(False),
+    event_new_secret: bool = Form(False),
+    event_daily_digest: bool = Form(False),
+    event_critical_infra: bool = Form(False),
+    event_host_key: bool = Form(False),
+    db: DbSession = Depends(get_db),
+    user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    existing = {**DEFAULT_TEAMS, **(get_setting(db, TEAMS_KEY) or {})}
+    webhook_url = webhook_url.strip()
+    webhook_url_encrypted = existing.get("webhook_url_encrypted")
+    if webhook_url:
+        error = _validate_webhook_url(webhook_url)
+        if error is None and _settings.teams_encryption_key_path is None:
+            error = N_("Sunucuda TEAMS_ENCRYPTION_KEY_PATH yapılandırılmamış -- RUNBOOK.md'ye bakın.")
+        if error:
+            return _page(request, db, user, status_code=400, error=error)
+        webhook_url_encrypted = _encrypt_webhook_url(webhook_url)
+    flags = {"event_critical_sca": event_critical_sca, "event_new_secret": event_new_secret,
+             "event_daily_digest": event_daily_digest, "event_critical_infra": event_critical_infra,
+             "event_host_key": event_host_key}
+    events = {key: flags[field] for key, field, _label, _when in EVENTS}
+    value = {"enabled": enabled, "webhook_url_encrypted": webhook_url_encrypted, "events": events}
+    set_setting(db, TEAMS_KEY, value, updated_by_user_id=user.id)
+    record_audit(
+        db, user, "settings_teams_updated", "settings", TEAMS_KEY,
+        {"enabled": enabled, "webhook_configured": bool(webhook_url_encrypted), "events": events},
+    )
+    return _page(request, db, user, flash_ok=_("Teams ayarları kaydedildi."))
+
+
+@router.post("/settings/teams/test")
+def test_teams(
+    request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    teams = {**DEFAULT_TEAMS, **(get_setting(db, TEAMS_KEY) or {})}
+    webhook_url = _decrypt_webhook_url(teams.get("webhook_url_encrypted"))
+    if not webhook_url:
+        return _page(request, db, user, status_code=400, error=_("Önce geçerli bir webhook URL'si kaydedin."))
+    try:
+        send_teams_message(
+            webhook_url, _("Scanner Panel bağlantı testi"),
+            _("Bu mesajı görüyorsanız Teams entegrasyonu doğru çalışıyor."),
+        )
+    except httpx.HTTPError:
+        LOG.exception("Teams test mesaji gonderilemedi")
+        return _page(request, db, user, status_code=502,
+                     error=_("Teams'e test mesajı gönderilemedi (sunucu loglarına bakın)."))
+    record_audit(db, user, "settings_teams_test_sent", "settings", TEAMS_KEY, {})
+    return _page(request, db, user, flash_ok=_("Test mesajı Teams'e gönderildi."))
+
+
+@router.post("/settings/digest-schedule")
+def update_digest_schedule(
+    request: Request, interval_hours: str = Form(""), send_hour: str = Form(""),
+    db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+):
+    """Gonderim saati gosterim diliminde (Turkiye saati) girilir, `send_hour_utc` olarak saklanir."""
+    raw_hours = interval_hours.strip().replace(",", ".")
+    hours: Optional[float] = None
+    if raw_hours:
+        try:
+            hours = float(raw_hours)
+        except ValueError:
+            hours = None
+        if hours is None or not 1 <= hours <= 168:
+            return _page(request, db, user, status_code=400,
+                         error=_("Özet periyodu 1-168 saat arasında olmalı (boş = varsayılanı kullan)."))
+        hours = int(hours) if hours.is_integer() else hours
+    send_hour = send_hour.strip()
+    hour_utc: Optional[int] = None
+    if send_hour:
+        try:
+            local_hour = int(send_hour.split(":")[0])
+        except ValueError:
+            local_hour = -1
+        if not 0 <= local_hour <= 23:
+            return _page(request, db, user, status_code=400,
+                         error=_("Gönderim saati 0-23 arasında olmalı (boş = eşik dolar dolmaz gönder)."))
+        hour_utc = local_hour_to_utc(local_hour)
+    value = {"interval_hours": hours, "send_hour_utc": hour_utc}
+    set_setting(db, DIGEST_SCHEDULE_KEY, value, updated_by_user_id=user.id)
+    record_audit(db, user, "settings_digest_schedule_updated", "settings", DIGEST_SCHEDULE_KEY, value)
+    return _page(request, db, user, flash_ok=_("Günlük özet zamanlaması kaydedildi."))

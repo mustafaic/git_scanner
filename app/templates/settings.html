@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>{{ _("Ayarlar") }}</h2>
-<nav class="toc" aria-label="{{ _('Ayarlar bölümleri') }}"><a href="#integrations">{{ _("Entegrasyonlar") }}</a><a href="#schedule">{{ _("Tarama planı") }}</a><a href="#notifications">{{ _("Bildirimler") }}</a><a href="#other">{{ _("Diğer") }}</a></nav>
+<nav class="toc" aria-label="{{ _('Ayarlar bölümleri') }}"><a href="#integrations">{{ _("Entegrasyonlar") }}</a><a href="#other">{{ _("SLA") }}</a></nav>
+<div class="card settings-moved">
+  <p>{{ _("Tarama zamanlaması ve bildirim ayarları kendi sayfalarında:") }}
+    <a class="btn" href="/schedule">{{ _("Tarama planı") }}</a>
+    <a class="btn" href="/notifications">{{ _("Bildirimler") }}</a></p>
+</div>
 {% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
 
 <h2 class="section-title" id="integrations">{{ _("Entegrasyonlar") }}</h2>
@@ -45,131 +50,7 @@
   {% endif %}
 </div>
 
-<h2 class="section-title" id="schedule">{{ _("Tarama planı") }}</h2>
-
-<div class="card">
-  <h3>{{ _("Tarama periyotları") }}</h3>
-  <p class="hint">{{ _("Hangi periyotla tarama yapılacağını belirler. Boş bırakılan alan sunucu varsayılanını kullanır. Sunucu bazlı sıklık/pencere için aşağıdaki \"Sunucu tarama zamanlaması\" kartına bakın.") }}</p>
-  <form method="post" action="/settings/scan-schedule">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="image_cycle_interval_hours">{{ _("İmaj tarama periyodu, saat (boş = varsayılan:") }} {{ image_cycle_default }})</label>
-    <input class="input-sm" type="text" id="image_cycle_interval_hours" name="image_cycle_interval_hours" value="{{ scan_schedule.image_cycle_interval_hours or '' }}" placeholder="{{ image_cycle_default }}" maxlength="6">
-    <label for="advisory_db_sync_interval_hours">{{ _("CVE veritabanı (Trivy/Grype) senkron periyodu, saat (boş = varsayılan:") }} {{ advisory_db_sync_default }})</label>
-    <input class="input-sm" type="text" id="advisory_db_sync_interval_hours" name="advisory_db_sync_interval_hours" value="{{ scan_schedule.advisory_db_sync_interval_hours or '' }}" placeholder="{{ advisory_db_sync_default }}" maxlength="6">
-    <p><button class="btn btn-primary" type="submit">{{ _("Periyotları kaydet") }}</button></p>
-  </form>
-</div>
-
-<div class="card">
-  <h3>{{ _("Sunucu tarama zamanlaması") }}</h3>
-  <p class="hint">{{ _("Sunucu düzenleme ekranındaki kendi sıklık/bakım penceresi önceliklidir -- buradaki değerler yalnız o alanlar boş bırakıldığında ya da genel günlük limit için geçerlidir.") }}</p>
-  <form method="post" action="/settings/host-schedule">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="min_interval_hours">{{ _("Günlük toplama limiti, saat (boş = sunucu varsayılanı:") }} {{ host_min_interval_default }})</label>
-    <input class="input-sm" type="text" id="min_interval_hours" name="min_interval_hours" value="{{ host_schedule.min_interval_hours or '' }}" placeholder="{{ host_min_interval_default }}" maxlength="6">
-    <label for="default_window">{{ _("Varsayılan bakım penceresi, UTC (boş = sınır yok; sunucunun kendi penceresi varsa o geçerli)") }}</label>
-    <input class="input-sm" type="text" id="default_window" name="default_window" value="{{ host_schedule.default_window }}" placeholder="22:00-04:00" maxlength="11">
-    <p><button class="btn btn-primary" type="submit">{{ _("Zamanlamayı kaydet") }}</button></p>
-  </form>
-</div>
-
-<div class="card" id="host-exclusions">
-  <h3>{{ _("Kapsam: hangi kaynaklar taramaya dahil") }}</h3>
-  <p class="hint">{{ _("Sunucuları burada aç/kapat edebilirsiniz; devre dışı bırakılana SSH bağlantısı kurulmaz, yeni toplama işi oluşturulmaz. Depo bazlı geçici hariç tutma için") }} <a href="/repositories">{{ _("Depolar") }}</a> {{ _("sayfasındaki \"Taramadan hariç tut\", imaj bazlı hariç tutma için ilgili") }} <a href="/infra/images">{{ _("imajın detay sayfasındaki") }}</a> {{ _("aynı aksiyonu kullanın -- üçü de aynı ilkeyle çalışır: gerekçe zorunlu, denetim kaydına yazılır, mevcut bulgular listede kalır ama güncellenmez. Tüm sunucuları birden durdurmak için") }} <a href="/infra/servers">{{ _("Sunucular") }}</a> {{ _("sayfasındaki kill-switch'i kullanın.") }}</p>
-  {% if hosts %}
-  <div class="table-wrap">
-  <table>
-    <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("Durum") }}</th><th></th></tr></thead>
-    <tbody>
-      {% for h in hosts %}
-      <tr class="row-link" data-href="/infra/servers/{{ h.id }}">
-        <td class="col-num">{{ loop.index }}</td>
-        <td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td>
-        <td>{{ h.environment }}</td>
-        <td>{% if h.enabled %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}</td>
-        <td class="cell-actions">
-          <form method="post" action="/infra/servers/{{ h.id }}/toggle">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="btn" type="submit">{% if h.enabled %}{{ _("Devre dışı bırak") }}{% else %}{{ _("Etkinleştir") }}{% endif %}</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% else %}
-  <p class="donut-empty">{{ _("Henüz sunucu yok.") }}</p>
-  {% endif %}
-</div>
-
-<h2 class="section-title" id="notifications">{{ _("Bildirimler") }}</h2>
-
-<div class="card">
-  <h3>{{ _("İç e-posta bildirimleri") }}</h3>
-  <p class="hint">{{ _("Varsayılan KAPALI (master_prompt.md 5: \"kanallar admin tarafından açılıp kapatılır, varsayılan kapalı\"). SMTP sunucu adresi/kimlik bilgisi sunucu config'inde (env) kalır, burada SADECE açık/kapalı ve alıcı listesi var.") }}</p>
-  {% if mail_domains %}
-  <p class="hint">{{ _("İzinli alıcı alan adları:") }} <strong>{{ mail_domains | join(", ") }}</strong></p>
-  {% else %}
-  <div class="flash flash-error">{{ _("Sunucuda SMTP_ALLOWED_RECIPIENT_DOMAINS boş: e-posta gönderilmez. Bkz. RUNBOOK.md §17.") }}</div>
-  {% endif %}
-  <form method="post" action="/settings/notifications">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="checkbox-row"><input type="checkbox" name="email_enabled" value="true" {% if notifications.email_enabled %}checked{% endif %}> {{ _("E-posta bildirimlerini etkinleştir") }}</label>
-    <label for="recipients">{{ _("Alıcılar (virgül veya satır ile ayrılmış)") }}</label>
-    <textarea class="input-md" id="recipients" name="recipients" rows="3">{{ notifications.recipients | join(", ") }}</textarea>
-    <p><button class="btn btn-primary" type="submit">{{ _("Bildirim ayarlarını kaydet") }}</button></p>
-  </form>
-</div>
-
-<div class="card" id="digest-preview">
-  <h3>{{ _("Günlük özet zamanlaması") }}</h3>
-  <p class="hint">{{ _("E-posta ve Teams'e günde bir kez aynı sade metin gider: yalnız CVSS 7 ve üzeri açıkların son") }} {{ digest_hours }} {{ _("saatte kapananları ve hâlâ açık olanları. Repo, paket, CVE ya da sunucu adı içermez.") }}</p>
-  <form method="post" action="/settings/digest-schedule">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="digest_interval_hours">{{ _("Periyot, saat (boş = varsayılan:") }} {{ digest_hours }})</label>
-    <input class="input-sm" type="text" id="digest_interval_hours" name="interval_hours" value="{{ digest_schedule.interval_hours or '' }}" placeholder="24" maxlength="6">
-    <label for="digest_send_hour">{{ _("Gönderim saati, UTC 0-23 (boş = eşik dolar dolmaz gönder)") }}</label>
-    <input class="input-sm" type="text" id="digest_send_hour" name="send_hour_utc" value="{{ digest_schedule.send_hour_utc if digest_schedule.send_hour_utc is not none else '' }}" placeholder="{{ _('ör. 7') }}" maxlength="2">
-    <p><button class="btn btn-primary" type="submit">{{ _("Özet zamanlamasını kaydet") }}</button></p>
-  </form>
-  <p class="hint">{{ _("Bugünkü verilerle şöyle görünür:") }}</p>
-  <p><strong>{{ digest_preview.subject }}</strong></p>
-  <pre class="digest-preview">{{ digest_preview.body }}</pre>
-</div>
-
-<div class="card">
-  <h3>{{ _("Microsoft Teams bildirimleri") }}</h3>
-  <p class="hint">{{ _("Teams kanalınızda bir \"Incoming Webhook\" bağlayıcısı oluşturup URL'sini buraya yapıştırın. Webhook URL'si sunucuda şifreli saklanır, kaydedildikten sonra bir daha ekranda gösterilmez. Mesaj içeriği her zaman minimaldir (sayılar + panel linki) -- repo/paket/CVE/secret detayı Teams'e asla gönderilmez.") }}</p>
-  {% if not teams_crypto_ready %}
-  <div class="flash flash-error">{{ _("Sunucuda TEAMS_ENCRYPTION_KEY_PATH yapılandırılmamış -- webhook URL'si kaydedilemez. Bkz. RUNBOOK.md / deploy/secrets/README.md.") }}</div>
-  {% endif %}
-  <form method="post" action="/settings/teams">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if teams.enabled %}checked{% endif %}> {{ _("Teams bildirimlerini etkinleştir") }}</label>
-    <label for="webhook_url">{{ _("Webhook URL") }}
-      {% if teams.webhook_configured %}<span class="badge badge-RESOLVED">{{ _("yapılandırıldı") }}</span>{% else %}<span class="badge badge-ACCEPTED_RISK">{{ _("yapılandırılmadı") }}</span>{% endif %}
-    </label>
-    <input type="password" id="webhook_url" name="webhook_url" placeholder="{% if teams.webhook_configured %}{{ _('değiştirmek için yeni URL yapıştırın (boş bırakılırsa mevcut URL korunur)') }}{% else %}https://...webhook.office.com/...{% endif %}" autocomplete="off">
-    <label>{{ _("Hangi olaylarda bildirim gönderilsin") }}</label>
-    <div class="checkbox-list">
-      <label class="checkbox-row"><input type="checkbox" name="event_critical_sca" value="true" {% if teams.events.critical_sca_finding %}checked{% endif %}> {{ _("Kritik SCA bulgusu (KEV veya CVSS ≥ 9)") }}</label>
-      <label class="checkbox-row"><input type="checkbox" name="event_new_secret" value="true" {% if teams.events.new_secret_finding %}checked{% endif %}> {{ _("Yeni secret bulgusu") }}</label>
-      <label class="checkbox-row"><input type="checkbox" name="event_daily_digest" value="true" {% if teams.events.daily_digest %}checked{% endif %}> {{ _("Günlük özet") }}</label>
-      <label class="checkbox-row"><input type="checkbox" name="event_critical_infra" value="true" {% if teams.events.critical_infra_finding %}checked{% endif %}> {{ _("Kritik imaj/sunucu bulgusu (KEV veya CVSS ≥ 9)") }}</label>
-      <label class="checkbox-row"><input type="checkbox" name="event_host_key" value="true" {% if teams.events.host_key_mismatch %}checked{% endif %}> {{ _("Sunucu host anahtarı uyuşmazlığı") }}</label>
-    </div>
-    <p><button class="btn btn-primary" type="submit">{{ _("Teams ayarlarını kaydet") }}</button></p>
-  </form>
-  {% if teams.webhook_configured %}
-  <form method="post" action="/settings/teams/test" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button class="btn" type="submit">{{ _("Test mesajı gönder") }}</button>
-  </form>
-  {% endif %}
-</div>
-
-<h2 class="section-title" id="other">{{ _("Diğer") }}</h2>
+<h2 class="section-title" id="other">{{ _("SLA") }}</h2>
 
 <div class="card">
   <h3>{{ _("SLA hedef süreleri (gün)") }}</h3>
@@ -190,15 +71,4 @@
   </form>
 </div>
 
-<div class="card">
-  <h3>{{ _("Viewer'a elle tetikleme izni") }}</h3>
-  <p class="hint">{{ _("Varsayılan KAPALI (master_prompt.md 6 A10). Açılırsa viewer kullanıcılar da \"Şimdi kontrol et\" butonunu kullanabilir, saatlik limitle sınırlıdır.") }}</p>
-  <form method="post" action="/settings/viewer-trigger">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if viewer_trigger.enabled %}checked{% endif %}> {{ _("Viewer'a elle tetikleme izni ver") }}</label>
-    <label for="max_per_hour">{{ _("Saatlik limit (kullanıcı başına)") }}</label>
-    <input class="input-sm" type="number" id="max_per_hour" name="max_per_hour" min="1" value="{{ viewer_trigger.max_per_hour }}">
-    <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
-  </form>
-</div>
 {% endblock %}

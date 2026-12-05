@@ -183,7 +183,7 @@ def send_batch(
 
         return run
 
-    if smtp is not None:
+    if smtp is not None and smtp.wants(event_type):
         for recipient in recipients:
             sent["email"] += _deliver(session, event_type, items, CHANNEL_EMAIL, recipient, email(recipient))
     if teams is not None and teams.webhook_url and teams.events.get(event_type, False):

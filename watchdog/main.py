@@ -20,6 +20,7 @@ from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
 from core.health import components
 from core.logging_setup import configure_logging
+from core.schedule import effective_scan_schedule
 
 LOG = logging.getLogger(__name__)
 
@@ -43,7 +44,8 @@ def stale_loop_components(session, settings: Settings) -> list:
         stale.append("canary_failed")
     # Esikler core/health.py'de: panel "Sistem Sagligi" sayfasi AYNI kurali kullanir. `enabled` burada
     # bakilmaz: kaydi olan (bir kez calismis) bilesen bayatlarsa alarm uretir.
-    for component in components(settings):
+    schedule = effective_scan_schedule(session, settings)
+    for component in components(settings, schedule):
         if not component.watched:
             continue
         row = session.execute(

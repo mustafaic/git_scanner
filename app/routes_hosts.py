@@ -15,7 +15,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
-from app.i18n import N_, gettext as _
+from app.i18n import N_, gettext as _, safe_next
+from app.time_display import local_window_to_utc, utc_window_to_local
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
@@ -64,8 +65,15 @@ _ERROR_LABELS = {
     "host_key_fingerprint_mismatch": N_("Yapıştırılan host anahtarının parmak izi, girdiğiniz beklenen parmak iziyle UYUŞMUYOR."),
     "host_key_confirm": N_("Host anahtarı değişiyor: sunucu konsolundan alınan beklenen parmak izini girmek ZORUNLU."),
     "scan_frequency": N_("Tarama sıklığı 1-336 saat olmalı."),
-    "maintenance_window": N_("Bakım penceresi 'SS:DD-SS:DD' (UTC) biçiminde olmalı, örn. 22:00-04:00."),
+    "maintenance_window": N_("Bakım penceresi 'SS:DD-SS:DD' biçiminde olmalı, örn. 01:00-07:00."),
 }
+
+
+def _window_to_utc(value: str) -> str:
+    """Bakim penceresi formda gosterim diliminde (Turkiye saati) girilir, DB'de UTC saklanir. Gecersiz giris
+    oldugu gibi dogrulamaya gider (anlasilir hata mesaji orada uretilir)."""
+    converted = local_window_to_utc(value)
+    return value if converted is None else converted
 
 
 def kill_switch_state(db: DbSession) -> dict:
@@ -146,7 +154,7 @@ def server_create(
     db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
 ):
     inp, errors = validate_host_input(hostname, ip, ssh_port, ssh_user, credential_ref, host_key, environment, owner,
-                                      scan_frequency_hours, expected_fingerprint, maintenance_window)
+                                      scan_frequency_hours, expected_fingerprint, _window_to_utc(maintenance_window))
     form = {"hostname": hostname, "ip": ip, "ssh_port": ssh_port, "ssh_user": ssh_user, "credential_ref": credential_ref,
             "host_key": host_key, "expected_fingerprint": expected_fingerprint, "environment": environment, "owner": owner,
             "scan_frequency_hours": scan_frequency_hours, "maintenance_window": maintenance_window}
@@ -243,6 +251,7 @@ def _edit_page(request: Request, host: Host, form: dict, errors: list, user: Use
 def server_edit_form(request: Request, host_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
     host = _host_or_404(db, host_id)
     form = {name: ("" if getattr(host, name) is None else str(getattr(host, name))) for name in _EDITABLE}
+    form["maintenance_window"] = utc_window_to_local(host.maintenance_window)
     return _edit_page(request, host, form, [], user)
 
 
@@ -258,7 +267,7 @@ def server_edit(
     izi ZORUNLU: pinli anahtari degistirmek araya girmenin (MITM) yoludur (S7)."""
     host = _host_or_404(db, host_id)
     inp, errors = validate_host_input(hostname, ip, ssh_port, ssh_user, credential_ref, host_key, environment, owner,
-                                      scan_frequency_hours, expected_fingerprint, maintenance_window)
+                                      scan_frequency_hours, expected_fingerprint, _window_to_utc(maintenance_window))
     form = {"hostname": hostname, "ip": ip, "ssh_port": ssh_port, "ssh_user": ssh_user, "credential_ref": credential_ref,
             "host_key": host_key, "expected_fingerprint": expected_fingerprint, "environment": environment, "owner": owner,
             "scan_frequency_hours": scan_frequency_hours, "maintenance_window": maintenance_window}
@@ -288,13 +297,17 @@ def server_edit(
 
 
 @router.post("/infra/servers/{host_id}/toggle")
-def server_toggle(host_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf)):
+def server_toggle(
+    host_id: int, next: str = Form(""), db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    """`next`: istegin geldigi sayfaya donus (ör. Tarama plani); yalniz uygulama ici goreli yol kabul edilir."""
     host = _host_or_404(db, host_id)
     host.enabled = not host.enabled
     if not host.enabled:
         _cancel_pending_jobs(db, host.id, "host_disabled")
     record_audit(db, user, "host_enabled_changed", "host", str(host.id), {"hostname": host.hostname, "enabled": host.enabled})
-    return RedirectResponse(f"/infra/servers/{host_id}", status_code=303)
+    return RedirectResponse(safe_next(next) if next else f"/infra/servers/{host_id}", status_code=303)
 
 
 @router.post("/infra/servers/{host_id}/scan-now")

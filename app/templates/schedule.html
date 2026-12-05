@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block content %}
+{% macro next_cell(j) -%}
+  {%- if not j.enabled -%}<span class="hint">{{ tr(j.off_reason) }}</span>
+  {%- elif j.next is none -%}{{ _("İlk fırsatta") }}
+  {%- elif j.next <= now -%}<span class="badge badge-info">{{ _("Sırada") }}</span>
+  {%- else -%}{{ j.next | when }}<div class="hint">{{ j.next | relative }}</div>{%- endif -%}
+{%- endmacro %}
+{% macro plan_row(j) %}
+<tr{% if not j.enabled %} class="plan-off"{% endif %}>
+  <td><div class="plan-job">{{ tr(j.title) }}</div><div class="hint">{{ tr(j.desc) }}</div></td>
+  <td class="nowrap">
+    {% if j.enabled %}<strong>{{ j.hours | every }}</strong>
+      {% if j.source %}<div class="hint">{% if j.source == SOURCE_PANEL %}{{ _("panelden ayarlandı") }}{% else %}{{ _("varsayılan") }}{% endif %}</div>{% endif %}
+    {% else %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>{% endif %}
+  </td>
+  <td>{% if j.last %}{{ j.last | when }}<div class="hint">{{ j.last | relative }}</div>{% else %}<span class="muted">{{ _("henüz çalışmadı") }}</span>{% endif %}</td>
+  <td>{{ next_cell(j) }}</td>
+</tr>
+{% endmacro %}
+{% macro period_field(key, label, unit) %}
+  {% set lo, hi = bounds[key] %}
+  <label for="{{ key }}">{{ label }}</label>
+  <div class="input-unit">
+    <input class="input-sm" type="text" inputmode="decimal" id="{{ key }}" name="{{ key }}" value="{{ stored[key] }}" placeholder="{{ '%g' | format(defaults[key]) }}" maxlength="6" aria-describedby="{{ key }}-hint">
+    <span>{{ unit }}</span>
+  </div>
+  <p class="hint" id="{{ key }}-hint">{{ _("Boş = varsayılan (%(v)s). İzinli aralık: %(lo)s–%(hi)s.", v='%g' | format(defaults[key]), lo='%g' | format(lo), hi='%g' | format(hi)) }}</p>
+{% endmacro %}
+
+<div class="page-header"><h2>{{ _("Tarama planı") }}</h2></div>
+<p class="hint">{{ _("Taramaların ne sıklıkla çalıştığı ve bir sonraki çalışmanın yaklaşık zamanı. Saatler %(tz)s olarak gösterilir.", tz=tz_label()) }}{% if user.role != "admin" %} {{ _("Planı yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
+{% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
+
+<div class="card" id="plan-now">
+  <h3>{{ _("Şu anki plan") }}</h3>
+  <div class="table-wrap">
+  <table class="plan-table">
+    <thead><tr><th>{{ _("İş") }}</th><th>{{ _("Sıklık") }}</th><th>{{ _("Son çalışma") }}</th><th>{{ _("Sonraki (yaklaşık)") }}</th></tr></thead>
+    {% for g in groups %}
+    <tbody>
+      <tr class="plan-group"><th colspan="4" scope="rowgroup">{{ tr(g.title) }}</th></tr>
+      {% for j in g.jobs %}{{ plan_row(j) }}{% endfor %}
+    </tbody>
+    {% endfor %}
+    <tbody>
+      <tr class="plan-group"><th colspan="4" scope="rowgroup">{{ _("Sunucular") }}</th></tr>
+      <tr{% if not host_scan_enabled %} class="plan-off"{% endif %}>
+        <td><div class="plan-job">{{ _("Sunucu paket toplama") }}</div><div class="hint">{{ _("Her sunucu kendi sıklığında ve bakım penceresi içinde SSH ile taranır (aşağıdaki tablo).") }}</div></td>
+        <td class="nowrap">
+          {% if host_scan_enabled %}<strong>{{ _("sunucu başına") }}</strong>
+            <div class="hint">{{ _("en sık %(every)s", every=host_min_interval | every) }}</div>
+          {% else %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>{% endif %}
+        </td>
+        <td colspan="2">
+          {% if not host_scan_enabled %}<span class="hint">{{ _("Sunucu taraması sunucuda kapalı (HOST_SCAN_ENABLED).") }}</span>
+          {% elif kill.stopped %}<span class="badge badge-danger">{{ _("Durduruldu (kill-switch)") }}</span>
+          {% else %}
+            {% if default_window_local %}{{ _("Varsayılan bakım penceresi: %(w)s", w=default_window_local) }}{% else %}{{ _("Varsayılan bakım penceresi yok: günün her saatinde taranabilir.") }}{% endif %}
+            {% if host_dry %}<div class="hint">{{ _("Kuru envanter modu açık: paket listesi toplanır, zafiyet eşleştirmesi yapılmaz.") }}</div>{% endif %}
+          {% endif %}
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card" id="host-plan">
+  <h3>{{ _("Sunucu bazında plan") }}</h3>
+  <p class="hint">{{ _("Sıklık sunucunun kendi ayarıdır ama genel alt sınırdan (%(every)s) daha sık olamaz. Bakım penceresi dışında sunucuya bağlanılmaz.", every=host_min_interval | every) }}</p>
+  {% if host_rows %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("Sıklık") }}</th><th>{{ _("Bakım penceresi") }}</th><th>{{ _("Son toplama") }}</th><th>{{ _("Sonraki (yaklaşık)") }}</th>{% if user.role == "admin" %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+      {% for r in host_rows %}{% set h = r.host %}
+      <tr class="row-link" data-href="/infra/servers/{{ h.id }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td>
+        <td>{{ h.environment }}</td>
+        <td class="nowrap">{{ r.every | every }}{% if r.every != r.own_every %}<div class="hint">{{ _("alt sınır uygulanıyor") }}</div>{% endif %}</td>
+        <td class="nowrap">{% if r.window %}{{ r.window }}{% if r.window_source == "default" %}<div class="hint">{{ _("varsayılan") }}</div>{% endif %}{% else %}<span class="muted">{{ _("her saat") }}</span>{% endif %}</td>
+        <td>{% if h.last_collect_at %}{{ h.last_collect_at | when }}{% if h.last_collect_status and h.last_collect_status != "ok" %}<div class="hint text-danger">{{ _("son deneme başarısız") }}</div>{% endif %}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}</td>
+        <td>
+          {% if r.state == "stopped" %}<span class="badge badge-danger">{{ _("Durduruldu") }}</span>
+          {% elif r.state == "disabled" %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>
+          {% elif r.state == "requested" %}<span class="badge badge-info">{{ _("Elle istendi, sırada") }}</span>
+          {% elif r.state == "first" %}{{ _("İlk fırsatta") }}
+          {% elif r.state == "due" %}<span class="badge badge-info">{{ _("Sırada") }}</span>
+          {% else %}{{ r.next | when }}<div class="hint">{{ r.next | relative }}</div>{% endif %}
+          {% if r.window and r.state in ("due", "first", "requested", "scheduled") %}<div class="hint">{{ _("pencere içinde") }}</div>{% endif %}
+        </td>
+        {% if user.role == "admin" %}
+        <td class="cell-actions">
+          <form method="post" action="/infra/servers/{{ h.id }}/toggle">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next" value="/schedule#host-plan">
+            <button class="btn" type="submit">{% if h.enabled %}{{ _("Devre dışı bırak") }}{% else %}{{ _("Etkinleştir") }}{% endif %}</button>
+          </form>
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">{{ _("Henüz sunucu yok.") }}</p>
+  {% endif %}
+</div>
+
+<details class="card disclosure" id="plan-technical">
+  <summary>{{ _("Arka plan kontrolleri") }}</summary>
+  <p class="hint">{{ _("Hattın kendini doğrulayan yardımcı döngüleri. Sıklıkları sunucu ayarındadır, panelden değiştirilmez.") }}</p>
+  <div class="table-wrap">
+  <table class="plan-table">
+    <thead><tr><th>{{ _("İş") }}</th><th>{{ _("Sıklık") }}</th><th>{{ _("Son çalışma") }}</th><th>{{ _("Sonraki (yaklaşık)") }}</th></tr></thead>
+    <tbody>{% for j in technical %}{{ plan_row(j) }}{% endfor %}</tbody>
+  </table>
+  </div>
+</details>
+
+{% if user.role == "admin" %}
+<h2 class="section-title" id="plan-edit">{{ _("Planı değiştir") }}</h2>
+<p class="hint">{{ _("Değişiklik bir sonraki turda uygulanır, servisleri yeniden başlatmak gerekmez. Boş bırakılan alan sunucu varsayılanını kullanır.") }}</p>
+<div class="analytics-grid">
+  <div class="card">
+    <h3>{{ _("Repolar") }}</h3>
+    <form method="post" action="/settings/scan-schedule">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ period_field("repo_poll_interval_minutes", _("Yeni commit kontrolü"), _("dakikada bir")) }}
+      {{ period_field("hat_b_interval_hours", _("Tüm repoları yeniden eşleştirme"), _("saatte bir")) }}
+      <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+    </form>
+  </div>
+  <div class="card">
+    <h3>{{ _("Zafiyet verisi ve imajlar") }}</h3>
+    <form method="post" action="/settings/scan-schedule">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ period_field("mirror_sync_interval_hours", _("OSV / KEV / EPSS güncellemesi"), _("saatte bir")) }}
+      {{ period_field("advisory_db_sync_interval_hours", _("Trivy / Grype veritabanı güncellemesi"), _("saatte bir")) }}
+      {{ period_field("image_cycle_interval_hours", _("İmaj taraması"), _("saatte bir")) }}
+      <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+    </form>
+  </div>
+  <div class="card" id="host-schedule">
+    <h3>{{ _("Sunucular") }}</h3>
+    <form method="post" action="/settings/host-schedule">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="min_interval_hours">{{ _("Genel alt sınır: bir sunucu en fazla") }}</label>
+      <div class="input-unit">
+        <input class="input-sm" type="text" inputmode="decimal" id="min_interval_hours" name="min_interval_hours" value="{{ '%g' | format(host_schedule.min_interval_hours) if host_schedule.min_interval_hours else '' }}" placeholder="{{ '%g' | format(host_min_interval_default) }}" maxlength="6">
+        <span>{{ _("saatte bir taranır") }}</span>
+      </div>
+      <p class="hint">{{ _("Boş = varsayılan (%(v)s). Elle \"Şimdi tara\" isteği de bu sınırı aşamaz.", v='%g' | format(host_min_interval_default)) }}</p>
+      <label for="default_window">{{ _("Varsayılan bakım penceresi (%(tz)s)", tz=tz_label()) }}</label>
+      <input class="input-sm" type="text" id="default_window" name="default_window" value="{{ default_window_local }}" placeholder="01:00-07:00" maxlength="11">
+      <p class="hint">{{ _("Kendi penceresi olmayan sunucular yalnız bu saatlerde taranır. Boş = sınır yok. Sunucuya özel sıklık ve pencere, sunucu düzenleme ekranındadır.") }}</p>
+      <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+    </form>
+  </div>
+  <div class="card" id="viewer-trigger">
+    <h3>{{ _("Elle tetikleme izni") }}</h3>
+    <p class="hint">{{ _("Varsayılan kapalı. Açılırsa görüntüleyici kullanıcılar da repolarda \"Şimdi kontrol et\" butonunu kullanabilir; saatlik limitle sınırlıdır.") }}</p>
+    <form method="post" action="/settings/viewer-trigger">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if viewer_trigger.enabled %}checked{% endif %}> {{ _("Görüntüleyicilere elle tetikleme izni ver") }}</label>
+      <label for="max_per_hour">{{ _("Saatlik limit (kullanıcı başına)") }}</label>
+      <input class="input-sm" type="number" id="max_per_hour" name="max_per_hour" min="1" value="{{ viewer_trigger.max_per_hour }}">
+      <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

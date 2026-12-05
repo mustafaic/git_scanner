@@ -32,8 +32,10 @@ from app import (
     routes_health,
     routes_hosts,
     routes_infra,
+    routes_notifications,
     routes_repos,
     routes_scan_history,
+    routes_schedule,
     routes_secrets,
     routes_settings,
     routes_tokens,
@@ -78,6 +80,8 @@ app.include_router(routes_blast_radius.router)
 app.include_router(routes_coverage.router)
 app.include_router(routes_users.router)
 app.include_router(routes_settings.router)
+app.include_router(routes_schedule.router)
+app.include_router(routes_notifications.router)
 app.include_router(api.router)
 
 

@@ -84,7 +84,7 @@ def test_every_outbound_call_site_is_known_to_the_audit():
     }
     # EGRESS_REPORT.md A5'te "denetim disi" olarak aciklananlar.
     outside = {
-        "app/routes_settings.py", "core/netbox_client.py",
+        "app/routes_notifications.py", "core/netbox_client.py",
         "watchdog/main.py", "tools/dependabot_compare.py", "tools/send_test_email.py",
     }
     pattern = re.compile(r"^\s*(?:import|from)\s+(?:httpx|requests|smtplib|aiohttp|urllib3|urllib\.request|http\.client)\b",

@@ -54,14 +54,14 @@ from core.notifications import (
     smtp_from_config,
     split_recipients,
 )
+from core.schedule import effective_digest_interval_hours, effective_scan_schedule
 from core.settings_store import (
     DEFAULT_DIGEST_SCHEDULE,
     DEFAULT_GITHUB,
-    DEFAULT_SCAN_SCHEDULE,
+    DEFAULT_NOTIFICATIONS,
     DIGEST_SCHEDULE_KEY,
     GITHUB_KEY,
     NOTIFICATIONS_KEY,
-    SCAN_SCHEDULE_KEY,
     TEAMS_KEY,
     get_setting,
 )
@@ -162,18 +162,37 @@ def _github_base_url(session: Any) -> str:
     return base_url
 
 
-def _resolve_scan_schedule(session: Any) -> dict:
-    return {**DEFAULT_SCAN_SCHEDULE, **(get_setting(session, SCAN_SCHEDULE_KEY) or {})}
+# Panel "Tarama plani" sayfasindan ayarlanan periyotlar (core/schedule.py): DB degeri varsa o, yoksa env.
+# Her dongu turunda yeniden okunur -- degisiklik yeniden baslatma gerektirmez.
+def _schedule_hours(session: Any, key: str) -> float:
+    return effective_scan_schedule(session, settings)[key].hours
 
 
 def _image_cycle_interval_hours(session: Any) -> float:
-    value = _resolve_scan_schedule(session).get("image_cycle_interval_hours")
-    return float(value) if value else settings.image_cycle_interval_hours
+    return _schedule_hours(session, "image_cycle_interval_hours")
 
 
 def _advisory_db_sync_interval_hours(session: Any) -> float:
-    value = _resolve_scan_schedule(session).get("advisory_db_sync_interval_hours")
-    return float(value) if value else settings.trivy_db_sync_interval_hours
+    return _schedule_hours(session, "advisory_db_sync_interval_hours")
+
+
+def _hat_b_interval_hours(session: Any) -> float:
+    return _schedule_hours(session, "hat_b_interval_hours")
+
+
+def _mirror_sync_interval_hours(session: Any) -> float:
+    return _schedule_hours(session, "mirror_sync_interval_hours")
+
+
+def _poll_interval_seconds() -> float:
+    """Poll dongusu `_interval_loop` kullanmaz (heartbeat yasina bagli degil); her tur taze okunur.
+    DB okunamazsa env degeri -- yoklama hic durmamali."""
+    try:
+        with session_scope() as session:
+            return _schedule_hours(session, "repo_poll_interval_minutes") * 3600
+    except Exception:  # noqa: BLE001
+        LOG.exception("Poll periyodu okunamadi, env degeri kullaniliyor")
+        return float(settings.poll_interval_seconds)
 
 
 def _resolve_digest_schedule(session: Any) -> dict:
@@ -181,8 +200,16 @@ def _resolve_digest_schedule(session: Any) -> dict:
 
 
 def _digest_interval_hours(session: Any) -> float:
-    value = _resolve_digest_schedule(session).get("interval_hours")
-    return float(value) if value else settings.daily_jobs_interval_hours
+    return effective_digest_interval_hours(session, settings)[0]
+
+
+def _digest_due_after_hours(session: Any) -> float:
+    """Dongu esigi. Gonderim saati secilmisse esik 1 saat erken dolar, gonderim o saatin BASINDA olur:
+    aksi halde her gun ~10 dk kayar ve birkac gunde bir hedef saat kacip bir gun atlanirdi."""
+    hours = _digest_interval_hours(session)
+    if _resolve_digest_schedule(session).get("send_hour_utc") is not None:
+        return max(hours - 1, 1)
+    return hours
 
 
 def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], List[str]]:
@@ -204,6 +231,7 @@ def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Li
             "%d e-posta alicisi SMTP_ALLOWED_RECIPIENT_DOMAINS disinda: gonderilmeyecek", len(rejected))
     if not recipients:
         return None, []
+    smtp_settings.events = {**DEFAULT_NOTIFICATIONS["events"], **(notif.get("events") or {})}
     return smtp_settings, recipients
 
 
@@ -378,7 +406,13 @@ def _claim_loop_tick() -> bool:
             JOB_DURATION_SECONDS.labels(job_type=job.job_type).observe(time.monotonic() - start)
 
     with session_scope() as session:
-        _write_heartbeat(session, "orchestrator")
+        # detail: panel "Bildirimler" / "Tarama plani" sayfalari e-posta kanalinin gonderebilir olup olmadigini ve
+        # otomatik commit yoklamasinin (GitHub App gerekir) calisip calismadigini buradan okur -- SMTP/App kimligi
+        # app'e verilmez. Yalniz var/yok; adres/kimlik YAZILMAZ.
+        _write_heartbeat(session, "orchestrator", {
+            "smtp_configured": bool(settings.smtp_host and settings.smtp_from_address),
+            "github_app": _auth is not None,
+        })
         QUEUE_LENGTH.labels(job_type="repo_check").set(count_pending_jobs(session, "repo_check"))
     LAST_SUCCESSFUL_CYCLE_TIMESTAMP.labels(component="orchestrator").set_to_current_time()
     return processed
@@ -491,13 +525,13 @@ def _poll_tick() -> None:
 
 
 def _poll_loop() -> None:
-    LOG.info("Poll loop basladi (interval=%ss)", settings.poll_interval_seconds)
+    LOG.info("Poll loop basladi (varsayilan interval=%ss, panelden degistirilebilir)", settings.poll_interval_seconds)
     while not _stop_event.is_set():
         try:
             _poll_tick()
         except Exception:  # noqa: BLE001
             LOG.exception("Poll loop dongusunde beklenmeyen hata")
-        _stop_event.wait(settings.poll_interval_seconds)
+        _stop_event.wait(_poll_interval_seconds())
 
 
 def _send_daily_digest(
@@ -662,7 +696,7 @@ def _run_daily_digest() -> None:
             # Esik (interval) dolmus ama hedef saat henuz gelmedi -- heartbeat YAZILMAZ, bir
             # sonraki 10 dk'lik kontrolde tekrar denenir (saat eslesince gonderilir).
             return
-        interval_hours = float(schedule.get("interval_hours") or settings.daily_jobs_interval_hours)
+        interval_hours = _digest_interval_hours(session)
         smtp_settings, notify_recipients = _build_notification_config(session)
         teams_settings = _build_teams_config(session)
         _send_daily_digest(session, smtp_settings, notify_recipients, teams_settings, interval_hours=interval_hours)
@@ -705,11 +739,11 @@ def _interval_loop(
 
 
 def _mirror_loop() -> None:
-    _interval_loop("Mirror sync", "mirror_sync", settings.mirror_sync_interval_hours, _run_mirror_sync)
+    _interval_loop("Mirror sync", "mirror_sync", _mirror_sync_interval_hours, _run_mirror_sync)
 
 
 def _hat_b_loop() -> None:
-    _interval_loop("Hat B tam eslestirme", "hat_b", settings.hat_b_interval_hours, _run_hat_b_full_match, requires_heartbeat="mirror_sync")
+    _interval_loop("Hat B tam eslestirme", "hat_b", _hat_b_interval_hours, _run_hat_b_full_match, requires_heartbeat="mirror_sync")
 
 
 def _enqueue_ref_checks() -> None:
@@ -751,7 +785,7 @@ def _canary_loop() -> None:
 
 
 def _daily_digest_loop() -> None:
-    _interval_loop("Gunluk ozet", "daily_digest", _digest_interval_hours, _run_daily_digest)
+    _interval_loop("Gunluk ozet", "daily_digest", _digest_due_after_hours, _run_daily_digest)
 
 
 @asynccontextmanager

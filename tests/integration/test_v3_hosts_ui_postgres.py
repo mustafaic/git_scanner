@@ -323,10 +323,14 @@ def test_maintenance_window_is_validated_and_saved(engine):
     c = _client(engine)
     r = _post(c, "/infra/servers", _form(maintenance_window="25:00-01:00"))
     assert r.status_code == 400 and "Bakım penceresi" in r.text
-    assert _post(c, "/infra/servers", _form(maintenance_window="22:00-04:00")).status_code == 303
+    # Form Turkiye saatiyle (DISPLAY_TIMEZONE, UTC+3) girilir, DB'de UTC saklanir; gosterim yine yerel.
+    assert _post(c, "/infra/servers", _form(maintenance_window="01:00-07:00")).status_code == 303
     S = sessionmaker(bind=engine, future=True)
     with S() as s:
-        assert s.execute(select(Host.maintenance_window)).scalar_one() == "22:00-04:00"
+        host_id, stored = s.execute(select(Host.id, Host.maintenance_window)).one()
+    assert stored == "22:00-04:00"
+    assert 'value="01:00-07:00"' in c.get(f"/infra/servers/{host_id}/edit").text
+    assert "01:00-07:00" in c.get(f"/infra/servers/{host_id}").text
 
 
 def test_kill_switch_toggle_banner_and_audit(engine):
