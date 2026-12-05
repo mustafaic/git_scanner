@@ -1,10 +1,32 @@
 {% extends "base.html" %}
-{% from "_macros.html" import engine_badges %}
+{% from "_macros.html" import result_pagination, sort_th, confirm_action %}
 {% block title %}İmaj {{ image.digest[:19] }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>İmaj <code>{{ image.digest[:19] }}</code></h2>
-  <div class="page-actions"><a class="btn" href="/infra/images">Tüm imajlar</a></div>
+  <div class="page-actions">
+    <a class="btn" href="/infra/images">Tüm imajlar</a>
+    {% if user.role == "admin" %}
+    {% if image.scan_excluded %}
+    <form method="post" action="/infra/images/{{ image.digest }}/unexclude" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn" type="submit">Taramaya dahil et</button>
+    </form>
+    {% else %}
+    {% call confirm_action(
+         id="exclude-image",
+         action="/infra/images/" ~ image.digest ~ "/exclude",
+         csrf_token=csrf_token,
+         trigger_label="Taramadan hariç tut",
+         title="Bu imaj taramadan hariç tutulsun mu?",
+         body="İmaj bundan sonra çekilmez/eşleştirilmez; mevcut bulguları listede kalır ama güncellenmez. Gerekçe audit log'a yazılır.",
+         confirm_label="Hariç tut") %}
+      <label for="exclude-image-reason">Gerekçe (zorunlu)</label>
+      <input type="text" id="exclude-image-reason" name="reason" placeholder="örn. kaldırılacak eski sürüm" required>
+    {% endcall %}
+    {% endif %}
+    {% endif %}
+  </div>
 </div>
 
 <div class="card">
@@ -13,6 +35,10 @@
     <tbody>
       <tr><td>Digest</td><td><code>{{ image.digest }}</code></td></tr>
       <tr><td>Durum</td><td>{{ image.status }}{% if image.not_assessed_reason %}: {{ image.not_assessed_reason | image_reason }}{% endif %}</td></tr>
+      <tr><td>Tarama durumu</td><td>
+        {% if image.scan_excluded %}<span class="badge badge-ACCEPTED_RISK">hariç</span>{% if image.scan_exclude_reason %} <span class="hint">{{ image.scan_exclude_reason }}</span>{% endif %}
+        {% else %}<span class="badge badge-RESOLVED">dahil</span>{% endif %}
+      </td></tr>
       <tr><td>İşletim sistemi</td><td>{% if image.os_family %}{{ image.os_family }} {{ image.os_name or '' }}{% if image.eosl %} <span class="badge badge-warning">EOL: sonuçlar eksik olabilir</span>{% endif %}{% else %}-{% endif %}</td></tr>
       <tr><td>Paket sayısı (envanter)</td><td>{{ image.component_count if image.component_count is not none else '-' }}</td></tr>
       <tr><td>Envanter kaynağı</td><td>{% if image.acquired_via == 'archive' %}elle içe aktarılan <code>docker save</code> arşivi{% else %}registry (digest ile){% endif %}</td></tr>
@@ -58,15 +84,37 @@
 
 <div class="card">
   <h3>Bulgular</h3>
-  <p class="hint">Açık: {{ counts.open }} · yeniden build ile kapanabilir (taban imaj güncellenirse): {{ counts.patch }} · düzeltme yok: {{ counts.no_fix }}. Düzeltme yok olanlar saklanır (NO_FIX_YET) ve vendor yama yayınlayınca otomatik güncellenir. <strong>Java arşivleri (JAR/WAR/EAR/PAR) taranmaz:</strong> imajdaki Java kütüphaneleri değerlendirilmez; bulgu olmaması temiz demek değildir.</p>
+  <p class="hint">Açık: {{ counts.open | num }} · yeniden build ile kapanabilir (taban imaj güncellenirse): {{ counts.patch | num }} · düzeltme yok: {{ counts.no_fix | num }}. Düzeltme yok olanlar saklanır (NO_FIX_YET) ve vendor yama yayınlayınca otomatik güncellenir. <strong>Java arşivleri (JAR/WAR/EAR/PAR) taranmaz:</strong> imajdaki Java kütüphaneleri değerlendirilmez; bulgu olmaması temiz demek değildir.</p>
+  <form method="get" action="/infra/images/{{ image.digest }}" class="filter-bar">
+    <label for="q">Paket adı veya CVE</label>
+    <input type="text" name="q" id="q" value="{{ q }}" placeholder="ör. jq, CVE-2026-...">
+    <button class="btn" type="submit">Ara</button>
+    <label for="sev">Önem derecesi</label>
+    <select name="sev" id="sev" class="auto-submit">
+      <option value="" {% if not sev %}selected{% endif %}>Tümü</option>
+      <option value="critical" {% if sev == "critical" %}selected{% endif %}>Kritik</option>
+      <option value="high" {% if sev == "high" %}selected{% endif %}>Yüksek</option>
+      <option value="medium" {% if sev == "medium" %}selected{% endif %}>Orta</option>
+      <option value="low" {% if sev == "low" %}selected{% endif %}>Düşük</option>
+    </select>
+    {% if show_all %}<input type="hidden" name="show" value="all">{% endif %}
+    {% if sort %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">{% endif %}
+  </form>
   {% if show_all %}
   <p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/infra/images/{{ image.digest }}">Varsayılan görünüme dön</a></p>
   {% elif hidden_count %}
-  <p class="hint"><strong>{{ hidden_count }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/images/{{ image.digest }}?show=all">Hepsini göster</a></p>
+  <p class="hint"><strong>{{ hidden_count | num }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/images/{{ image.digest }}?show=all">Hepsini göster</a></p>
   {% endif %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th></tr></thead>
+    <thead><tr>
+      <th class="col-num">#</th>
+      {{ sort_th("Paket", "package", "/infra/images/" ~ image.digest, sort, dir, sort_qs) }}
+      <th>Sürüm</th>
+      {{ sort_th("Zafiyet", "cve", "/infra/images/" ~ image.digest, sort, dir, sort_qs) }}
+      {{ sort_th("CVSS", "severity", "/infra/images/" ~ image.digest, sort, dir, sort_qs, default_dir="desc") }}
+      <th>Risk</th><th>Fix</th>
+    </tr></thead>
     <tbody>
       {% for f in findings %}
       <tr class="row-link" data-href="/infra/findings/{{ f.id }}">
@@ -77,13 +125,13 @@
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
         <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
-        <td>{{ engine_badges(f) }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="8">Bu görünümde bulgu yok.</td></tr>
+      <tr><td colspan="7">Bu görünümde bulgu yok.</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
+  {{ result_pagination("/infra/images/" ~ image.digest, page, page_size, total, extra_qs) }}
 </div>
 {% endblock %}

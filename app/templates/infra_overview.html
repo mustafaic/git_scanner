@@ -1,15 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import infra_nav %}
-{% block title %}Altyapı Güvenliği{% endblock %}
+{% from "_macros.html" import health_nav %}
+{% block title %}Altyapı taraması{% endblock %}
 {% block content %}
-<div class="page-header">
-  <h2>Altyapı Güvenliği</h2>
-  <div class="page-actions">
-    <a class="btn" href="/infra/all-findings/export.csv" title="Repo, imaj ve sunucu açık bulguları tek dosyada">Tüm bulgular (CSV)</a>
-    <a class="btn" href="/infra/all-findings/export.json">Tüm bulgular (JSON)</a>
-  </div>
-</div>
-{{ infra_nav("/infra") }}
+<h2>Sistem sağlığı</h2>
+{{ health_nav("/infra") }}
 
 {% if not cov.enabled_seen and not status_counts %}
 <div class="card">
@@ -18,11 +12,11 @@
 {% endif %}
 
 <div class="stat-grid">
-  <div class="stat stat-primary"><div class="n">{{ open_total }}</div><div class="l">Açık imaj bulgusu</div></div>
-  <div class="stat"><div class="n">{{ open_default }}</div><div class="l">Varsayılan görünümde (CVSS ≥ 7, KEV veya skorsuz)</div></div>
-  <div class="stat {% if kev %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ kev }}</div><div class="l">KEV</div></div>
-  <div class="stat"><div class="n">{{ patchable }}</div><div class="l">Yeniden build ile kapanabilir (yama mevcut)</div></div>
-  <div class="stat"><div class="n">{{ cov.image_count }}</div><div class="l">Kullanımdaki imaj (digest)</div></div>
+  <div class="stat stat-primary"><div class="n">{{ open_total | num }}</div><div class="l">Açık imaj bulgusu</div></div>
+  <div class="stat"><div class="n">{{ open_default | num }}</div><div class="l">Varsayılan görünümde (CVSS ≥ 7, KEV veya skorsuz)</div></div>
+  <div class="stat {% if kev %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ kev | num }}</div><div class="l">KEV</div></div>
+  <div class="stat"><div class="n">{{ patchable | num }}</div><div class="l">Yeniden build ile kapanabilir (yama mevcut)</div></div>
+  <div class="stat"><div class="n">{{ cov.image_count | num }}</div><div class="l">Kullanımdaki imaj (digest)</div></div>
 </div>
 
 <div class="card">

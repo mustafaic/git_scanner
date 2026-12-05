@@ -1,7 +1,13 @@
 {% extends "base.html" %}
 {% block title %}{% if edit_host %}Sunucuyu düzenle{% else %}Sunucu ekle{% endif %}{% endblock %}
 {% block content %}
-<div class="page-header"><h2>{% if edit_host %}{{ edit_host.hostname }}: düzenle{% else %}Sunucu ekle{% endif %}</h2><div class="page-actions"><a class="btn" href="{% if edit_host %}/infra/servers/{{ edit_host.id }}{% else %}/infra/servers{% endif %}">{% if edit_host %}Vazgeç{% else %}Sunucular{% endif %}</a></div></div>
+<div class="page-header">
+  <h2>{% if edit_host %}{{ edit_host.hostname }}: düzenle{% else %}Sunucu ekle{% endif %}</h2>
+  <div class="page-actions">
+    {% if not edit_host and netbox_available %}<a class="btn" href="/infra/servers/new/netbox">NetBox'tan ara</a>{% endif %}
+    <a class="btn" href="{% if edit_host %}/infra/servers/{{ edit_host.id }}{% else %}/infra/servers{% endif %}">{% if edit_host %}Vazgeç{% else %}Sunucular{% endif %}</a>
+  </div>
+</div>
 {% for e in errors %}<div class="flash flash-error">{{ e }}</div>{% endfor %}
 <div class="card">
   <p class="hint">Önce hedefe toplayıcıyı kurun (deploy/host-collector/INSTALL.md): sudo'suz özel hesap, <code>install.sh</code> ile <code>secscanner</code> hesabı, <code>authorized_keys</code>'te forced command + <code>restrict</code> + <code>from=</code>. SSH ÖZEL anahtarı panelde girilmez: yalnızca executor'daki dosya adı (<code>credential_ref</code>) girilir. Host anahtarı PİNLENİR; farklı bir anahtarla bağlanılmaz.</p>

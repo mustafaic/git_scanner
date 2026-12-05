@@ -80,6 +80,18 @@ class GitHubAppAuth:
         self._refresh_margin_seconds = refresh_margin_seconds
         self._cached: Optional[InstallationToken] = None
 
+    @property
+    def api_base_url(self) -> str:
+        return self._api_base_url
+
+    def update_api_base_url(self, api_base_url: str) -> None:
+        """Panelden GitHub API adresi (GHE) degistirildiginde cagrilir -- eski host icin
+        alinmis cache'li token'i da dusurur (farkli host icin gecerli olmayabilir)."""
+        api_base_url = api_base_url.rstrip("/")
+        if api_base_url != self._api_base_url:
+            self._api_base_url = api_base_url
+            self._cached = None
+
     def get_token(self, now: Optional[float] = None) -> str:
         now = time.time() if now is None else now
         if self._cached is None or now >= (self._cached.expires_at - self._refresh_margin_seconds):

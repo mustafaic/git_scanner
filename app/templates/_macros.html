@@ -33,7 +33,14 @@
 #}
 {% macro confirm_action(id, action, csrf_token, trigger_label, title, body,
                         confirm_label, danger=true, trigger_class="btn") -%}
-<button type="button" class="{{ trigger_class }}{% if danger and trigger_class == 'menu-option' %} is-danger{% endif %}" data-modal-open="{{ id }}">{{ trigger_label }}</button>
+{#- Tetikleyici buton, onay penceresini acmadan ONCE de yikici oldugunu
+   gostermeli -- yoksa kullanici hangi butonun riskli oldugunu tiklamadan
+   anlayamaz. "..." menusundeki secenekler .is-danger (kirmizi metin) alir;
+   bagimsiz .btn tetikleyiciler .btn-danger-outline (kirmizi cerceve) alir --
+   ikisi de nihai onay butonunun (.btn-danger, dolu kirmizi) BIR ONCEKI,
+   daha hafif uyari kademesidir. #}
+{% set extra_class = " is-danger" if (danger and trigger_class == "menu-option") else (" btn-danger-outline" if (danger and trigger_class == "btn") else "") %}
+<button type="button" class="{{ trigger_class }}{{ extra_class }}" data-modal-open="{{ id }}">{{ trigger_label }}</button>
 <dialog class="modal" id="{{ id }}" aria-labelledby="{{ id }}-title">
   <form class="modal-form" method="post" action="{{ action }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -67,14 +74,23 @@
 {%- if f.fix_note == 'range_unbounded' %} <span class="badge badge-warning" title="Advisory kaydında üst sürüm sınırı yok: düzeltilmiş sürümlerde de eşleşebilir. Elle doğrulayın.">üst sınır yok: doğrulayın</span>{% endif -%}
 {%- endmacro %}
 
-{# A4: Altyapi bolumunun sayfalari arasinda gezinme. `current` = etkin sayfanin yolu. #}
-{% macro infra_nav(current) -%}
-<nav class="subnav" aria-label="Altyapı sayfaları">
-  {% for href, label in [("/infra", "Genel bakış"), ("/infra/servers", "Sunucular"), ("/infra/host-findings", "Sunucu bulguları"),
-                         ("/infra/images", "İmajlar"), ("/infra/findings", "İmaj bulguları")] %}
+{# Sidebar'da tek "Varliklar" ogesi: taranan her sey (repo, sunucu, imaj) sekme olarak. `current` = etkin sayfanin yolu. #}
+{% macro assets_nav(current) -%}
+<nav class="subnav" aria-label="Varlık türleri">
+  {% for href, label in [("/repositories", "Repolar"), ("/infra/servers", "Sunucular"), ("/infra/images", "İmajlar")] %}
   <a href="{{ href }}" {% if current == href %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
+{%- endmacro %}
+
+{# Sidebar'da tek "Bulgular" ogesi: kaynak turune gore sekmeler + kaynaklar arasi tek dosya disa aktarimi. #}
+{% macro findings_nav(current) -%}
+<nav class="subnav" aria-label="Bulgu türleri">
+  {% for href, label in [("/findings", "SCA (repo)"), ("/secrets", "Secret"), ("/infra/host-findings", "Sunucu"), ("/infra/findings", "İmaj")] %}
+  <a href="{{ href }}" {% if current == href %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+<p class="hint">Repo (SCA), sunucu ve imaj açık bulguları tek dosyada: <a href="/infra/all-findings/export.csv">CSV</a> ya da <a href="/infra/all-findings/export.json">JSON</a>.</p>
 {%- endmacro %}
 
 {# A4: bulgu durumunu elle degistirme (yalniz admin). RESOLVED secenek degildir. #}
@@ -95,3 +111,59 @@
 </div>
 {%- endmacro %}
 
+
+{# Uzun sonuc listeleri icin sayfalama + "X-Y / toplam Z" ozeti (bkz.
+   scanner-design-system: "devasa, sayfalanmamis liste" bulgusu -- bulgu
+   sayfalari 500-1000 satiri TEK sayfada, sayfalamasiz gosteriyordu).
+   `extra_qs`: mevcut filtre/arama parametreleri, "status=OPEN&q=jq" gibi
+   (page HARIC, page kendisi eklenir) -- boylece sayfa degisince digerleri
+   kaybolmaz. #}
+{% macro result_pagination(path, page, page_size, total, extra_qs="") -%}
+{% if total %}
+{% set start = (page - 1) * page_size + 1 %}
+{% set end = [page * page_size, total] | min %}
+{% set total_pages = ((total - 1) // page_size) + 1 %}
+{% set qs = (extra_qs ~ "&") if extra_qs else "" %}
+<nav class="pagination-nav" aria-label="Sayfalama">
+  <p class="hint pagination">
+    <strong>{{ total | num }}</strong> sonuçtan {{ start | num }}-{{ end | num }} arası gösteriliyor{% if total_pages > 1 %} (sayfa {{ page }} / {{ total_pages }}){% endif %}.
+  </p>
+  {% if total_pages > 1 %}
+  <div class="page-btns">
+    <a class="page-btn {% if page <= 1 %}is-disabled{% endif %}" {% if page > 1 %}href="{{ path }}?{{ qs }}page=1"{% endif %} aria-label="İlk sayfa">&laquo;</a>
+    <a class="page-btn {% if page <= 1 %}is-disabled{% endif %}" {% if page > 1 %}href="{{ path }}?{{ qs }}page={{ page - 1 }}"{% endif %} aria-label="Önceki sayfa">&lsaquo;</a>
+    {% for p in range([page - 2, 1] | max, ([page + 2, total_pages] | min) + 1) %}
+    {% if p == page %}<span class="page-btn active" aria-current="page">{{ p }}</span>
+    {% else %}<a class="page-btn" href="{{ path }}?{{ qs }}page={{ p }}">{{ p }}</a>{% endif %}
+    {% endfor %}
+    <a class="page-btn {% if page >= total_pages %}is-disabled{% endif %}" {% if page < total_pages %}href="{{ path }}?{{ qs }}page={{ page + 1 }}"{% endif %} aria-label="Sonraki sayfa">&rsaquo;</a>
+    <a class="page-btn {% if page >= total_pages %}is-disabled{% endif %}" {% if page < total_pages %}href="{{ path }}?{{ qs }}page={{ total_pages }}"{% endif %} aria-label="Son sayfa">&raquo;</a>
+  </div>
+  {% endif %}
+</nav>
+{% endif %}
+{%- endmacro %}
+
+{# Siralanabilir tablo basligi: tiklaninca ?sort=<field>&dir=asc|desc uretir, aktif
+   sutunda yon okunu gosterir. `default_dir`: bu sutuna ILK tiklandiginda hangi yonden
+   baslansin (metin alanlari icin "asc" dogal, CVSS/skor gibi sayisal alanlar icin
+   "desc" -- en yuksek once -- dogal). #}
+{% macro sort_th(label, field, path, current_sort, current_dir, extra_qs="", default_dir="asc") -%}
+{% set active = current_sort == field %}
+{% set next_dir = ("asc" if current_dir == "desc" else "desc") if active else default_dir %}
+{% set qs = (extra_qs ~ "&") if extra_qs else "" %}
+<th><a class="sortable-th" href="{{ path }}?{{ qs }}sort={{ field }}&dir={{ next_dir }}">{{ label }}{% if active %}<span class="sort-ind">{{ "▲" if current_dir == "asc" else "▼" }}</span>{% endif %}</a></th>
+{%- endmacro %}
+
+{# Sistem sagligi ve Kapsam sayfalari ayni soruyu (veriye guvenebilir miyim?)
+   iki ayri TAM sayfaya bolmustu, "Advisory kaynak tazeligi" tablosu ikisinde
+   de BIREBIR tekrarlaniyordu (kullanici geri bildirimi: birlestirilebilecek
+   birkac menu). Artik tek giris noktasi (sidebar'da sadece "Sistem sagligi"),
+   sekmeler halinde; eski Altyapi "Genel bakis" (imaj/sunucu tarama sagligi) da burada. #}
+{% macro health_nav(active) -%}
+<nav class="subnav" aria-label="Sistem sağlığı sayfaları">
+  <a href="/health" {% if active == "/health" %}class="active" aria-current="page"{% endif %}>Sistem sağlığı</a>
+  <a href="/coverage" {% if active == "/coverage" %}class="active" aria-current="page"{% endif %}>Kapsam (taranamayanlar)</a>
+  <a href="/infra" {% if active == "/infra" %}class="active" aria-current="page"{% endif %}>Altyapı taraması</a>
+</nav>
+{%- endmacro %}

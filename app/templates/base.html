@@ -34,6 +34,10 @@
         Özet
       </a>
       <div class="nav-section-label">Analiz</div>
+      <a href="/scan-history" {% if path.startswith("/scan-history") %}class="active"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+        Tarama geçmişi
+      </a>
       <a href="/analytics/repos" {% if path.startswith("/analytics/repos") %}class="active"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M11 20V4M18 20v-7"/></svg>
         Repo analizi
@@ -47,31 +51,19 @@
         Sunucu analizi
       </a>
       <div class="nav-section-label">Envanter ve bulgular</div>
-      <a href="/repositories" {% if path.startswith("/repositories") %}class="active"{% endif %}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z"/></svg>
-        Repolar
-      </a>
-      <a href="/findings" {% if path.startswith("/findings") %}class="active"{% endif %}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
-        SCA Bulguları
-      </a>
-      <a href="/infra" {% if path.startswith("/infra") %}class="active"{% endif %}>
+      <a href="/repositories" {% if path.startswith("/repositories") or path.startswith("/infra/servers") or path.startswith("/infra/images") %}class="active"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>
-        Altyapı (İmaj/Sunucu)
+        Varlıklar
       </a>
-      <a href="/secrets" {% if path.startswith("/secrets") %}class="active"{% endif %}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="3.5"/><path d="m10.5 13 6-6M15 7l2 2M18 4l2 2"/></svg>
-        Secret Bulguları
+      <a href="/findings" {% if path.startswith("/findings") or path.startswith("/secrets") or path.startswith("/infra/findings") or path.startswith("/infra/host-findings") %}class="active"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+        Bulgular
       </a>
       <a href="/blast-radius" {% if path.startswith("/blast-radius") %}class="active"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
         Blast Radius
       </a>
-      <a href="/coverage" {% if path.startswith("/coverage") %}class="active"{% endif %}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.2 7.6 8 9 4.8-1.4 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
-        Coverage
-      </a>
-      <a href="/health" {% if path.startswith("/health") %}class="active"{% endif %}>
+      <a href="/health" {% if path.startswith("/health") or path.startswith("/coverage") or path == "/infra" %}class="active"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg>
         Sistem sağlığı
       </a>

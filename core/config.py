@@ -175,6 +175,13 @@ class Settings(BaseSettings):
     # Docker secret/dosya yolundan okunur -- DB'ye asla duz metin yazilmaz.
     teams_encryption_key_path: Optional[str] = None
 
+    # NetBox entegrasyonu (2026-12-05 kullanici karari): sunucu ekleme formunda
+    # NetBox'tan cihaz arayip ad/IP'yi onceden doldurmak icin. API key'i Teams
+    # webhook ile AYNI mekanizma (Fernet, core/backup_crypto.py), AYRI bir anahtar
+    # dosyasi -- DB'ye asla duz metin yazilmaz. Bos ise NetBox entegrasyonu
+    # ayarlar sayfasindan acilamaz ("sunucuda yapilandirilmamis" hatasi verir).
+    netbox_encryption_key_path: Optional[str] = None
+
     # Panelden GitHub token ile repo ekleme (hibrit model, 2026-11-10
     # kullanici karari). Teams webhook anahtariyla AYNI mekanizma
     # (Fernet, core/backup_crypto.py), AYRI bir anahtar dosyasi -- admin'in

@@ -1,7 +1,9 @@
 {% extends "base.html" %}
+{% from "_macros.html" import health_nav %}
 {% block title %}Coverage{% endblock %}
 {% block content %}
-<h2>Coverage ve Sağlık</h2>
+<h2>Sistem sağlığı</h2>
+{{ health_nav("/coverage") }}
 
 <div class="card">
   <h3>Hiç taranmamış aktif repolar</h3>
@@ -163,21 +165,6 @@
       </tr>
       {% else %}
       <tr><td colspan="5">Yok.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-
-<div class="card" id="advisory-freshness">
-  <h3>Advisory kaynak tazeliği</h3>
-  <p class="hint">{{ advisory_max_age_hours }} saatten eski kaynak BAYAT sayılır: yeni advisory kaçabilir ve ilgili ekosistemde hiçbir bulgu kapanmaz.</p>
-  <table>
-    <thead><tr><th>Kaynak</th><th>Son başarılı senkron (saat önce)</th><th>Durum</th></tr></thead>
-    <tbody>
-      {% for a in advisory_sources %}
-      <tr><td>{{ a.source }}</td><td>{{ a.age_hours }}</td><td>{% if a.stale %}<span class="badge badge-OPEN">BAYAT</span>{% else %}taze{% endif %}</td></tr>
-      {% else %}
-      <tr><td colspan="3">Henüz başarılı senkron yok.</td></tr>
       {% endfor %}
     </tbody>
   </table>

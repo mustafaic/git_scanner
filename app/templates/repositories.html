@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import confirm_action %}
+{% from "_macros.html" import assets_nav, confirm_action %}
 {% block title %}Repolar{% endblock %}
 {% block content %}
-<h2>Repolar</h2>
+<h2>Varlıklar</h2>
+{{ assets_nav("/repositories") }}
 {% if error %}<div class="flash flash-error">{{ error }}</div>{% endif %}
 
 {% if user.role == "admin" %}

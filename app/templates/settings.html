@@ -4,24 +4,105 @@
 <h2>Ayarlar</h2>
 {% if error %}<div class="flash flash-error">{{ error }}</div>{% endif %}
 
+<h2>Entegrasyonlar</h2>
+
 <div class="card">
-  <h3>SLA hedef süreleri (gün)</h3>
-  <p class="hint">Şirket politikası -- bulgunun ilk görüldüğü günden itibaren kaç gün içinde kapatılması hedeflendiği. Hiçbir bulguyu otomatik kapatmaz, sadece gecikme göstergesi/sıralama içindir.</p>
-  <form method="post" action="/settings/sla">
+  <h3>GitHub</h3>
+  <p class="hint">Repo keşfi GitHub App kurulumunun gördüğü tüm repoları otomatik bulur; panelden PAT ile tekil repo da eklenebilir (bkz. <a href="/repositories">Depolar</a>). GitHub Enterprise (GHE) kullanan şirketler için API adresini burada değiştirin -- ör. <code>https://ghe.sirket.local/api/v3</code>. Boş bırakılırsa sunucu varsayılanı (<code>{{ github_base_url_default }}</code>) kullanılır.</p>
+  <p class="hint"><strong>Not:</strong> bu alan sadece adresi değiştirir. GHE'ye geçerken App kimliği (app id / installation id / private key) sunucu ortam değişkenlerinde kalır -- onların da güncellenip servisin yeniden başlatılması gerekir.
+    {% if github_app_configured %}<span class="badge badge-RESOLVED">App kimliği yapılandırıldı</span>{% else %}<span class="badge badge-ACCEPTED_RISK">App kimliği yapılandırılmadı</span>{% endif %}
+  </p>
+  <form method="post" action="/settings/github">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="kev">KEV'de olan (aktif sömürülen)</label>
-    <input class="input-sm" type="number" id="kev" name="kev" min="1" value="{{ sla_days.kev }}">
-    <label for="cvss_9">CVSS ≥ 9</label>
-    <input class="input-sm" type="number" id="cvss_9" name="cvss_9" min="1" value="{{ sla_days.cvss_9 }}">
-    <label for="cvss_7">CVSS ≥ 7</label>
-    <input class="input-sm" type="number" id="cvss_7" name="cvss_7" min="1" value="{{ sla_days.cvss_7 }}">
-    <label for="cvss_4">CVSS ≥ 4</label>
-    <input class="input-sm" type="number" id="cvss_4" name="cvss_4" min="1" value="{{ sla_days.cvss_4 }}">
-    <label for="default">Diğerleri (skor yok/düşük)</label>
-    <input class="input-sm" type="number" id="default" name="default" min="1" value="{{ sla_days.default }}">
-    <p><button class="btn btn-primary" type="submit">SLA'yı kaydet</button></p>
+    <label for="github_api_base_url">GitHub API adresi</label>
+    <input type="text" id="github_api_base_url" name="api_base_url" value="{{ github.api_base_url }}" placeholder="{{ github_base_url_default }}">
+    <p><button class="btn btn-primary" type="submit">GitHub ayarlarını kaydet</button></p>
   </form>
 </div>
+
+<div class="card">
+  <h3>NetBox entegrasyonu</h3>
+  <p class="hint">Sunucu ekleme formunda NetBox'tan cihaz arayıp ad/IP'yi önceden doldurmak için. NetBox SSH kimlik bilgisi tutmaz -- SSH alanlarını yine elle gireceksiniz. API key sunucuda şifreli saklanır, kaydedildikten sonra bir daha ekranda gösterilmez.</p>
+  {% if not netbox_crypto_ready %}
+  <div class="flash flash-error">Sunucuda NETBOX_ENCRYPTION_KEY_PATH yapılandırılmamış -- API key kaydedilemez.</div>
+  {% endif %}
+  <form method="post" action="/settings/netbox">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="netbox_base_url">NetBox adresi</label>
+    <input type="text" id="netbox_base_url" name="base_url" value="{{ netbox.base_url }}" placeholder="https://netbox.sirket.local">
+    <label for="netbox_api_key">API key
+      {% if netbox.configured %}<span class="badge badge-RESOLVED">yapılandırıldı</span>{% else %}<span class="badge badge-ACCEPTED_RISK">yapılandırılmadı</span>{% endif %}
+    </label>
+    <input type="password" id="netbox_api_key" name="api_key" placeholder="{% if netbox.configured %}değiştirmek için yeni key yapıştırın (boş bırakılırsa mevcut key korunur){% else %}NetBox API token{% endif %}" autocomplete="off">
+    <p><button class="btn btn-primary" type="submit">NetBox ayarlarını kaydet</button></p>
+  </form>
+  {% if netbox.configured %}
+  <form method="post" action="/settings/netbox/test" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn" type="submit">Bağlantıyı test et</button>
+  </form>
+  {% endif %}
+</div>
+
+<h2>Tarama planı</h2>
+
+<div class="card">
+  <h3>Tarama periyotları</h3>
+  <p class="hint">Hangi periyotla tarama yapılacağını belirler. Boş bırakılan alan sunucu varsayılanını kullanır. Sunucu bazlı sıklık/pencere için aşağıdaki "Sunucu tarama zamanlaması" kartına bakın.</p>
+  <form method="post" action="/settings/scan-schedule">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="image_cycle_interval_hours">İmaj tarama periyodu, saat (boş = varsayılan: {{ image_cycle_default }})</label>
+    <input class="input-sm" type="text" id="image_cycle_interval_hours" name="image_cycle_interval_hours" value="{{ scan_schedule.image_cycle_interval_hours or '' }}" placeholder="{{ image_cycle_default }}" maxlength="6">
+    <label for="advisory_db_sync_interval_hours">CVE veritabanı (Trivy/Grype) senkron periyodu, saat (boş = varsayılan: {{ advisory_db_sync_default }})</label>
+    <input class="input-sm" type="text" id="advisory_db_sync_interval_hours" name="advisory_db_sync_interval_hours" value="{{ scan_schedule.advisory_db_sync_interval_hours or '' }}" placeholder="{{ advisory_db_sync_default }}" maxlength="6">
+    <p><button class="btn btn-primary" type="submit">Periyotları kaydet</button></p>
+  </form>
+</div>
+
+<div class="card">
+  <h3>Sunucu tarama zamanlaması</h3>
+  <p class="hint">Sunucu düzenleme ekranındaki kendi sıklık/bakım penceresi önceliklidir -- buradaki değerler yalnız o alanlar boş bırakıldığında ya da genel günlük limit için geçerlidir.</p>
+  <form method="post" action="/settings/host-schedule">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="min_interval_hours">Günlük toplama limiti, saat (boş = sunucu varsayılanı: {{ host_min_interval_default }})</label>
+    <input class="input-sm" type="text" id="min_interval_hours" name="min_interval_hours" value="{{ host_schedule.min_interval_hours or '' }}" placeholder="{{ host_min_interval_default }}" maxlength="6">
+    <label for="default_window">Varsayılan bakım penceresi, UTC (boş = sınır yok; sunucunun kendi penceresi varsa o geçerli)</label>
+    <input class="input-sm" type="text" id="default_window" name="default_window" value="{{ host_schedule.default_window }}" placeholder="22:00-04:00" maxlength="11">
+    <p><button class="btn btn-primary" type="submit">Zamanlamayı kaydet</button></p>
+  </form>
+</div>
+
+<div class="card" id="host-exclusions">
+  <h3>Kapsam: hangi kaynaklar taramaya dahil</h3>
+  <p class="hint">Sunucuları burada aç/kapat edebilirsiniz; devre dışı bırakılana SSH bağlantısı kurulmaz, yeni toplama işi oluşturulmaz. Depo bazlı geçici hariç tutma için <a href="/repositories">Depolar</a> sayfasındaki "Taramadan hariç tut", imaj bazlı hariç tutma için ilgili <a href="/infra/images">imajın detay sayfasındaki</a> aynı aksiyonu kullanın -- üçü de aynı ilkeyle çalışır: gerekçe zorunlu, audit log'a yazılır, mevcut bulgular listede kalır ama güncellenmez. Tüm sunucuları birden durdurmak için <a href="/infra/servers">Sunucular</a> sayfasındaki kill-switch'i kullanın.</p>
+  {% if hosts %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Ortam</th><th>Durum</th><th></th></tr></thead>
+    <tbody>
+      {% for h in hosts %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td>
+        <td>{{ h.environment }}</td>
+        <td>{% if h.enabled %}<span class="badge badge-success">aktif</span>{% else %}<span class="badge badge-neutral">devre dışı</span>{% endif %}</td>
+        <td class="cell-actions">
+          <form method="post" action="/infra/servers/{{ h.id }}/toggle">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn" type="submit">{% if h.enabled %}Devre dışı bırak{% else %}Etkinleştir{% endif %}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="donut-empty">Henüz sunucu yok.</p>
+  {% endif %}
+</div>
+
+<h2>Bildirimler</h2>
 
 <div class="card">
   <h3>İç e-posta bildirimleri</h3>
@@ -38,12 +119,20 @@
     <textarea class="input-md" id="recipients" name="recipients" rows="3">{{ notifications.recipients | join(", ") }}</textarea>
     <p><button class="btn btn-primary" type="submit">Bildirim ayarlarını kaydet</button></p>
   </form>
-  <p class="hint">Teams webhook entegrasyonu için aşağıdaki "Microsoft Teams bildirimleri" kartına bakın.</p>
 </div>
 
 <div class="card" id="digest-preview">
-  <h3>Günlük özet önizlemesi</h3>
-  <p class="hint">E-posta ve Teams'e günde bir kez aynı sade metin gider: yalnız CVSS 7 ve üzeri açıkların son {{ digest_hours }} saatte kapananları ve hâlâ açık olanları. Repo, paket, CVE ya da sunucu adı içermez. Bugünkü verilerle şöyle görünür:</p>
+  <h3>Günlük özet zamanlaması</h3>
+  <p class="hint">E-posta ve Teams'e günde bir kez aynı sade metin gider: yalnız CVSS 7 ve üzeri açıkların son {{ digest_hours }} saatte kapananları ve hâlâ açık olanları. Repo, paket, CVE ya da sunucu adı içermez.</p>
+  <form method="post" action="/settings/digest-schedule">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="digest_interval_hours">Periyot, saat (boş = varsayılan: {{ digest_hours }})</label>
+    <input class="input-sm" type="text" id="digest_interval_hours" name="interval_hours" value="{{ digest_schedule.interval_hours or '' }}" placeholder="24" maxlength="6">
+    <label for="digest_send_hour">Gönderim saati, UTC 0-23 (boş = eşik dolar dolmaz gönder)</label>
+    <input class="input-sm" type="text" id="digest_send_hour" name="send_hour_utc" value="{{ digest_schedule.send_hour_utc if digest_schedule.send_hour_utc is not none else '' }}" placeholder="ör. 7" maxlength="2">
+    <p><button class="btn btn-primary" type="submit">Özet zamanlamasını kaydet</button></p>
+  </form>
+  <p class="hint">Bugünkü verilerle şöyle görünür:</p>
   <p><strong>{{ digest_preview.subject }}</strong></p>
   <pre class="digest-preview">{{ digest_preview.body }}</pre>
 </div>
@@ -77,6 +166,27 @@
     <button class="btn" type="submit">Test mesajı gönder</button>
   </form>
   {% endif %}
+</div>
+
+<h2>Diğer</h2>
+
+<div class="card">
+  <h3>SLA hedef süreleri (gün)</h3>
+  <p class="hint">Şirket politikası -- bulgunun ilk görüldüğü günden itibaren kaç gün içinde kapatılması hedeflendiği. Hiçbir bulguyu otomatik kapatmaz, sadece gecikme göstergesi/sıralama içindir.</p>
+  <form method="post" action="/settings/sla">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="kev">KEV'de olan (aktif sömürülen)</label>
+    <input class="input-sm" type="number" id="kev" name="kev" min="1" value="{{ sla_days.kev }}">
+    <label for="cvss_9">CVSS ≥ 9</label>
+    <input class="input-sm" type="number" id="cvss_9" name="cvss_9" min="1" value="{{ sla_days.cvss_9 }}">
+    <label for="cvss_7">CVSS ≥ 7</label>
+    <input class="input-sm" type="number" id="cvss_7" name="cvss_7" min="1" value="{{ sla_days.cvss_7 }}">
+    <label for="cvss_4">CVSS ≥ 4</label>
+    <input class="input-sm" type="number" id="cvss_4" name="cvss_4" min="1" value="{{ sla_days.cvss_4 }}">
+    <label for="default">Diğerleri (skor yok/düşük)</label>
+    <input class="input-sm" type="number" id="default" name="default" min="1" value="{{ sla_days.default }}">
+    <p><button class="btn btn-primary" type="submit">SLA'yı kaydet</button></p>
+  </form>
 </div>
 
 <div class="card">

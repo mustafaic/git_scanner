@@ -181,6 +181,22 @@ def test_detail_shows_pinned_fingerprint_eol_third_party_and_hides_low_severity(
     assert "ESM gerekli" in c.get(f"/infra/servers/{hid}?show=all").text
 
 
+def test_server_detail_has_no_motor_column_and_supports_sort_and_severity_filter(engine):
+    """Kullanici geri bildirimi: listelerde 'Motor' sutunu gereksiz -- kaldirildi, yerine
+    sutun bazli siralama ve onem derecesi filtresi geldi."""
+    hid = _seed_host(engine)
+    c = _client(engine, "viewer")
+    page = c.get(f"/infra/servers/{hid}?show=all").text
+    assert "<th>Motor</th>" not in page and "Trivy + Grype" not in page
+    assert "sort=severity" in page and "sort=package" in page
+    asc = c.get(f"/infra/servers/{hid}?show=all&sort=severity&dir=asc").text
+    assert asc.index("CVE-2099-0002") < asc.index("CVE-2099-0001")  # artan: dusuk skor once
+    crit = c.get(f"/infra/servers/{hid}?sev=critical").text
+    assert "CVE-2099-0001" in crit and "CVE-2099-0002" not in crit
+    low = c.get(f"/infra/servers/{hid}?sev=low").text  # sev filtresi varsayilan CVSS>=7 gorunumunu ATLAR
+    assert "CVE-2099-0002" in low and "CVE-2099-0001" not in low
+
+
 def test_untrusted_text_is_escaped_everywhere(engine):
     hid = _seed_host(engine)
     S = sessionmaker(bind=engine, future=True)
@@ -335,6 +351,17 @@ def test_host_findings_list_default_view_and_filters(engine):
     assert "uyan sunucu bulgusu yok" in c.get("/infra/host-findings?status=RESOLVED").text
     assert c.get("/infra/host-findings?status=BOGUS").status_code == 200
     assert c.get("/infra/host-findings/999999").status_code == 404 and c.get("/infra/servers/999999").status_code == 404
+
+
+def test_host_findings_list_has_no_motor_column_and_supports_sort_and_severity_filter(engine):
+    _seed_host(engine)
+    c = _client(engine, "viewer")
+    page = c.get("/infra/host-findings?show=all").text
+    assert "<th>Motor</th>" not in page
+    asc = c.get("/infra/host-findings?show=all&sort=severity&dir=asc").text
+    assert asc.index("CVE-2099-0002") < asc.index("CVE-2099-0001")
+    crit = c.get("/infra/host-findings?sev=critical").text
+    assert "CVE-2099-0001" in crit and "CVE-2099-0002" not in crit
 
 
 def test_coverage_shows_host_classes_and_key_mismatch_alert(engine):
