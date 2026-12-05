@@ -4,7 +4,7 @@
 {% macro stat(value, label, tone="plain", href=none, title=none) -%}
 {# tone: plain | primary | alert (deger > 0 ise kirmizi, 0 ise sakin) #}
 <div class="stat {% if tone == 'primary' %}stat-primary{% elif tone == 'alert' %}{% if value %}stat-alert{% else %}stat-zero{% endif %}{% endif %}"{% if title %} title="{{ title }}"{% endif %}>
-  <div class="n">{{ value }}</div>
+  <div class="n">{{ value | num }}</div>
   <div class="l">{% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}{{ label }}{% endif %}</div>
 </div>
 {%- endmacro %}
@@ -15,11 +15,11 @@
   {% for key in ("critical", "high", "medium", "low", "none") %}{% if data.severity[key] %}<span class="seg-{{ key }}" style="width:{{ data.severity_pct[key] }}%"></span>{% endif %}{% endfor %}
 </div>
 <div class="sev-legend">
-  <span><span class="dot" style="background:var(--sev-critical)"></span>Critical ({{ data.severity.critical }})</span>
-  <span><span class="dot" style="background:var(--sev-high)"></span>High ({{ data.severity.high }})</span>
-  <span><span class="dot" style="background:var(--sev-medium)"></span>Medium ({{ data.severity.medium }})</span>
-  <span><span class="dot" style="background:var(--sev-low)"></span>Low ({{ data.severity.low }})</span>
-  {% if data.severity.none %}<span><span class="dot" style="background:var(--sev-none)"></span>Skor yok ({{ data.severity.none }})</span>{% endif %}
+  <span><span class="dot" style="background:var(--sev-critical)"></span>Critical ({{ data.severity.critical | num }})</span>
+  <span><span class="dot" style="background:var(--sev-high)"></span>High ({{ data.severity.high | num }})</span>
+  <span><span class="dot" style="background:var(--sev-medium)"></span>Medium ({{ data.severity.medium | num }})</span>
+  <span><span class="dot" style="background:var(--sev-low)"></span>Low ({{ data.severity.low | num }})</span>
+  {% if data.severity.none %}<span><span class="dot" style="background:var(--sev-none)"></span>Skor yok ({{ data.severity.none | num }})</span>{% endif %}
 </div>
 {% else %}
 <p class="donut-empty">Açık bulgu yok.</p>
@@ -47,7 +47,7 @@
         <circle class="donut-rim" cx="50" cy="50" r="33"></circle>
       </svg>
       <div class="donut-center">
-        <span class="n">{{ chart.total }}</span>
+        <span class="n">{{ chart.total | num }}</span>
         <span class="l">{{ total_label }}</span>
       </div>
     </div>
@@ -55,7 +55,7 @@
       {% for seg in chart.rows %}
       <div class="row">
         <span class="label" title="{{ seg.label }}"><span class="dot" style="background:{{ seg.color }}"></span>{{ seg.label }}</span>
-        <span class="value">{{ seg.value }} <span class="muted">(%{{ seg.pct }})</span></span>
+        <span class="value">{{ seg.value | num }} <span class="muted">(%{{ seg.pct }})</span></span>
       </div>
       {% endfor %}
     </div>
@@ -76,7 +76,7 @@
     <div class="hbar-row">
       <span class="hbar-label" title="{{ row.label }}">{% if row.href %}<a href="{{ row.href }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</span>
       <div class="hbar-track"><div class="hbar-fill" style="width:{{ row.width_pct }}%"></div></div>
-      <span class="hbar-count">{{ row.count }}</span>
+      <span class="hbar-count">{{ row.count | num }}</span>
     </div>
     {% endfor %}
   </div>
@@ -90,7 +90,7 @@
 <div class="card">
   <h3>{{ title }}</h3>
   {% if trend.has_data %}
-  <p class="trend-scale">Dikey eksen: 0 – {{ trend.peak }} açık bulgu</p>
+  <p class="trend-scale">Dikey eksen: 0 – {{ trend.peak | num }} açık bulgu</p>
   <div class="trend-wrap" data-days="{{ trend.days | join(',') }}">
     <svg viewBox="0 0 600 160" preserveAspectRatio="none" class="trend-chart" role="img" aria-label="{{ title }}">
       <line class="trend-base" x1="8" y1="152" x2="592" y2="152"></line>
@@ -101,7 +101,7 @@
   </div>
   <div class="trend-axis"><span>{{ trend.start_label }}</span><span>{{ trend.mid_label }}</span><span>{{ trend.end_label }}</span></div>
   <div class="trend-legend">
-    {% for line in trend.lines %}<span><span class="dot" style="background:{{ line.color }}"></span>{{ line.label }} ({{ line.latest }} şu an açık)</span>{% endfor %}
+    {% for line in trend.lines %}<span><span class="dot" style="background:{{ line.color }}"></span>{{ line.label }} ({{ line.latest | num }} şu an açık)</span>{% endfor %}
   </div>
   <p class="hint">Elle "false positive / kabul edilen risk" kapatılanlar seriye dahil edilmez.</p>
   {% else %}
@@ -119,7 +119,7 @@
     <div>
       <div class="sla-row-header">
         <span>{{ row.label }}</span>
-        <span class="muted">{{ row.on_time }} zamanında, {{ row.overdue }} gecikmiş</span>
+        <span class="muted">{{ row.on_time | num }} zamanında, {{ row.overdue | num }} gecikmiş</span>
       </div>
       <div class="sev-bar">
         <span class="seg-ontime" style="width:{{ row.on_time_pct }}%"></span>

@@ -46,7 +46,7 @@ from core.models import (
 )
 from core.rhel_gate import REASON_RHEL_NOT_VALIDATED, rhel_blocked
 from core.runtime_modules import ENGINE as RUNTIME_ENGINE, build_runtime_sbom, parse_runtime_matches, runtime_components
-from core.settings_store import HOST_KILL_SWITCH_KEY, get_setting
+from core.settings_store import HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting
 from core.worker_protocol import WorkerJob
 from orchestrator import registry as registry_mod
 from orchestrator.engines import EngineSettings, match_inventory
@@ -148,6 +148,11 @@ def cancel_orphan_jobs(session: Session, now: dt.datetime) -> int:
 def schedule_jobs(session: Session, cfg: HostCfg, now: dt.datetime, rng: Callable[[], float] = random.random) -> int:
     if kill_switch_on(session):
         return 0
+    # Admin panelden (Ayarlar) DB'ye yazilmis zamanlama varsa ENV varsayilanini (cfg) ezer --
+    # bkz. app/routes_settings.py::update_host_schedule, core/settings_store.py.
+    schedule_override = get_setting(session, HOST_SCHEDULE_KEY, default={}) or {}
+    min_interval_hours = schedule_override.get("min_interval_hours") or cfg.min_interval_hours
+    default_window = schedule_override.get("default_window") or ""
     busy = set(session.execute(
         select(CollectionJob.host_id).where(CollectionJob.status.in_(ACTIVE_JOB_STATUSES))).scalars().all())
     unprocessed = set(session.execute(
@@ -162,14 +167,14 @@ def schedule_jobs(session: Session, cfg: HostCfg, now: dt.datetime, rng: Callabl
         reason = due_reason(
             now=now, last_collect_at=h.last_collect_at, last_status=h.last_collect_status, last_error=h.last_collect_error,
             last_executed_at=h.last_executed_at, requested_at=h.collect_requested_at,
-            frequency_hours=h.scan_frequency_hours, min_interval_hours=cfg.min_interval_hours,
+            frequency_hours=h.scan_frequency_hours, min_interval_hours=min_interval_hours,
         )
         if reason is None:
             continue
         delay = rng() * cfg.jitter_seconds if reason == "scheduled" else 0
         session.add(CollectionJob(
             host_id=h.id, status="pending", reason=reason, not_before=now + dt.timedelta(seconds=delay),
-            maintenance_window=h.maintenance_window, hostname=h.hostname, ip=h.ip, ssh_port=h.ssh_port, ssh_user=h.ssh_user,
+            maintenance_window=h.maintenance_window or default_window, hostname=h.hostname, ip=h.ip, ssh_port=h.ssh_port, ssh_user=h.ssh_user,
             credential_ref=h.credential_ref, host_key=h.host_key, environment=h.environment,
         ))
         created += 1

@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% set r = row.run %}
+{% block title %}Tarama #{{ r.id }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h2>Tarama #{{ r.id }}</h2>
+  <div class="page-actions"><a class="btn" href="/scan-history">Tarama geçmişi</a></div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+  <table class="kv">
+    <tbody>
+      <tr><td>Kategori</td><td>{{ categories.get(row.category, row.category) }}</td></tr>
+      <tr><td>Hedef</td><td>{{ row.target }}</td></tr>
+      <tr><td>Tür</td><td><code>{{ r.run_type }}</code></td></tr>
+      <tr><td>Durum</td><td>{{ r.status }}{% if r.error %} — <span class="text-danger">{{ r.error }}</span>{% endif %}</td></tr>
+      <tr><td>Başladı / bitti</td><td>{{ r.started_at | ts }} / {% if r.finished_at %}{{ r.finished_at | ts }}{% else %}-{% endif %}</td></tr>
+      <tr><td>Motor</td><td>{{ r.scanner_name or '-' }}{% if r.scanner_version %} {{ r.scanner_version }}{% endif %}</td></tr>
+      {% if r.advisory_db_as_of %}<tr><td>Advisory DB zamanı</td><td>{{ r.advisory_db_as_of | ts }}</td></tr>{% endif %}
+      {% if row.created is not none or row.resolved is not none %}
+      <tr><td>Değişim</td><td>{{ row.created | num if row.created is not none else 0 }} yeni · {{ row.resolved | num if row.resolved is not none else 0 }} kapandı{% if row.reopened %} · {{ row.reopened | num }} yeniden açıldı{% endif %}</td></tr>
+      {% endif %}
+    </tbody>
+  </table>
+  </div>
+  {% if r.details %}
+  <h3>Ham ayrıntı</h3>
+  <div class="table-wrap">
+  <table class="kv">
+    <tbody>
+      {% for key, value in r.details.items() %}<tr><td><code>{{ key }}</code></td><td>{{ value }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h3>Bu taramadan kaynaklanan bulgular</h3>
+  <p class="hint">İlk {{ finding_limit }} bulgu gösterilir.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>Paket</th><th>Zafiyet</th><th>CVSS</th><th>Durum</th></tr></thead>
+    <tbody>
+      {% for f in findings %}
+      <tr class="row-link" data-href="{{ finding_href | replace('{id}', f.id | string) }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="{{ finding_href | replace('{id}', f.id | string) }}">{{ f.package_name }}</a></td>
+        <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+        <td>{{ f.severity_cvss_score | severity_badge }}</td>
+        <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">Bu taramadan kaynaklanan bulgu bulunamadı (ör. hiç yeni/güncellenen bulgu yoktu, ya da bu run'ın bulguları sonradan başka bir taramayla güncellendi).</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

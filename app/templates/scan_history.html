@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_macros.html" import result_pagination %}
+{% block title %}Tarama geçmişi{% endblock %}
+{% block content %}
+{% set status_badge = {"success": "badge-success", "partial": "badge-warning", "failed": "badge-danger", "needs_review": "badge-warning"} %}
+<div class="page-header"><h2>Tarama geçmişi</h2></div>
+<p class="hint">Hangi tarihte/saatte hangi kategori tarandı ve ne değişti. Her satıra tıklayınca o taramanın ayrıntıları görünür.</p>
+<nav class="subnav" aria-label="Tarama kategorileri">
+  <a href="/scan-history" {% if not category %}class="active" aria-current="page"{% endif %}>Tümü</a>
+  {% for key, label in categories.items() %}
+  <a href="/scan-history?category={{ key }}" {% if category == key %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+<div class="table-wrap">
+<table>
+  <thead><tr><th class="col-num">#</th><th>Zaman</th><th>Kategori</th><th>Hedef</th><th>Durum</th><th>Değişim</th></tr></thead>
+  <tbody>
+    {% for row in rows %}
+    {% set r = row.run %}
+    <tr class="row-link" data-href="/scan-history/{{ r.id }}">
+      <td class="col-num">{{ loop.index }}</td>
+      <td><a class="row-link-target" href="/scan-history/{{ r.id }}">{{ r.started_at | ts }}</a></td>
+      <td><span class="badge badge-neutral">{{ categories.get(row.category, row.category) }}</span></td>
+      <td>{{ row.target }}</td>
+      <td><span class="badge {{ status_badge.get(r.status, 'badge-neutral') }}">{{ r.status }}</span></td>
+      <td>
+        {% if row.created is not none or row.resolved is not none %}
+        <span class="muted">{{ row.created | num if row.created is not none else 0 }} yeni · {{ row.resolved | num if row.resolved is not none else 0 }} kapandı{% if row.reopened %} · {{ row.reopened | num }} yeniden açıldı{% endif %}</span>
+        {% else %}<span class="muted">-</span>{% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6">Henüz tarama kaydı yok.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ result_pagination("/scan-history", page, page_size, total, extra_qs) }}
+{% endblock %}

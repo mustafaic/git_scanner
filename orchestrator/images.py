@@ -238,6 +238,8 @@ def acquire_image(session: Session, cfg: ImageCfg, digest: str, reg: Any = regis
         img = Image(digest=digest, status="pending")
         session.add(img)
         session.flush()
+    if img.scan_excluded:
+        return "skipped"
     if not _due_for_attempt(img, now):
         return "skipped"
     sources = pull_sources(session, cfg, digest)
@@ -386,7 +388,9 @@ def images_needing_match(session: Session, db: DbInfo, interval_hours: float = 6
     digests = sorted(digests_in_use(session))
     if not digests:
         return []
-    imgs = session.execute(select(Image).where(Image.digest.in_(digests), Image.status == "ready")).scalars().all()
+    imgs = session.execute(
+        select(Image).where(Image.digest.in_(digests), Image.status == "ready", Image.scan_excluded.is_(False))
+    ).scalars().all()
     return [
         i for i in imgs
         if i.last_matched_at is None or i.last_match_db_as_of != db.updated_at or i.last_match_status != "success" or i.last_matched_at < cutoff

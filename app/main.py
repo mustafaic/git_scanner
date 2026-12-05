@@ -34,6 +34,7 @@ from app import (
     routes_infra,
     routes_owners,
     routes_repos,
+    routes_scan_history,
     routes_secrets,
     routes_settings,
     routes_tokens,
@@ -56,6 +57,7 @@ app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 app.include_router(routes_auth.router)
 app.include_router(routes_dashboard.router)
+app.include_router(routes_scan_history.router)
 app.include_router(routes_analytics.router)
 app.include_router(routes_health.router)
 app.include_router(routes_repos.router)

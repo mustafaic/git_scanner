@@ -62,3 +62,38 @@ Yük ölçümü: [IMPACT_REPORT.md](IMPACT_REPORT.md). Doğruluk: [ACCURACY.md](
 - E-posta bağlandı ve güvenli hale getirildi (sertifika doğrulaması, alıcı alan adı kısıtı, parola dosyası):
   [RUNBOOK.md](RUNBOOK.md) §17. Sahte TLS sunucusuyla uçtan uca denendi.
 - K2 (aksiyon grupları) eklenmeyecek.
+
+## İkinci tur doğrulama (2026-12-04) — 4 yeni commit sonrası regresyon + yeni özellikler
+
+Amaç: gerçek şirket sunucularından önce, Dec 1'den sonra eklenen (günlük özet, summary/analytics/health
+UI, envanter paket arama, unsupported-runtime kapsamı, sunucu düzenleme, bağımlılık/imaj güncellemeleri,
+girdi doğrulaması) her şeyin **çıktı doğruluğu** gerçek veriyle doğrulandı, sadece "çalışıyor" değil.
+Aynı lab VM'leri (`lab-ubuntu` 192.168.56.101, `lab-debian` 192.168.56.102), kullanıcı tarafından yeniden
+açıldı; DB'de Dec 1-2 pilotundan kalan gerçek veriler (2278/1663 host bulgusu, 993 imaj bulgusu) baz alındı.
+
+| Alan | Yöntem | Sonuç |
+|---|---|---|
+| Otomatik test paketi | `pytest tests -q` (test-runner) | **1140 geçti** (önceki turda 1138 — yeni özellik testleri eklenmiş) |
+| Egress denetimi | `deploy/egress-audit/run.sh` | **GEÇTİ**, 0 ihlal, 9 bilinen alan adı |
+| Host tarama (gerçek VM) | "Şimdi tara" + bağımsız SSH (`dpkg -l`) çapraz kontrolü | lab-ubuntu artık başarılı (önceki "failed" VM kapalıyken denenmiş); paket sayıları eşleşti |
+| Yüksek önem bulgu gerçekliği | 2 örnek (imagemagick CVE-2023-34152, glibc CVE-2019-1010022): kurulu sürüm SSH ile, CVE geçerliliği kamu kaynağıyla doğrulandı | Sürüm tam eşleşti; her iki CVE gerçek ve geçerli (glibc'inki tartışmalı ama gerçek, NVD CVSS 9.8 ile DB'deki birebir aynı) |
+| İmaj yaşam döngüsü (IMAGE_NOT_RUNNING/REOPENED) | Container durdur → tara → 993 bulgu RESOLVED/IMAGE_NOT_RUNNING; geri aç → tara → 993 REOPENED | **Geçti.** Not: bu kapanış yalnız 6 saatlik "İmaj taraması" döngüsünde olur, her host taramasında değil — tasarım gereği (reconcile adımı ayrı), hata değil |
+| Host bulgu yaşam döngüsü (RESOLVED/REOPENED) | `jq` CLI kaldırıldı → bulgu AÇIK KALDI (aynı kaynak paketin `libjq1` kütüphanesi hâlâ kuruluydu); `libjq1` de kaldırılınca → RESOLVED; ikisi de geri kurulunca → REOPENED | **Geçti ve doğru tasarımı doğruladı**: kapanma KAYNAK PAKET seviyesinde, tek bir ikili paket değil |
+| Sunucu düzenleme | Owner değişikliği (geçmiş/bulgu korunuyor mu) + pinli SSH anahtarı değişikliği (parmak izi onayı) | Owner değişti, 2278 bulgu/geçmiş korundu; parmak izsiz anahtar değişikliği 400 ile reddedildi, doğru parmak iziyle kabul edildi, orijinal anahtara geri alındı |
+| Envanter paket arama (Blast Radius, yeni) | `jq` araması → gerçek sürümüyle lab-debian'da bulundu; rastgele paket adı → 0 sonuç | Geçti |
+| Unsupported runtime uyarısı (yeni) | `host_scans.details.unsupported_runtime` alanına `podman_rootless_invisible` DB seviyesinde enjekte edilip sunucu detayı + Coverage sayfası kontrol edildi (gerçek VM'ye Podman kurulmadı — mevcut docker tabanlı test kurulumunu bozmamak için) | UI her iki sayfada doğru Türkçe uyarıyı gösterdi; temizlendi |
+| Girdi doğrulaması | Boş adla kullanıcı/API token oluşturma denemesi | İkisi de 400, DB'de kayıt yok |
+| Özet ekranı + kategori analitiği (yeni) | `/`, `/analytics/servers` rakamları (kayıtlı sunucu, açık bulgu, CVSS≥9, KEV, EPSS≥%10) doğrudan SQL ile karşılaştırıldı | **Tüm rakamlar birebir eşleşti** |
+| Sistem sağlığı sayfası (yeni) | Pozitif: 10/10 "Çalışıyor". Negatif: executor heartbeat'i DB'de 2 saat öncesine çekilip "gecikmiş" rozeti kontrol edildi | Her iki durum doğru göründü; temizlendi |
+| Günlük özet e-postası (yeni) | Önizleme SQL ile karşılaştırıldı (repo 0/0, imaj 0/341, sunucu 34/803 — birebir eşleşti); gerçek gönderim geçici yerel SMTP sink'e (TLS'siz, kurum sunucusu yok) yapıldı | Alınan e-posta içeriği önizlemeyle birebir aynı; test ayarları geri alındı |
+| Bağımlılık/araç sürümleri | `PyJWT 2.15.1`, `starlette 1.10.0`, `python-multipart 0.0.34`, `Jinja2 3.1.6` (app); `pip` yok (runtime imajında); `trivy 0.76.2`, `grype 0.122.1`, `osv-scanner 2.7.1` (worker) | REVIEW_2026-12.md'deki kayıtlarla eşleşti |
+
+**Bulunan hata:** yok. Bir an hata gibi görünen durum (jq kaldırılınca bulgu kapanmadı) incelenince KAYNAK PAKET
+eşleştirmesinin doğru çalıştığı anlaşıldı (LIMITATIONS/ASSUMPTIONS'a yeni bir not gerekmiyor, tasarım zaten
+buydu).
+
+**Doğrulanmayanlar (öncekiyle aynı, değişmedi):** RHEL ailesi, iç registry, gerçek kurum SMTP/Teams webhook,
+gerçek Podman/K8s/CRI kurulumu (yalnız DB seviyesinde simüle edildi).
+
+Test sırasında `deploy/.env`'e eklenen geçici SMTP/rate-limit değerleri ve panel bildirim ayarları test
+sonunda geri alındı; repoda iz kalmadı (`git status` temiz).

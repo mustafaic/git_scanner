@@ -2,6 +2,8 @@
 {% from "_charts.html" import stat, severity_bar %}
 {% block title %}Özet{% endblock %}
 {% block content %}
+{% set status_badge = {"success": "badge-success", "partial": "badge-warning", "failed": "badge-danger", "needs_review": "badge-warning"} %}
+{% set cat_labels = {"repo": "Repo", "image": "İmaj", "host": "Sunucu"} %}
 <div class="page-header">
   <h2>Özet</h2>
 </div>
@@ -22,16 +24,21 @@
   <div class="stat-grid compact summary">
     {{ stat(repos.active, "Aktif repo", href="/repositories") }}
     {{ stat(repos.findings.open, "Açık SCA bulgusu", "primary", href="/findings") }}
-    {{ stat(repos.findings.severity.critical, "Kritik (CVSS ≥ 9)", "alert") }}
+    {{ stat(repos.findings.severity.critical + repos.findings.severity.high, "Kritik + Yüksek", "alert") }}
     {{ stat(repos.findings.kev, "KEV (aktif sömürülen)", "alert", title="CISA 'Aktif Olarak Sömürülen Zafiyetler' listesi") }}
-    {{ stat(repos.secrets, "Açık secret bulgusu", "alert", href="/secrets") }}
-    {{ stat(repos.findings.overdue, "SLA'sı geçmiş bulgu", "alert") }}
-    {{ stat(repos.needs_review, "İnceleme gerektiren", "alert") }}
   </div>
   {{ severity_bar(repos.findings) }}
+  {% if repos.secrets or repos.findings.overdue or repos.needs_review %}
+  <p class="hint">
+    {% if repos.secrets %}<strong>{{ repos.secrets | num }}</strong> açık secret bulgusu (<a href="/secrets">bkz.</a>){% endif %}
+    {% if repos.findings.overdue %}{% if repos.secrets %} · {% endif %}<strong>{{ repos.findings.overdue | num }}</strong> SLA'sı geçmiş bulgu{% endif %}
+    {% if repos.needs_review %}{% if repos.secrets or repos.findings.overdue %} · {% endif %}<strong>{{ repos.needs_review | num }}</strong> inceleme gerektiren{% endif %}
+  </p>
+  {% endif %}
   {% else %}
   <p class="donut-empty">Henüz taranan repo yok. <a href="/repositories">Repo ekleyin</a>.</p>
   {% endif %}
+  <p class="hint">Son tarama: {% if repos.last_run %}{{ repos.last_run.at | ts }} <span class="badge {{ status_badge.get(repos.last_run.status, 'badge-neutral') }}">{{ repos.last_run.status }}</span>{% else %}henüz yok{% endif %}</p>
 </section>
 
 <section class="card" id="summary-images" aria-labelledby="summary-images-title">
@@ -42,18 +49,22 @@
   {% if images.images or images.containers or images.findings.open %}
   <div class="stat-grid compact summary">
     {{ stat(images.images, "Kullanımdaki imaj", href="/infra/images") }}
-    {{ stat(images.containers, "Çalışan container") }}
-    {{ stat(images.not_assessed, "Taranamayan container", "alert", href="/coverage#image-coverage") }}
     {{ stat(images.findings.open, "Açık imaj bulgusu", "primary", href="/infra/findings") }}
-    {{ stat(images.findings.severity.critical, "Kritik (CVSS ≥ 9)", "alert") }}
+    {{ stat(images.findings.severity.critical + images.findings.severity.high, "Kritik + Yüksek", "alert") }}
     {{ stat(images.findings.kev, "KEV (aktif sömürülen)", "alert") }}
-    {{ stat(images.findings.patchable, "Yeniden build ile kapanabilir") }}
-    {{ stat(images.eosl, "Ömrü dolmuş (EOL) tabanlı imaj", "alert") }}
   </div>
   {{ severity_bar(images.findings) }}
+  {% if images.not_assessed or images.eosl or images.containers %}
+  <p class="hint">
+    {% if images.containers %}<strong>{{ images.containers | num }}</strong> çalışan container{% endif %}
+    {% if images.not_assessed %}{% if images.containers %} · {% endif %}<strong>{{ images.not_assessed | num }}</strong> taranamayan container (<a href="/coverage#image-coverage">bkz.</a>){% endif %}
+    {% if images.eosl %}{% if images.containers or images.not_assessed %} · {% endif %}<strong>{{ images.eosl | num }}</strong> ömrü dolmuş (EOL) tabanlı imaj{% endif %}
+  </p>
+  {% endif %}
   {% else %}
   <p class="donut-empty">Henüz imaj verisi yok. İmaj taraması varsayılan olarak kapalıdır (RUNBOOK §12).</p>
   {% endif %}
+  <p class="hint">Son tarama: {% if images.last_run %}{{ images.last_run.at | ts }} <span class="badge {{ status_badge.get(images.last_run.status, 'badge-neutral') }}">{{ images.last_run.status }}</span>{% else %}henüz yok{% endif %}</p>
 </section>
 
 <section class="card" id="summary-servers" aria-labelledby="summary-servers-title">
@@ -64,18 +75,49 @@
   {% if hosts.hosts or hosts.findings.open %}
   <div class="stat-grid compact summary">
     {{ stat(hosts.hosts, "Kayıtlı sunucu", href="/infra/servers") }}
-    {{ stat(hosts.collect_failed, "Toplanamayan sunucu", "alert", href="/coverage#host-coverage") }}
-    {{ stat(hosts.never, "Hiç başarılı taranmamış", "alert") }}
-    {{ stat(hosts.eol, "EOL işletim sistemi", "alert") }}
     {{ stat(hosts.findings.open, "Açık sunucu bulgusu", "primary", href="/infra/host-findings") }}
-    {{ stat(hosts.findings.severity.critical, "Kritik (CVSS ≥ 9)", "alert") }}
+    {{ stat(hosts.findings.severity.critical + hosts.findings.severity.high, "Kritik + Yüksek", "alert") }}
     {{ stat(hosts.findings.kev, "KEV (aktif sömürülen)", "alert") }}
-    {{ stat(hosts.findings.patchable, "Yaması olan") }}
   </div>
   {{ severity_bar(hosts.findings) }}
+  {% if hosts.collect_failed or hosts.never or hosts.eol %}
+  <p class="hint">
+    {% if hosts.collect_failed %}<strong>{{ hosts.collect_failed | num }}</strong> toplanamayan sunucu (<a href="/coverage#host-coverage">bkz.</a>){% endif %}
+    {% if hosts.never %}{% if hosts.collect_failed %} · {% endif %}<strong>{{ hosts.never | num }}</strong> hiç başarılı taranmamış{% endif %}
+    {% if hosts.eol %}{% if hosts.collect_failed or hosts.never %} · {% endif %}<strong>{{ hosts.eol | num }}</strong> EOL işletim sistemi{% endif %}
+  </p>
+  {% endif %}
   {% else %}
   <p class="donut-empty">Henüz sunucu yok. <a href="/infra/servers">Sunucu ekleyin</a>.</p>
   {% endif %}
+  <p class="hint">Son tarama: {% if hosts.last_run %}{{ hosts.last_run.at | ts }} <span class="badge {{ status_badge.get(hosts.last_run.status, 'badge-neutral') }}">{{ hosts.last_run.status }}</span>{% else %}henüz yok{% endif %}</p>
 </section>
+
+<section class="card" id="recent-scans" aria-labelledby="recent-scans-title">
+  <div class="page-header">
+    <h3 id="recent-scans-title">Son taramalar</h3>
+    <div class="page-actions"><a class="btn" href="/scan-history">Tümünü gör</a></div>
+  </div>
+  {% if recent_runs %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Zaman</th><th>Kategori</th><th>Hedef</th><th>Durum</th></tr></thead>
+    <tbody>
+      {% for row in recent_runs %}
+      <tr class="row-link" data-href="/scan-history/{{ row.run.id }}">
+        <td><a class="row-link-target" href="/scan-history/{{ row.run.id }}">{{ row.run.started_at | ts }}</a></td>
+        <td><span class="badge badge-neutral">{{ cat_labels.get(row.category, row.category) }}</span></td>
+        <td>{{ row.target }}</td>
+        <td><span class="badge {{ status_badge.get(row.run.status, 'badge-neutral') }}">{{ row.run.status }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="donut-empty">Henüz tarama kaydı yok.</p>
+  {% endif %}
+</section>
+
 <p class="hint">Sayılar tüm önem derecelerini kapsar. Bulgu olmaması "temiz" demek değildir: taranamayanlar <a href="/coverage">Coverage</a> sayfasındadır.</p>
 {% endblock %}

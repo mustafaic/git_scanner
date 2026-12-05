@@ -111,4 +111,27 @@ def test_coverage_shows_blind_spots_unmatched_and_stale_sources(engine):
     assert 'id="blind-spots"' in page and "Git submodule" in page and "vendor/a.js" in page
     assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page  # repo icerigi ESCAPE edilir
     assert 'id="unmatched-packages"' in page and "PyPI:django@2.2.0" in page
-    assert 'id="advisory-freshness"' in page and "BAYAT" in page
+    # Advisory kaynak tazeligi artik ayri bir sayfada degil, /health'te tek yerde
+    # gosteriliyor (coverage.html'deki birebir ayni tekrar kaldirildi).
+    health_page = client.get("/health").text
+    assert 'id="advisory-freshness"' in health_page and "Bayat" in health_page
+
+
+def test_scan_history_lists_runs_by_category_and_detail_shows_change_counts(engine):
+    """Kullanici istegi: ana sayfa cok yogun, gecmise donuk tarama verisi yok -- yeni /scan-history."""
+    Session = sessionmaker(bind=engine, future=True)
+    with Session() as s:
+        s.add(Repository(github_repo_id=9, full_name="acme/sh", owner="acme", name="sh", default_branch="main", visibility="private"))
+        run = ScanRun(run_type="daily_match", repo_id=9, status="success", details={"created": 2, "resolved": 1, "findings": 5})
+        s.add(run)
+        s.commit()
+        run_id = run.id
+    client = _login_client(engine)
+    listing = client.get("/scan-history").text
+    assert "acme/sh" in listing and "2 yeni" in listing and "1 kapandı" in listing
+    assert client.get("/scan-history?category=image").status_code == 200
+    detail = client.get(f"/scan-history/{run_id}").text
+    assert "acme/sh" in detail and "daily_match" in detail
+    assert client.get("/scan-history/999999").status_code == 404
+    home = client.get("/").text
+    assert "Son taramalar" in home and "acme/sh" in home

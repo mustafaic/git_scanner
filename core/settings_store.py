@@ -18,6 +18,31 @@ VIEWER_TRIGGER_KEY = "viewer_manual_trigger"
 TEAMS_KEY = "teams"
 # V3-3 S7: kill-switch -- {"stopped": bool, "by": str, "at": iso}. stopped=True iken executor HICBIR SSH baglantisi kurmaz.
 HOST_KILL_SWITCH_KEY = "host_scan_kill_switch"
+# Admin panelden ayarlanabilir sunucu tarama zamanlamasi (kullanici istegi: "saat kacta
+# yapilacak, siklik ne olacak"). min_interval_hours ENV HOST_MIN_COLLECT_INTERVAL_HOURS'u
+# (core/config.py) ezer -- DB'de deger varsa o kullanilir. default_window: host'un kendi
+# maintenance_window'u BOSSA uygulanan varsayilan 'HH:MM-HH:MM' (UTC); bos string = sinir yok.
+HOST_SCHEDULE_KEY = "host_schedule"
+NETBOX_KEY = "netbox"
+# Admin panelden GitHub API adresi (GHE icin -- ornek: https://ghe.sirket.local/api/v3).
+# Bos = core/config.py GITHUB_API_BASE_URL (env) kullanilir. NOT: GHE'ye gecis GitHub App
+# KIMLIGINI de degistirir (app id / installation id / private key, hepsi env) -- bu alan
+# yalniz adresi degistirir, kimlik degisikligi orchestrator'in yeniden baslatilmasini gerektirir.
+GITHUB_KEY = "github"
+# Admin panelden tarama periyotlari (kullanici istegi: "hangi periyotla tarama yapilacak").
+# Degerler None ise core/config.py'deki ENV varsayilani kullanilir.
+SCAN_SCHEDULE_KEY = "scan_schedule"
+# Gunluk ozetin (e-posta + Teams) gonderim periyodu/saati. send_hour_utc belirtilmisse
+# ozet o saate kadar BEKLER (gun icinde erken tetiklenmez); None = esik dolar dolmaz gonderilir.
+DIGEST_SCHEDULE_KEY = "digest_schedule"
+
+DEFAULT_HOST_SCHEDULE: dict[str, Any] = {"min_interval_hours": None, "default_window": ""}
+# api_key_encrypted: Fernet token (str) ya da None -- DUZ METIN API KEY BURADA ASLA
+# TUTULMAZ (bkz. core/backup_crypto.py, Teams webhook ile AYNI desen).
+DEFAULT_NETBOX: dict[str, Any] = {"base_url": "", "api_key_encrypted": None}
+DEFAULT_GITHUB: dict[str, Any] = {"api_base_url": ""}
+DEFAULT_SCAN_SCHEDULE: dict[str, Any] = {"image_cycle_interval_hours": None, "advisory_db_sync_interval_hours": None}
+DEFAULT_DIGEST_SCHEDULE: dict[str, Any] = {"interval_hours": None, "send_hour_utc": None}
 
 DEFAULT_NOTIFICATIONS: dict[str, Any] = {"email_enabled": False, "recipients": []}
 # webhook_url_encrypted: Fernet token (str) ya da None -- DUZ METIN URL

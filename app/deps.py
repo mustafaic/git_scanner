@@ -162,6 +162,19 @@ def age_label(seconds: object) -> str:
 
 templates.env.filters["age"] = age_label
 
+
+def format_number(value: object) -> str:
+    """Buyuk tam sayilari TR okunurluguyle gosterir: 3886 -> "3.886". Sayi
+    degilse (ör. zaten "-" veya bos) oldugu gibi doner -- stat kutulari ve
+    donut merkezleri bazen sayi olmayan bir yer tutucu da alabiliyor."""
+    try:
+        return f"{int(value):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return str(value)
+
+
+templates.env.filters["num"] = format_number
+
 _RUNTIME_REASONS = {
     "kubernetes_or_cri": "Kubernetes / CRI-O kurulu: bu container'lar listelenmez ve taranmaz",
     "podman_rootless_invisible": "Podman: rootless container'lar görünmez",

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import confirm_action, engine_badges %}
+{% from "_macros.html" import confirm_action, result_pagination, sort_th %}
 {% block title %}{{ host.hostname }}{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -92,11 +92,33 @@
 
 <div class="card">
   <h3>Bulgular</h3>
+  <form method="get" action="/infra/servers/{{ host.id }}" class="filter-bar">
+    <label for="q">Paket adı veya CVE</label>
+    <input type="text" name="q" id="q" value="{{ q }}" placeholder="ör. jq, CVE-2026-...">
+    <button class="btn" type="submit">Ara</button>
+    <label for="sev">Önem derecesi</label>
+    <select name="sev" id="sev" class="auto-submit">
+      <option value="" {% if not sev %}selected{% endif %}>Tümü</option>
+      <option value="critical" {% if sev == "critical" %}selected{% endif %}>Kritik</option>
+      <option value="high" {% if sev == "high" %}selected{% endif %}>Yüksek</option>
+      <option value="medium" {% if sev == "medium" %}selected{% endif %}>Orta</option>
+      <option value="low" {% if sev == "low" %}selected{% endif %}>Düşük</option>
+    </select>
+    {% if show_all %}<input type="hidden" name="show" value="all">{% endif %}
+    {% if sort %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">{% endif %}
+  </form>
   {% if show_all %}<p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/infra/servers/{{ host.id }}">Varsayılan görünüme dön</a></p>
-  {% elif hidden_count %}<p class="hint"><strong>{{ hidden_count }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/servers/{{ host.id }}?show=all">Hepsini göster</a></p>{% endif %}
+  {% elif hidden_count %}<p class="hint"><strong>{{ hidden_count | num }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/servers/{{ host.id }}?show=all">Hepsini göster</a></p>{% endif %}
   <div class="table-wrap">
   <table class="wrap-cells">
-    <thead><tr><th class="col-num">#</th><th>Kaynak paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Motor</th></tr></thead>
+    <thead><tr>
+      <th class="col-num">#</th>
+      {{ sort_th("Kaynak paket", "package", "/infra/servers/" ~ host.id, sort, dir, sort_qs) }}
+      <th>Sürüm</th>
+      {{ sort_th("Zafiyet", "cve", "/infra/servers/" ~ host.id, sort, dir, sort_qs) }}
+      {{ sort_th("CVSS", "severity", "/infra/servers/" ~ host.id, sort, dir, sort_qs, default_dir="desc") }}
+      <th>Risk</th><th>Fix</th>
+    </tr></thead>
     <tbody>
       {% for f in findings %}
       <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
@@ -106,14 +128,14 @@
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
         <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{% if f.fix_note == 'fix_requires_esm' %} <span class="badge badge-warning" title="Düzeltme yalnız Ubuntu Pro/ESM deposunda">ESM gerekli</span>{% endif %}</td>
-        <td>{{ engine_badges(f) }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="8">Bu görünümde bulgu yok.</td></tr>
+      <tr><td colspan="7">Bu görünümde bulgu yok.</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
+  {{ result_pagination("/infra/servers/" ~ host.id, page, page_size, total, extra_qs) }}
 </div>
 
 <div class="card">

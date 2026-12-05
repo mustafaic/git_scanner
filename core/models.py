@@ -27,6 +27,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy import false as sa_false
 from sqlalchemy import true as sa_true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -745,6 +746,11 @@ class Image(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+    # repositories.scan_excluded ile AYNI desen: admin bu imaji gecici olarak cekim/eslestirmeden
+    # cikarabilir (ör. sunulması planlanan bir imaj, kaldirilacak eski bir surum). Mevcut bulgular
+    # listede kalir ama guncellenmez (bkz. orchestrator/images.py acquire_image/images_needing_match).
+    scan_excluded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
+    scan_exclude_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
 class RepoImageRef(Base):

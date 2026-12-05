@@ -1,14 +1,14 @@
 {% extends "base.html" %}
-{% from "_macros.html" import confirm_action, infra_nav %}
+{% from "_macros.html" import assets_nav, confirm_action %}
 {% block title %}Sunucular{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>Sunucular</h2>
+  <h2>Varlıklar</h2>
   <div class="page-actions">
     {% if user.role == "admin" %}<a class="btn btn-primary" href="/infra/servers/new">+ Sunucu ekle</a>{% endif %}
   </div>
 </div>
-{{ infra_nav("/infra/servers") }}
+{{ assets_nav("/infra/servers") }}
 
 {% if enabled and dry %}<div class="flash flash-ok">Kuru envanter modu: yalnız envanter toplanır (eşleştirme ve bulgu yok).</div>{% endif %}
 {% if kill.stopped %}

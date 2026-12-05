@@ -9,7 +9,7 @@ from typing import Dict, List
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
@@ -18,6 +18,7 @@ from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
 from app.finding_export import HOST_FIELDS, host_rows
+from app.list_sort import resolve_sort
 from app.routes_export import csv_response, json_response
 from app.infra_queries import container_assessments, open_counts_by_digest
 from core.config import load_settings
@@ -28,15 +29,41 @@ from core.host_schedule import limit_remaining
 from core.host_validation import ENVIRONMENTS, validate_host_input
 from core.image_model import resolve_for_removed_host
 from core.image_usage import digests_in_use
+from core.netbox_client import NetboxError, list_devices, load_credentials as netbox_credentials
 from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import (
     CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
 )
-from core.settings_store import HOST_KILL_SWITCH_KEY, get_setting, set_setting
+from core.settings_store import DEFAULT_HOST_SCHEDULE, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting, set_setting
 from core.view_policy import host_default_view_clause
 
 router = APIRouter()
 _settings = load_settings()
+FINDINGS_PAGE_SIZE = 100
+
+
+def _search_clause(model, term: str):
+    """Paket adi / CVE kimligi / takma ad uzerinde serbest metin arama (bkz.
+    app/routes_blast_radius.py ile ayni ILIKE deseni) -- uzun, sayfalamasiz
+    bulgu listelerinde tek filtre secenegi bir durum acilir kutusuydu."""
+    like = f"%{term}%"
+    return model.package_name.ilike(like) | model.canonical_vulnerability_id.ilike(like) | cast(model.aliases, String).ilike(like)
+
+
+# severity_badge (app/deps.py) ile AYNI esikler -- filtre secenekleri rozetlerle tutarli olsun.
+_SEV_RANGES = {"critical": (9.0, None), "high": (7.0, 9.0), "medium": (4.0, 7.0), "low": (None, 4.0)}
+
+
+def _sev_clause(model, sev: str):
+    lo, hi = _SEV_RANGES[sev]
+    clause = model.severity_cvss_score.is_not(None)
+    if lo is not None:
+        clause = clause & (model.severity_cvss_score >= lo)
+    if hi is not None:
+        clause = clause & (model.severity_cvss_score < hi)
+    return clause
+
+
 OPEN = ("OPEN", "IN_PROGRESS", "REOPENED")
 _NOTICES = {
     "queued": "Toplama isteği kaydedildi: sıradaki döngüde (bakım penceresi ve kill-switch kurallarıyla) çalışır.",
@@ -87,8 +114,41 @@ def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depe
 
 
 @router.get("/infra/servers/new")
-def server_new_form(request: Request, user: User = Depends(require_admin)):
-    return render_page(request, "infra_server_form.html", {"errors": [], "form": {}, "environments": ENVIRONMENTS}, user=user)
+def server_new_form(
+    request: Request, hostname: str = "", ip: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+):
+    # NetBox secici "bu bilgilerle doldur" linkinden donuste ad/IP onceden
+    # doldurulur (bkz. /infra/servers/new/netbox) -- NetBox SSH bilgisi tutmadigi
+    # icin form tam otomatik gonderilmez, admin diger alanlari elle tamamlar.
+    form = {k: v for k, v in (("hostname", hostname), ("ip", ip)) if v}
+    netbox_available = netbox_credentials(db, _settings) is not None
+    return render_page(
+        request, "infra_server_form.html",
+        {"errors": [], "form": form, "environments": ENVIRONMENTS, "netbox_available": netbox_available},
+        user=user,
+    )
+
+
+@router.get("/infra/servers/new/netbox")
+def server_new_netbox(
+    request: Request, q: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+):
+    creds = netbox_credentials(db, _settings)
+    error = None
+    devices: List[dict] = []
+    if creds is None:
+        error = "NetBox yapılandırılmamış ya da API key çözülemiyor -- bkz. Ayarlar."
+    else:
+        base_url, api_key = creds
+        try:
+            devices = list_devices(base_url, api_key, q=q)
+        except NetboxError:
+            error = "NetBox'a bağlanılamadı (sunucu loglarına bakın)."
+    return render_page(
+        request, "infra_server_netbox_picker.html",
+        {"devices": devices, "q": q, "error": error},
+        user=user,
+    )
 
 
 @router.post("/infra/servers")
@@ -135,28 +195,53 @@ def _host_or_404(db: DbSession, host_id: int) -> Host:
     return host
 
 
+_DETAIL_SORT_COLUMNS = {
+    "package": HostFinding.package_name, "cve": HostFinding.canonical_vulnerability_id,
+    "severity": HostFinding.severity_cvss_score,
+}
+
+
 @router.get("/infra/servers/{host_id}")
 def server_detail(
-    request: Request, host_id: int, show: str = "", notice: str = "", db: DbSession = Depends(get_db),
-    user: User = Depends(require_user),
+    request: Request, host_id: int, show: str = "", notice: str = "", q: str = "", page: int = 1,
+    sev: str = "", sort: str = "", dir: str = "desc",
+    db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
+    page = max(page, 1)
     host = _host_or_404(db, host_id)
     scans = db.execute(select(HostScan).where(HostScan.host_id == host_id).order_by(HostScan.id.desc()).limit(15)).scalars().all()
     latest = next((s for s in scans if s.status in ("success", "partial", "inventory")), None)
     containers = container_assessments(db, _settings.host_image_scan_enabled, host_id)[:500]
     eol_state, eol_date = eol_status(host.os_id, host.os_version_id) if host.os_id else (None, None)
     base = select(HostFinding).where(HostFinding.host_id == host_id, HostFinding.lifecycle_status.in_(OPEN))
+    q = q.strip()
     show_all = show == "all"
+    sev = sev if sev in _SEV_RANGES else ""
     hidden = 0
-    if not show_all:
+    if not show_all and not q and not sev:
         hidden = db.execute(select(func.count()).select_from(base.where(~host_default_view_clause()).subquery())).scalar_one()
         base = base.where(host_default_view_clause())
+    if q:
+        base = base.where(_search_clause(HostFinding, q))
+    if sev:
+        base = base.where(_sev_clause(HostFinding, sev))
+    total = db.execute(select(func.count()).select_from(base.subquery())).scalar_one()
+    sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
+    order_by = (order_expr, HostFinding.id) if order_expr is not None else (
+        HostFinding.kev.desc(), HostFinding.severity_cvss_score.desc().nullslast(), HostFinding.canonical_vulnerability_id)
     findings = db.execute(
-        base.order_by(HostFinding.kev.desc(), HostFinding.severity_cvss_score.desc().nullslast(), HostFinding.canonical_vulnerability_id).limit(1000)
+        base.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
+    # sort_qs: siralama HARIC mevcut filtreler -- sort_th linkleri kendi sort/dir'ini
+    # ekler, extra_qs'teki eski sort/dir'le CAKISMAMALI (ikisi birden eklenirse ilk
+    # gorulen deger kazanir ve tiklama hicbir sey degistirmezdi).
+    sort_qs = "&".join(p for p in (f"q={q}" if q else "", "show=all" if show_all else "", f"sev={sev}" if sev else "") if p)
+    extra_qs = sort_qs + (("&" if sort_qs else "") + f"sort={sort}&dir={dir}" if sort else "")
     return render_page(
         request, "infra_server_detail.html",
         {"host": host, "scans": scans, "latest": latest, "findings": findings, "show_all": show_all, "hidden_count": hidden,
+         "q": q, "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "extra_qs": extra_qs, "sort_qs": sort_qs,
+         "sev": sev, "sort": sort, "dir": dir,
          "kill": kill_switch_state(db), "containers": containers, "eol_state": eol_state, "eol_date": eol_date,
          "image_counts": open_counts_by_digest(db) if containers else {},
          "rhel_blocked": rhel_blocked(host.os_id, host.environment, _settings.rhel_validated),
@@ -243,7 +328,9 @@ def server_toggle(host_id: int, db: DbSession = Depends(get_db), user: User = De
 def server_scan_now(host_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf)):
     host = _host_or_404(db, host_id)
     now = dt.datetime.now(dt.timezone.utc)
-    limited = limit_remaining(host.last_executed_at, _settings.host_min_collect_interval_hours, now) > dt.timedelta(0)
+    schedule = {**DEFAULT_HOST_SCHEDULE, **(get_setting(db, HOST_SCHEDULE_KEY) or {})}
+    min_interval_hours = schedule.get("min_interval_hours") or _settings.host_min_collect_interval_hours
+    limited = limit_remaining(host.last_executed_at, min_interval_hours, now) > dt.timedelta(0)
     if not limited:
         host.collect_requested_at = now  # orchestrator zamanlar (pencere/kill-switch kurallari gecerli)
     record_audit(db, user, "host_scan_requested", "host", str(host.id), {"hostname": host.hostname, "limited": limited})
@@ -317,10 +404,19 @@ def kill_switch(
 # --- host bulgulari ---------------------------------------------------------------------------
 
 
+_LIST_SORT_COLUMNS = {
+    "package": HostFinding.package_name, "cve": HostFinding.canonical_vulnerability_id,
+    "severity": HostFinding.severity_cvss_score, "status": HostFinding.lifecycle_status,
+}
+
+
 @router.get("/infra/host-findings")
 def host_findings(
-    request: Request, status: str = "", show: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
+    request: Request, status: str = "", show: str = "", q: str = "", page: int = 1,
+    sev: str = "", sort: str = "", dir: str = "desc",
+    db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
+    page = max(page, 1)
     statuses = ["OPEN", "IN_PROGRESS", "REOPENED", "RESOLVED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK"]
     query = select(HostFinding)
     if status in statuses:
@@ -328,18 +424,37 @@ def host_findings(
     else:
         status = ""
         query = query.where(HostFinding.lifecycle_status.in_(OPEN))
+    q = q.strip()
     show_all = show == "all"
+    sev = sev if sev in _SEV_RANGES else ""
     hidden = 0
-    if not show_all:
+    # Bir arama terimi ya da onem derecesi filtresi girilmisse varsayilan CVSS/KEV
+    # filtresi ATLANIR: kullanici zaten belirli bir paket/CVE/seviye ariyor, dusuk
+    # siddetli oldugu icin sessizce "sonuc yok" gostermek (bildirilen hata -- jq
+    # CVSS 5.5, arama 0 sonuc donduruyordu) aramayi guvenilmez kilardi.
+    if not show_all and not q and not sev:
         hidden = db.execute(select(func.count()).select_from(query.where(~host_default_view_clause()).subquery())).scalar_one()
         query = query.where(host_default_view_clause())
+    if q:
+        query = query.where(_search_clause(HostFinding, q))
+    if sev:
+        query = query.where(_sev_clause(HostFinding, sev))
+    total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+    sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)
+    order_by = (order_expr, HostFinding.id) if order_expr is not None else (
+        HostFinding.kev.desc(), HostFinding.severity_cvss_score.desc().nullslast(), HostFinding.first_seen_at.desc())
     findings = db.execute(
-        query.order_by(HostFinding.kev.desc(), HostFinding.severity_cvss_score.desc().nullslast(), HostFinding.first_seen_at.desc()).limit(500)
+        query.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
     names = {h.id: h for h in db.execute(select(Host).where(Host.id.in_({f.host_id for f in findings}))).scalars()} if findings else {}
+    sort_qs = "&".join(p for p in (
+        f"status={status}" if status else "", f"q={q}" if q else "", "show=all" if show_all else "", f"sev={sev}" if sev else "") if p)
+    extra_qs = sort_qs + (("&" if sort_qs else "") + f"sort={sort}&dir={dir}" if sort else "")
     return render_page(
         request, "infra_host_findings.html",
         {"findings": findings, "hosts": names, "status_filter": status, "statuses": statuses, "show_all": show_all, "hidden_count": hidden,
+         "q": q, "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "extra_qs": extra_qs, "sort_qs": sort_qs,
+         "sev": sev, "sort": sort, "dir": dir,
          "rhel_validated": _settings.rhel_validated},
         user=user,
     )

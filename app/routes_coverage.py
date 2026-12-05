@@ -19,8 +19,7 @@ from starlette.requests import Request
 from app.deps import get_db, get_repo_names, render_page, require_user
 from app.infra_queries import host_coverage, image_coverage
 from core.config import load_settings
-from core.config import Settings
-from core.models import DEFAULT_REF, AdvisoryMirrorSync, Repository, ScanRun, ScanTrigger, User
+from core.models import DEFAULT_REF, Repository, ScanRun, ScanTrigger, User
 from core.owners import list_unowned_repo_ids
 
 router = APIRouter()
@@ -115,16 +114,9 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
     ][:50]
     repo_ids |= {r.repo_id for r in unmatched_runs if r.repo_id is not None}
 
-    # B3: advisory kaynagi tazeligi (OSV ekosistemleri + KEV + EPSS), bayat olan isaretli.
-    max_age = Settings.model_fields["advisory_max_age_seconds"].default
-    source_rows = db.execute(
-        select(AdvisoryMirrorSync.source, func.max(AdvisoryMirrorSync.synced_at))
-        .where(AdvisoryMirrorSync.succeeded.is_(True)).group_by(AdvisoryMirrorSync.source).order_by(AdvisoryMirrorSync.source)
-    ).all()
-    advisory_sources = [
-        {"source": r[0], "age_hours": round((now - r[1]).total_seconds() / 3600, 1), "stale": (now - r[1]).total_seconds() > max_age}
-        for r in source_rows
-    ]
+    # B3 (advisory kaynagi tazeligi) KALDIRILDI: health.html'deki "Advisory verisi
+    # tazeligi" tablosuyla BIREBIR AYNI veriyi iki ayri yerde gosteriyordu
+    # (kullanici geri bildirimi). Artik tek yer: /health (bkz. health_nav makrosu).
     repo_names = get_repo_names(db, list(repo_ids))
 
     return render_page(
@@ -135,7 +127,6 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
             "archived_or_fork": archived_or_fork, "unowned_active": unowned_active, "repo_names": repo_names,
             "stale_days_threshold": STALE_DAYS_THRESHOLD, "stale_trigger_minutes": STALE_TRIGGER_MINUTES,
             "blind_spots": blind_spots, "blind_spot_labels": BLIND_SPOT_LABELS, "unmatched_runs": unmatched_runs,
-            "advisory_sources": advisory_sources, "advisory_max_age_hours": max_age // 3600,
             "img": image_coverage(db, _settings.host_image_scan_enabled), "hcov": host_coverage(db, _settings.rhel_validated),
         },
         user=user,

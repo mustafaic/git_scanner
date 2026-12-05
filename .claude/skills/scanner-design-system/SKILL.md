@@ -23,6 +23,7 @@ Tüm renk/typography/spacing/radius/shadow değişkenleri **`app/static/css/toke
 
 - `.card` — içerik kutusu (padding, shadow, radius). Sayfa gövdesindeki her bağımsız blok bir `.card`.
 - `.page-header` — sayfa başlığı + sağa hizalı aksiyonlar (export linkleri, butonlar). Her sayfanın `<h2>`'si bunun içinde olmalı, lone `<p>` içine link gömme.
+- `.subnav` — aynı gruptaki kardeş sayfalar arasında sekme şeridi (2026-12-05, kullanıcı kararı: "aynı kategoridekiler tek menüde"). Sidebar'da her gruba **TEK** öğe düşer, sayfalar sekme olur: Varlıklar (`assets_nav`: Repolar/Sunucular/İmajlar), Bulgular (`findings_nav`: SCA/Secret/Sunucu/İmaj), Analiz (`analytics_nav`), Sistem sağlığı (`health_nav`: sağlık/kapsam/altyapı taraması). Yeni bir varlık ya da bulgu türü eklerken sidebar'a yeni öğe **ekleme**, ilgili macro'ya sekme ekle ve sidebar'daki `active` koşuluna yolunu yaz. Varlıklar/Bulgular/Sistem sağlığı sayfalarında `<h2>` grup adıdır, hangi sayfada olunduğunu etkin sekme gösterir.
 - `.stat-grid` / `.stat` (+ `.stat-primary`, `.stat-alert`, `.stat-zero`) — dashboard KPI kutuları. `.stat-alert` sadece gerçek bir problem sinyaliyse (SLA geçti, KEV>0, açık secret); `.stat-zero` değer 0 ve bu iyi haberse.
 - `.badge` + `.badge-<LIFECYCLE_STATUS>` ve `.sev-critical/high/medium/low` — durum/şiddet rozetleri.
 - `.sev-bar` / `.sev-legend` — şiddet dağılım çubuğu.

@@ -86,6 +86,7 @@
   --row-alt: rgba(16, 21, 27, 0.022);
   --row-hover: rgba(16, 21, 27, 0.04);
   --overlay: rgba(23, 30, 38, 0.45);
+  --scroll-shadow: rgba(16, 21, 27, 0.16);
 
   --radius-sm: 0.35rem;
   --radius-md: 0.65rem;
@@ -140,6 +141,7 @@
     --row-alt: rgba(255, 255, 255, 0.025);
     --row-hover: rgba(255, 255, 255, 0.045);
     --overlay: rgba(0, 0, 0, 0.6);
+    --scroll-shadow: rgba(0, 0, 0, 0.35);
   }
 }
 :root[data-theme="light"] {
@@ -177,6 +179,7 @@
   --row-alt: rgba(16, 21, 27, 0.022);
   --row-hover: rgba(16, 21, 27, 0.04);
   --overlay: rgba(23, 30, 38, 0.45);
+  --scroll-shadow: rgba(16, 21, 27, 0.16);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -213,4 +216,5 @@
   --row-alt: rgba(255, 255, 255, 0.025);
   --row-hover: rgba(255, 255, 255, 0.045);
   --overlay: rgba(0, 0, 0, 0.6);
+  --scroll-shadow: rgba(0, 0, 0, 0.35);
 }

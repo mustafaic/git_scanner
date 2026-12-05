@@ -54,7 +54,17 @@ from core.notifications import (
     smtp_from_config,
     split_recipients,
 )
-from core.settings_store import NOTIFICATIONS_KEY, TEAMS_KEY, get_setting
+from core.settings_store import (
+    DEFAULT_DIGEST_SCHEDULE,
+    DEFAULT_GITHUB,
+    DEFAULT_SCAN_SCHEDULE,
+    DIGEST_SCHEDULE_KEY,
+    GITHUB_KEY,
+    NOTIFICATIONS_KEY,
+    SCAN_SCHEDULE_KEY,
+    TEAMS_KEY,
+    get_setting,
+)
 from orchestrator.canary import record_canary_result, run_canary
 from orchestrator.discovery import (
     fetch_repository_by_name,
@@ -132,6 +142,47 @@ def _repo_has_any_finding(session: Any, repo_id: int, ref: str = DEFAULT_REF) ->
     return session.execute(
         select(Finding.id).where(Finding.repo_id == repo_id, Finding.ref == ref).limit(1)
     ).first() is not None
+
+
+def _resolve_github_base_url(session: Any) -> str:
+    """Ayarlar sayfasindan girilmis GHE adresi varsa onu, yoksa env varsayilanini
+    doner. NOT: GHE'ye gecis App kimligini de (app id/installation id/private key,
+    hepsi env) degistirir -- bu fonksiyon yalnizca adresi cozer."""
+    gh = {**DEFAULT_GITHUB, **(get_setting(session, GITHUB_KEY) or {})}
+    url = (gh.get("api_base_url") or "").strip().rstrip("/")
+    return url or settings.github_api_base_url
+
+
+def _github_base_url(session: Any) -> str:
+    """`_resolve_github_base_url` + varsa paylasilan `_auth` (GitHubAppAuth) nesnesini
+    AYNI adrese senkronlar -- aksi halde token baska bir host icin alinmis olurdu."""
+    base_url = _resolve_github_base_url(session)
+    if isinstance(_auth, GitHubAppAuth):
+        _auth.update_api_base_url(base_url)
+    return base_url
+
+
+def _resolve_scan_schedule(session: Any) -> dict:
+    return {**DEFAULT_SCAN_SCHEDULE, **(get_setting(session, SCAN_SCHEDULE_KEY) or {})}
+
+
+def _image_cycle_interval_hours(session: Any) -> float:
+    value = _resolve_scan_schedule(session).get("image_cycle_interval_hours")
+    return float(value) if value else settings.image_cycle_interval_hours
+
+
+def _advisory_db_sync_interval_hours(session: Any) -> float:
+    value = _resolve_scan_schedule(session).get("advisory_db_sync_interval_hours")
+    return float(value) if value else settings.trivy_db_sync_interval_hours
+
+
+def _resolve_digest_schedule(session: Any) -> dict:
+    return {**DEFAULT_DIGEST_SCHEDULE, **(get_setting(session, DIGEST_SCHEDULE_KEY) or {})}
+
+
+def _digest_interval_hours(session: Any) -> float:
+    value = _resolve_digest_schedule(session).get("interval_hours")
+    return float(value) if value else settings.daily_jobs_interval_hours
 
 
 def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], List[str]]:
@@ -225,7 +276,7 @@ def _process_repo_check_job(job: Job) -> None:
         auth = resolve_auth_for_repo(session, repo, _auth, _repo_token_fernet_key())
 
         try:
-            changed = sync_repository_head(settings.github_api_base_url, auth, repo)
+            changed = sync_repository_head(_github_base_url(session), auth, repo)
         except EmptyRepositoryError:
             LOG.info("Repo %s henuz commit icermiyor, atlaniyor", repo.full_name)
             complete_job(session, job.id)
@@ -245,7 +296,7 @@ def _extract_and_match(session: Any, repo: Repository, auth: Any, ref: str, comm
     staging_dir = Path(settings.staging_dir)
     is_baseline = not _repo_has_any_finding(session, repo.github_repo_id, ref)
     scan_run, changed_contents = extract_repository(
-        session, settings.github_api_base_url, auth, staging_dir, repo, ref=ref, commit_sha=commit_sha,
+        session, _github_base_url(session), auth, staging_dir, repo, ref=ref, commit_sha=commit_sha,
         collect_image_refs=settings.image_scan_enabled,
     )
     if scan_run.status in ("success", "partial") and changed_contents:
@@ -276,7 +327,7 @@ def _process_ref_check_job(job: Job) -> None:
             return
         auth = resolve_auth_for_repo(session, repo, _auth, _repo_token_fernet_key())
         candidates = list_candidate_refs(
-            settings.github_api_base_url, auth, repo, patterns, settings.extra_refs_last_tags,
+            _github_base_url(session), auth, repo, patterns, settings.extra_refs_last_tags,
             settings.extra_refs_max_per_repo,
         )
         to_scan = sync_repo_refs(session, repo.github_repo_id, candidates)
@@ -297,7 +348,7 @@ def _process_image_ref_sync_job(job: Job) -> None:
             complete_job(session, job.id)
             return
         auth = resolve_auth_for_repo(session, repo, _auth, _repo_token_fernet_key())
-        sync_repo_image_refs_from_github(session, settings.github_api_base_url, auth, repo)
+        sync_repo_image_refs_from_github(session, _github_base_url(session), auth, repo)
         complete_job(session, job.id)
 
 
@@ -386,7 +437,7 @@ def _process_onboarding_requests() -> None:
                 req.error_message = "Kayıtlı token çözülemedi (şifreleme anahtarı değişmiş olabilir)."
                 continue
             try:
-                repo_json = fetch_repository_by_name(settings.github_api_base_url, token, req.owner, req.repo_name)
+                repo_json = fetch_repository_by_name(_resolve_github_base_url(session), token, req.owner, req.repo_name)
                 github_repo_id = upsert_single_repository(session, repo_json, discovered_via="manual_pat")
                 encrypted_token = encrypt_bytes(token.encode("utf-8"), key).decode("ascii")
                 now = dt.datetime.now(dt.timezone.utc)
@@ -422,10 +473,11 @@ def _poll_tick() -> None:
         repos = session.execute(
             select(Repository).where(Repository.is_active.is_(True), Repository.scan_excluded.is_(False))
         ).scalars().all()
+        base_url = _github_base_url(session)
     if not repos:
         return
     try:
-        head_shas = poll_head_shas(settings.github_api_base_url, _auth, repos)
+        head_shas = poll_head_shas(base_url, _auth, repos)
     except Exception:  # noqa: BLE001
         LOG.exception("Poll (GraphQL batch HEAD) basarisiz")
         return
@@ -450,14 +502,15 @@ def _poll_loop() -> None:
 
 def _send_daily_digest(
     session: Any, smtp_settings: Optional[SmtpSettings], notify_recipients: List[str],
-    teams_settings: Optional[TeamsSettings] = None, *, force: bool = False,
+    teams_settings: Optional[TeamsSettings] = None, *, force: bool = False, interval_hours: Optional[float] = None,
 ) -> None:
     """master_prompt.md 6: 'Bulgu basina mesaj yok, konsolide'. Icerik sade: kategori basina CVSS >= 7
     'Kapanan' / 'Hala acik' sayilari (core/digest.py). dedup_key=gun bazli -> ayni gun icin ikinci cagri
-    idempotent ATLANIR; `force` (yalniz tools/send_daily_digest.py, sunum/deneme) anahtara zaman ekler."""
+    idempotent ATLANIR; `force` (yalniz tools/send_daily_digest.py, sunum/deneme) anahtara zaman ekler.
+    `interval_hours`: Ayarlar sayfasindan DB override'i (bkz. `_digest_interval_hours`); verilmezse env."""
     if not (smtp_settings and notify_recipients) and not teams_settings:
         return
-    window_start = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=settings.daily_jobs_interval_hours)
+    window_start = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=interval_hours or settings.daily_jobs_interval_hours)
     counts = digest_counts(
         session, window_start, images=settings.image_scan_enabled or settings.host_image_scan_enabled,
         servers=settings.host_scan_enabled)
@@ -569,7 +622,7 @@ def _run_grype_db_sync() -> None:
 
 
 def _grype_db_loop() -> None:
-    _interval_loop("Grype DB mirror", "mirror_grype", settings.trivy_db_sync_interval_hours, _run_grype_db_sync)
+    _interval_loop("Grype DB mirror", "mirror_grype", _advisory_db_sync_interval_hours, _run_grype_db_sync)
 
 
 def _notify_infra() -> None:
@@ -585,7 +638,9 @@ def _notify_infra() -> None:
 
 def _run_image_cycle() -> None:
     """V3-2 D3-D5: referans cozumu -> cekim/envanter -> eslestirme -> lifecycle."""
-    summary = run_image_cycle(ImageCfg.from_settings(settings), match_interval_hours=settings.image_cycle_interval_hours)
+    with session_scope() as session:
+        interval_hours = _image_cycle_interval_hours(session)
+    summary = run_image_cycle(ImageCfg.from_settings(settings), match_interval_hours=interval_hours)
     with session_scope() as session:
         _write_heartbeat(session, "image_scan", summary)
     _notify_infra()
@@ -601,9 +656,16 @@ def _run_host_cycle() -> None:
 
 def _run_daily_digest() -> None:
     with session_scope() as session:
+        schedule = _resolve_digest_schedule(session)
+        send_hour = schedule.get("send_hour_utc")
+        if send_hour is not None and dt.datetime.now(dt.timezone.utc).hour != int(send_hour):
+            # Esik (interval) dolmus ama hedef saat henuz gelmedi -- heartbeat YAZILMAZ, bir
+            # sonraki 10 dk'lik kontrolde tekrar denenir (saat eslesince gonderilir).
+            return
+        interval_hours = float(schedule.get("interval_hours") or settings.daily_jobs_interval_hours)
         smtp_settings, notify_recipients = _build_notification_config(session)
         teams_settings = _build_teams_config(session)
-        _send_daily_digest(session, smtp_settings, notify_recipients, teams_settings)
+        _send_daily_digest(session, smtp_settings, notify_recipients, teams_settings, interval_hours=interval_hours)
         _write_heartbeat(session, "daily_digest")
 
 
@@ -614,20 +676,27 @@ def _run_canary() -> None:
         record_canary_result(session, result)
 
 
-def _interval_loop(name: str, heartbeat_component: str, interval_hours: float, fn: Any, requires_heartbeat: Optional[str] = None) -> None:
+def _interval_loop(
+    name: str, heartbeat_component: str, interval_hours: Any, fn: Any, requires_heartbeat: Optional[str] = None,
+) -> None:
     """Heartbeat yasina bagli periyodik dongu (yeniden baslatmaya dayanikli).
     `requires_heartbeat`: o bilesen en az BIR KEZ calismadan baslama (ör. Hat B,
-    mirror'dan once calisirsa DB yok -> anlamsiz 'failed' kaydi)."""
-    LOG.info("%s loop basladi (interval=%sh)", name, interval_hours)
-    interval_seconds = interval_hours * 3600
+    mirror'dan once calisirsa DB yok -> anlamsiz 'failed' kaydi).
+    `interval_hours`: sabit bir sayi OLABILIR ya da `fn(session) -> float` imzali bir fonksiyon --
+    ikinci durumda Ayarlar sayfasindan degistirilen periyot bir sonraki dongude HEMEN uygulanir
+    (yeniden baslatma gerekmez)."""
+    LOG.info("%s loop basladi", name)
+    interval_seconds = (interval_hours if not callable(interval_hours) else 24.0) * 3600
     while not _stop_event.is_set():
         prereq_age: Optional[float] = None
         try:
             with session_scope() as session:
+                hours = interval_hours(session) if callable(interval_hours) else interval_hours
                 age = _get_heartbeat_age_seconds(session, heartbeat_component)
                 prereq_age = _get_heartbeat_age_seconds(session, requires_heartbeat) if requires_heartbeat else 0
+            interval_seconds = hours * 3600
             if prereq_age is not None and (age is None or age >= interval_seconds):
-                LOG.info("%s calistiriliyor", name)
+                LOG.info("%s calistiriliyor (interval=%sh)", name, hours)
                 fn()
         except Exception:  # noqa: BLE001
             LOG.exception("%s loop dongusunde beklenmeyen hata", name)
@@ -662,11 +731,11 @@ def _ref_check_loop() -> None:
 
 
 def _trivy_db_loop() -> None:
-    _interval_loop("Trivy DB mirror", "mirror_trivy", settings.trivy_db_sync_interval_hours, _run_trivy_db_sync)
+    _interval_loop("Trivy DB mirror", "mirror_trivy", _advisory_db_sync_interval_hours, _run_trivy_db_sync)
 
 
 def _image_loop() -> None:
-    _interval_loop("Imaj taramasi", "image_scan", settings.image_cycle_interval_hours, _run_image_cycle, requires_heartbeat="mirror_trivy")
+    _interval_loop("Imaj taramasi", "image_scan", _image_cycle_interval_hours, _run_image_cycle, requires_heartbeat="mirror_trivy")
 
 
 def _host_loop() -> None:
@@ -682,7 +751,7 @@ def _canary_loop() -> None:
 
 
 def _daily_digest_loop() -> None:
-    _interval_loop("Gunluk ozet", "daily_digest", settings.daily_jobs_interval_hours, _run_daily_digest)
+    _interval_loop("Gunluk ozet", "daily_digest", _digest_interval_hours, _run_daily_digest)
 
 
 @asynccontextmanager
@@ -739,7 +808,9 @@ def discover() -> Dict[str, int]:
     # iskelette kabul edilebilir; dis aga ASLA acilmamali.
     if _auth is None:
         raise HTTPException(status_code=503, detail="GitHub App kimligi yapilandirilmamis")
-    repos_json = list_installation_repositories(settings.github_api_base_url, _auth)
+    with session_scope() as session:
+        base_url = _github_base_url(session)
+    repos_json = list_installation_repositories(base_url, _auth)
     with session_scope() as session:
         count = upsert_repositories(session, repos_json)
         for repo_json in repos_json:

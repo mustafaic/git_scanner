@@ -31,6 +31,7 @@ from core.models import (  # noqa: E402
     NotificationLog, Repository, User,
 )
 from core.notifications import SmtpSettings, TeamsSettings  # noqa: E402
+from cryptography.fernet import Fernet  # noqa: E402
 
 NOW = dt.datetime.now(dt.timezone.utc)
 DIGEST = "sha256:" + "d" * 64
@@ -460,9 +461,14 @@ def test_dashboard_card_subnav_coverage_and_settings(session):
     session.commit()
     home = client.get("/").text
     assert "Açık sunucu bulgusu" in home and "Açık imaj bulgusu" in home and "Henüz sunucu yok" not in home
-    for path in ("/infra", "/infra/servers", "/infra/host-findings", "/infra/images", "/infra/findings"):
+    for path in ("/infra", "/infra/servers", "/infra/host-findings", "/infra/images", "/infra/findings",
+                 "/repositories", "/findings", "/secrets"):
         page = client.get(path).text
         assert 'class="subnav"' in page and f'href="{path}" class="active"' in page, path
+    # Sidebar: repo/sunucu/imaj tek "Varliklar", tum bulgu turleri tek "Bulgular", eski genel bakis "Sistem sagligi" altinda.
+    assert 'href="/repositories" class="active"' in client.get("/infra/servers").text
+    assert 'href="/findings" class="active"' in client.get("/infra/host-findings").text
+    assert 'href="/health" class="active"' in client.get("/infra").text
     coverage = client.get("/coverage").text
     assert "PARTIAL / başarısız imaj eşleştirmesi" in coverage and "grype_db_missing" in coverage
     token = _csrf(client, "/settings")
@@ -470,6 +476,59 @@ def test_dashboard_card_subnav_coverage_and_settings(session):
     assert r.status_code == 200
     events = session.execute(text("SELECT value -> 'events' FROM settings WHERE key = 'notifications_teams' OR key LIKE '%teams%'")).scalar()
     assert events["critical_infra_finding"] is True and events["host_key_mismatch"] is True
+
+
+def test_host_schedule_settings_validate_and_apply(session):
+    client = _client(session)
+    token = _csrf(client, "/settings")
+    bad = client.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "0", "default_window": ""})
+    assert bad.status_code == 400 and "1-336" in bad.text
+    bad_window = client.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "", "default_window": "nope"})
+    assert bad_window.status_code == 400 and "bakım penceresi" in bad_window.text
+    ok = client.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "6", "default_window": "22:00-04:00"})
+    assert ok.status_code == 200 and "zamanlaması kaydedildi" in ok.text
+    stored = session.execute(text("SELECT value FROM settings WHERE key = 'host_schedule'")).scalar()
+    assert stored == {"min_interval_hours": 6.0, "default_window": "22:00-04:00"}
+
+
+def test_host_exclusion_toggle_is_reachable_from_settings_page(session):
+    host = _host(session)
+    client = _client(session)
+    page = client.get("/settings").text
+    assert host.hostname in page and f"/infra/servers/{host.id}/toggle" in page
+    token = _csrf(client, "/settings")
+    r = client.post(f"/infra/servers/{host.id}/toggle", data={"csrf_token": token}, follow_redirects=False)
+    assert r.status_code == 303
+    session.expire_all()
+    assert session.get(Host, host.id).enabled is False
+
+
+def test_netbox_settings_reject_unconfigured_key_and_store_base_url_without_it(session):
+    client = _client(session)
+    token = _csrf(client, "/settings")
+    # Sunucuda NETBOX_ENCRYPTION_KEY_PATH yapilandirilmamis (test ortaminda varsayilan) -- key reddedilmeli.
+    r = client.post("/settings/netbox", data={"csrf_token": token, "base_url": "https://netbox.example", "api_key": "secret-token"})
+    assert r.status_code == 400 and "NETBOX_ENCRYPTION_KEY_PATH" in r.text
+    # Key olmadan sadece adres kaydedilebilir, duz metin hic yazilmaz.
+    r2 = client.post("/settings/netbox", data={"csrf_token": token, "base_url": "https://netbox.example", "api_key": ""})
+    assert r2.status_code == 200 and "secret-token" not in r2.text
+    stored = session.execute(text("SELECT value FROM settings WHERE key = 'netbox'")).scalar()
+    assert stored["base_url"] == "https://netbox.example" and stored["api_key_encrypted"] is None
+
+
+def test_netbox_settings_encrypt_key_and_never_render_it_back(session, monkeypatch, tmp_path):
+    import app.routes_settings as settings_module
+
+    key_path = tmp_path / "netbox.key"
+    key_path.write_bytes(Fernet.generate_key())
+    monkeypatch.setattr(settings_module._settings, "netbox_encryption_key_path", str(key_path))
+    client = _client(session)
+    token = _csrf(client, "/settings")
+    r = client.post("/settings/netbox", data={"csrf_token": token, "base_url": "https://netbox.example", "api_key": "super-secret-token"})
+    assert r.status_code == 200 and "super-secret-token" not in r.text and "yapılandırıldı" in r.text
+    stored = session.execute(text("SELECT value FROM settings WHERE key = 'netbox'")).scalar()
+    assert stored["api_key_encrypted"] and "super-secret-token" not in stored["api_key_encrypted"]
+    assert settings_module._decrypt_netbox_key(stored["api_key_encrypted"]) == "super-secret-token"
 
 
 # --- ozet, kategori analizleri ve sistem sagligi ----------------------------------------------------

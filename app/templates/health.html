@@ -1,12 +1,11 @@
 {% extends "base.html" %}
 {% from "_charts.html" import stat %}
+{% from "_macros.html" import health_nav %}
 {% block title %}Sistem sağlığı{% endblock %}
 {% block content %}
 {% set state_labels = {"ok": ("Çalışıyor", "badge-success"), "stale": ("Gecikmiş", "badge-danger"), "never": ("Henüz çalışmadı", "badge-warning"), "disabled": ("Kapalı", "badge-neutral")} %}
-<div class="page-header">
-  <h2>Sistem sağlığı</h2>
-  <div class="page-actions"><a class="btn" href="/coverage">Taranamayanlar (Coverage)</a></div>
-</div>
+<h2>Sistem sağlığı</h2>
+{{ health_nav("/health") }}
 
 {% if health.canary_failed %}
 <div class="flash flash-error" role="alert" id="canary-alert"><strong>CANARY BAŞARISIZ:</strong> sentetik advisory ile uçtan uca test bulgu üretemedi — hat yeni bulguları kaçırıyor olabilir. Orchestrator loglarına bakın.</div>
@@ -42,7 +41,7 @@
 </div>
 
 <div class="analytics-grid">
-  <div class="card">
+  <div class="card" id="advisory-freshness">
     <h3>Advisory verisi tazeliği</h3>
     <div class="table-wrap">
     <table>

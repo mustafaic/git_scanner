@@ -1,5 +1,7 @@
 """V3-2: Infrastructure Security -- Overview, Images, Findings (imaj CVE'leri).
-Servers sayfasi V3-3'te eklenir. SALT-OKUNUR: panelden imaj bulgusunun durumu degistirilmez.
+Servers sayfasi V3-3'te eklenir. Bulgunun KENDI durumu panelden degistirilmez (bkz. apply_manual_status
+cagrisi altta -- bu sadece bulgu lifecycle'i icin, imaj kaydi icin degil); TEK istisna admin'in imaji
+gecici olarak taramadan haric tutmasi (scan_excluded, repositories.scan_excluded ile AYNI desen).
 
 Imaj/paket/surum/supplier alanlari GUVENILMEYEN metindir: Jinja autoescape + ayristirmada
 uzunluk limitleri (adapters/trivy_image.py). Digest URL parametresi katı regex ile dogrulanir."""
@@ -8,7 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
@@ -16,6 +18,7 @@ from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user, templates
 from app.finding_export import IMAGE_FIELDS, image_rows, unified_rows, UNIFIED_FIELDS
+from app.list_sort import resolve_sort
 from app.routes_export import csv_response, json_response
 from app.infra_queries import (
     DIGEST_RE, OPEN_STATUSES, host_counts, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest,
@@ -77,6 +80,35 @@ def image_reason(code: object) -> str:
 templates.env.filters["image_reason"] = image_reason
 
 _FINDING_STATUSES = ["OPEN", "IN_PROGRESS", "REOPENED", "RESOLVED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK"]
+FINDINGS_PAGE_SIZE = 100
+
+
+def _search_clause(term: str):
+    """Paket adi / CVE kimligi / takma ad uzerinde serbest metin arama (bkz.
+    app/routes_blast_radius.py ile ayni ILIKE deseni)."""
+    like = f"%{term}%"
+    return ImageFinding.package_name.ilike(like) | ImageFinding.canonical_vulnerability_id.ilike(like) | cast(ImageFinding.aliases, String).ilike(like)
+
+
+# severity_badge (app/deps.py) ile AYNI esikler -- filtre secenekleri rozetlerle tutarli olsun.
+_SEV_RANGES = {"critical": (9.0, None), "high": (7.0, 9.0), "medium": (4.0, 7.0), "low": (None, 4.0)}
+
+
+def _sev_clause(sev: str):
+    lo, hi = _SEV_RANGES[sev]
+    clause = ImageFinding.severity_cvss_score.is_not(None)
+    if lo is not None:
+        clause = clause & (ImageFinding.severity_cvss_score >= lo)
+    if hi is not None:
+        clause = clause & (ImageFinding.severity_cvss_score < hi)
+    return clause
+
+
+_DETAIL_SORT_COLUMNS = {
+    "package": ImageFinding.package_name, "cve": ImageFinding.canonical_vulnerability_id,
+    "severity": ImageFinding.severity_cvss_score,
+}
+_LIST_SORT_COLUMNS = {**_DETAIL_SORT_COLUMNS, "status": ImageFinding.lifecycle_status}
 
 
 @router.get("/infra")
@@ -113,7 +145,12 @@ def infra_images(request: Request, db: DbSession = Depends(get_db), user: User =
 
 
 @router.get("/infra/images/{digest}")
-def infra_image_detail(request: Request, digest: str, show: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+def infra_image_detail(
+    request: Request, digest: str, show: str = "", q: str = "", page: int = 1,
+    sev: str = "", sort: str = "", dir: str = "desc",
+    db: DbSession = Depends(get_db), user: User = Depends(require_user),
+):
+    page = max(page, 1)
     if not DIGEST_RE.match(digest):
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
     image = db.get(Image, digest)
@@ -121,50 +158,115 @@ def infra_image_detail(request: Request, digest: str, show: str = "", db: DbSess
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
     refs = referenced_by_digest(db, [digest]).get(digest, [])
     base = select(ImageFinding).where(ImageFinding.image_digest == digest, ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
+    q = q.strip()
     show_all = show == "all"
+    sev = sev if sev in _SEV_RANGES else ""
     hidden = 0
-    if not show_all:
+    if not show_all and not q and not sev:
         hidden = db.execute(select(func.count()).select_from(base.where(~image_default_view_clause()).subquery())).scalar_one()
         base = base.where(image_default_view_clause())
+    if q:
+        base = base.where(_search_clause(q))
+    if sev:
+        base = base.where(_sev_clause(sev))
+    total = db.execute(select(func.count()).select_from(base.subquery())).scalar_one()
+    sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
+    order_by = (order_expr, ImageFinding.id) if order_expr is not None else (
+        ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.canonical_vulnerability_id)
     findings = db.execute(
-        base.order_by(ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.canonical_vulnerability_id).limit(1000)
+        base.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
     cov = image_coverage(db)
+    sort_qs = "&".join(p for p in (f"q={q}" if q else "", "show=all" if show_all else "", f"sev={sev}" if sev else "") if p)
+    extra_qs = sort_qs + (("&" if sort_qs else "") + f"sort={sort}&dir={dir}" if sort else "")
     return render_page(
         request, "infra_image_detail.html",
         {"image": image, "refs": refs, "findings": findings, "repo_names": cov["repo_names"], "show_all": show_all,
          "running": running_by_digest(db, [digest]).get(digest, []),
+         "q": q, "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "extra_qs": extra_qs, "sort_qs": sort_qs,
+         "sev": sev, "sort": sort, "dir": dir,
          "hidden_count": hidden, "counts": open_counts_by_digest(db).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0})},
         user=user,
     )
 
 
+@router.post("/infra/images/{digest}/exclude")
+def exclude_image(
+    digest: str, reason: str = Form(""), db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    if not DIGEST_RE.match(digest):
+        raise HTTPException(status_code=404, detail="imaj bulunamadi")
+    image = db.get(Image, digest)
+    if image is None:
+        raise HTTPException(status_code=404, detail="imaj bulunamadi")
+    if not reason.strip():
+        raise HTTPException(status_code=400, detail="gerekce zorunlu")
+    image.scan_excluded = True
+    image.scan_exclude_reason = reason.strip()
+    record_audit(db, user, "image_scan_excluded", "image", digest, {"reason": reason.strip()})
+    return RedirectResponse(f"/infra/images/{digest}", status_code=303)
+
+
+@router.post("/infra/images/{digest}/unexclude")
+def unexclude_image(
+    digest: str, db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+):
+    if not DIGEST_RE.match(digest):
+        raise HTTPException(status_code=404, detail="imaj bulunamadi")
+    image = db.get(Image, digest)
+    if image is None:
+        raise HTTPException(status_code=404, detail="imaj bulunamadi")
+    image.scan_excluded = False
+    image.scan_exclude_reason = None
+    record_audit(db, user, "image_scan_included", "image", digest)
+    return RedirectResponse(f"/infra/images/{digest}", status_code=303)
+
+
 @router.get("/infra/findings")
 def infra_findings(
-    request: Request, status: str = "", show: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
+    request: Request, status: str = "", show: str = "", q: str = "", page: int = 1,
+    sev: str = "", sort: str = "", dir: str = "desc",
+    db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
+    page = max(page, 1)
     query = select(ImageFinding)
     if status in _FINDING_STATUSES:
         query = query.where(ImageFinding.lifecycle_status == status)
     else:
         status = ""
         query = query.where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
+    q = q.strip()
     show_all = show == "all"
+    sev = sev if sev in _SEV_RANGES else ""
     hidden = 0
-    if not show_all:
+    if not show_all and not q and not sev:
         hidden = db.execute(select(func.count()).select_from(query.where(~image_default_view_clause()).subquery())).scalar_one()
         query = query.where(image_default_view_clause())
+    if q:
+        query = query.where(_search_clause(q))
+    if sev:
+        query = query.where(_sev_clause(sev))
+    total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+    sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)
+    order_by = (order_expr, ImageFinding.id) if order_expr is not None else (
+        ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.first_seen_at.desc())
     findings = db.execute(
-        query.order_by(ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.first_seen_at.desc()).limit(500)
+        query.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
     digests = list({f.image_digest for f in findings})
     refs = referenced_by_digest(db, digests)
     cov = image_coverage(db)
+    sort_qs = "&".join(p for p in (
+        f"status={status}" if status else "", f"q={q}" if q else "", "show=all" if show_all else "", f"sev={sev}" if sev else "") if p)
+    extra_qs = sort_qs + (("&" if sort_qs else "") + f"sort={sort}&dir={dir}" if sort else "")
     return render_page(
         request, "infra_findings.html",
         {"findings": findings, "refs": refs, "repo_names": cov["repo_names"], "status_filter": status,
          "running": running_by_digest(db, digests),
-         "statuses": _FINDING_STATUSES, "show_all": show_all, "hidden_count": hidden},
+         "statuses": _FINDING_STATUSES, "show_all": show_all, "hidden_count": hidden,
+         "q": q, "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "extra_qs": extra_qs, "sort_qs": sort_qs,
+         "sev": sev, "sort": sort, "dir": dir},
         user=user,
     )
 

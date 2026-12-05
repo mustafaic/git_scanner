@@ -91,12 +91,18 @@ main > h2 + p.hint { margin-top: 0.35rem; }
 }
 .sidebar-backdrop { display: none; }
 
+/* Sidebar sayfanin geri kalaniyla BIRLIKTE kaymaz: `position: sticky` +
+   viewport'a esit (min- degil) `height` + kendi `overflow-y` -- boylece
+   icerik viewport'tan uzun olsa bile (kucuk ekran/zoom) sidebar HER ZAMAN
+   tepede sabit kalir ve gerekirse SADECE kendi icinde kayar, sayfa govdesi
+   kaydirildiginda sidebar'in ust/alt parcalarinin ekrandan kaybolmasi
+   (bildirilen hata) yapisal olarak imkansiz hale gelir. */
 .sidebar {
   background: var(--sidebar-bg);
   color: var(--sidebar-text-strong);
   width: 230px;
   flex: 0 0 230px;
-  min-height: 100vh;
+  height: 100vh;
   padding: 1rem 0;
   display: flex;
   flex-direction: column;
@@ -104,6 +110,9 @@ main > h2 + p.hint { margin-top: 0.35rem; }
   top: 0;
   align-self: flex-start;
   border-right: 1px solid var(--sidebar-border);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sidebar-border) transparent;
   transition: background-color var(--duration-base) var(--ease), border-color var(--duration-base) var(--ease);
 }
 .sidebar .brand {
@@ -231,7 +240,28 @@ main { flex: 1; padding: 1.75rem; max-width: 1240px; margin: 0 auto; min-width: 
 .filter-bar select, .filter-bar input { max-width: 220px; width: auto; margin: 0; }
 
 /* ---- Tables ---- */
-.table-wrap { overflow-x: auto; border-radius: var(--radius-md); }
+/* Genis tablolar dar ekranda yatay kayar (`overflow-x: auto`) -- ama bunun
+   mumkun oldugu hicbir gorsel ipucu yoksa (bildirilen hata: mobilde en
+   onemli sutunlar -- "Acik bulgu", "Durum" -- ekran disinda kaliyor, kullanici
+   kaydirmasi gerektigini anlamiyordu) kullanici onu asla kesfetmez. Saf CSS
+   "kaydirma golgesi": `background-attachment: local` olan iki beyaz/yuzey
+   degrade'i KAYDIRILABILIR icerikle BIRLIKTE kayar (kaydirilacak bir sey
+   kalmayinca kenarda kaybolur), `scroll` olan iki koyu golge ise konteynerle
+   sabit kalip kenari HER ZAMAN hafifce golgeler -- boylece kayan golge, daha
+   gorulecek sutun oldugu surece kenarda fiziksel olarak belirir, JS gerekmez. */
+.table-wrap {
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  background-image:
+    linear-gradient(to right, var(--surface), var(--surface)),
+    linear-gradient(to left, var(--surface), var(--surface)),
+    linear-gradient(to right, var(--scroll-shadow), rgba(0, 0, 0, 0)),
+    linear-gradient(to left, var(--scroll-shadow), rgba(0, 0, 0, 0));
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 24px 100%, 24px 100%, 12px 100%, 12px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
 table { border-collapse: collapse; width: 100%; background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius-md); overflow: hidden; }
 th, td { text-align: left; padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--border); font-size: 0.88rem; vertical-align: middle; }
 th { background: var(--bg-alt); color: var(--muted); font-size: 0.78rem; font-weight: 650; }
@@ -260,6 +290,27 @@ td code.secret, td .badge { font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
 .text-danger { color: var(--danger-text); }
 .hint { color: var(--muted); font-size: 0.85rem; }
+.pagination { margin-top: 0.75rem; margin-bottom: 0.4rem; }
+/* Sayfa numarali gezinme (önceki tur sadece "Önceki/Sonraki" metin linkiydi --
+   görsel olarak zayıf bulundu, bkz. kullanıcı geri bildirimi). */
+.pagination-nav { margin-top: 0.5rem; }
+.page-btns { display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; }
+.page-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 2rem; height: 2rem; padding: 0 0.5rem;
+  border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text); font-size: 0.85rem; font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+.page-btn:hover { border-color: var(--brand); }
+.page-btn.active { background: var(--brand); color: var(--brand-contrast); border-color: var(--brand); font-weight: 650; }
+.page-btn.is-disabled { opacity: 0.4; pointer-events: none; }
+/* Siralanabilir tablo basligi (_macros.html::sort_th): baslik metni linke
+   donusur, aktif sutunda yon oku gosterilir -- ayri bir ikon butonu yerine
+   basligin kendisi tiklanir (daha az gorsel gurultu). */
+.sortable-th { color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem; }
+.sortable-th:hover { color: var(--brand); }
+.sort-ind { font-size: 0.7em; }
 .digest-preview { background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 36rem; }
 .checkbox-row { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0.2rem 0 0.2rem; }
 .checkbox-list { display: flex; flex-direction: column; gap: 0.1rem; margin: 0.3rem 0 0.5rem; }
@@ -363,7 +414,21 @@ dialog.modal {
   padding: 0;
   width: min(460px, calc(100vw - 2rem));
   max-height: calc(100vh - 4rem);
-  overflow: auto;
+  /* `white-space` KALITIMLIDIR ve <dialog>, showModal() ile "top layer"da
+     cizilse bile DOM'daki ASIL konumundan (ör. bir tablo satirinin
+     `td.cell-actions { white-space: nowrap }` hucresi) miras almaya devam
+     eder -- menu/tablo satirindaki bir onay penceresinde metin tek satira
+     sigdirilip yatay olarak KIRPILIYORDU (bildirilen hata: yazı yarıda
+     kesiliyor). Modal icerigi, nereye yerlestirilirse yerlestirilsin HER
+     ZAMAN normal sarmali. */
+  white-space: normal;
+  /* YATAY tasma asla olmamali -- icerik (baslik/govde metni) her zaman
+     genisligin icine sarmali, bu yuzden X ekseni gizli, SADECE Y (uzun
+     govde/form) kayar. Daha once ikisi birden `auto` idi: uzun, bosluksuz
+     bir kelime (ör. bir dosya yolu) govdeyi tasirinca tarayici yatay bir
+     kaydirma cubugu da ekliyordu (bildirilen hata). */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 dialog.modal::backdrop {
   background: var(--overlay);
@@ -381,8 +446,8 @@ dialog.modal::backdrop {
 @keyframes backdropIn { from { opacity: 0; } to { opacity: 1; } }
 
 .modal-form { margin: 0; padding: 1.15rem 1.25rem 1.1rem; }
-.modal-title { font-size: 1.05rem; font-weight: 650; margin: 0 0 0.5rem; }
-.modal-body { margin: 0 0 0.9rem; font-size: 0.9rem; color: var(--muted); line-height: 1.5; }
+.modal-title { font-size: 1.05rem; font-weight: 650; margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+.modal-body { margin: 0 0 0.9rem; font-size: 0.9rem; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .modal-form label:first-of-type { margin-top: 0; }
 .modal-form input[type=text], .modal-form input[type=password] { max-width: 100%; }
 .modal-actions {
@@ -428,6 +493,13 @@ button, input[type=submit] { cursor: pointer; }
 .btn-primary:hover { filter: brightness(1.06); }
 .btn-danger { background: var(--accent-red); color: #fff; border-color: var(--accent-red); }
 .btn-danger:hover { filter: brightness(0.94); }
+/* Yikici bir onay penceresini ACAN (ama henuz islemi gerceklestirmeyen)
+   bagimsiz tetikleyici butonlar: dolgu kirmizi (.btn-danger) nihai onay
+   butonuna ayrilir, ama notr .btn ile ayni gorunmesi de risklidir -- kullanici
+   tiklamadan ONCE hangi butonun yikici oldugunu gorebilmeli. Bu ikisi arasinda
+   bir ara adim: kirmizi CERCEVE/metin, dolu arka plan degil. */
+.btn-danger-outline { color: var(--danger-text); border-color: var(--accent-red); }
+.btn-danger-outline:hover { background: var(--danger-bg); border-color: var(--accent-red); }
 .btn:disabled, button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
