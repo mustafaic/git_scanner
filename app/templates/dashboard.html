@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% from "_charts.html" import stat, severity_bar %}
-{% block title %}{{ _("Özet") }}{% endblock %}
 {% block content %}
 {% set cat_labels = {"repo": _("Repo"), "image": _("İmaj"), "host": _("Sunucu")} %}
 {% set i_warn %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endset %}

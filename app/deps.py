@@ -241,12 +241,14 @@ def fix_status_label(status: object, fix_version: object = None) -> Markup:
 
 
 templates.env.filters["fix_status_label"] = fix_status_label
+templates.env.filters["fix_hint"] = lambda status: _(_FIX_STATUS_TOOLTIP[str(status)]) if str(status) in _FIX_STATUS_TOOLTIP else ""
 
 # EPSS (Exploit Prediction Scoring System): bir CVE'nin onumuzdeki 30 gunde
 # gercekten istismar edilme olasiligi tahmini. KEV (zaten somuruluyor) ile EPSS
 # (somurulme olasiligi) birlikte, CVSS'in (teorik siddet) yanina "gercekten onemli mi"
 # sorusuna somut bir sinyal daha ekliyor.
-def epss_badge(score: object) -> Markup:
+def epss_badge(score: object, short: bool = False) -> Markup:
+    """`short`: listelerde yalniz "EPSS %61,7" (etiket title'da)."""
     if score is None or score == "":
         return Markup("")
     try:
@@ -265,7 +267,8 @@ def epss_badge(score: object) -> Markup:
         pct = "%" + f"{numeric * 100:.1f}".replace(".", ",")
     tooltip = _("EPSS {pct}: önümüzdeki 30 gün içinde gerçekten istismar edilme olasılığı tahmini (first.org). {label} olasılık.").format(
         pct=pct, label=label)
-    return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">EPSS {escape(label)} {pct}</span>')
+    text = f"EPSS {pct}" if short else f"EPSS {escape(label)} {pct}"
+    return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">{text}</span>')
 
 
 templates.env.filters["epss_badge"] = epss_badge

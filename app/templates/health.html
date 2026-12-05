@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% from "_charts.html" import stat %}
 {% from "_macros.html" import health_nav %}
-{% block title %}{{ _("Sistem sağlığı") }}{% endblock %}
 {% block content %}
 {% set state_labels = {"ok": (_("Çalışıyor"), "badge-success"), "stale": (_("Gecikmiş"), "badge-danger"), "never": (_("Henüz çalışmadı"), "badge-warning"), "disabled": (_("Kapalı"), "badge-neutral")} %}
 <h2>{{ _("Sistem sağlığı") }}</h2>

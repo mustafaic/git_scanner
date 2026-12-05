@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% from "_macros.html" import assets_nav, confirm_action %}
-{% block title %}{{ _("Sunucular") }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>{{ _("Varlıklar") }}</h2>
@@ -47,7 +46,7 @@
       <td>{% if h.os_id %}{{ h.os_pretty or h.os_id }}{% if h.eosl or eol.get(h.id) == 'eol' %} <span class="badge badge-warning" title="{{ _('İşletim sistemi destek ömrünü doldurmuş: bu host için sonuçlar güvenilir değil') }}">{{ _("EOL") }}</span>{% elif eol.get(h.id) == 'unknown' %} <span class="badge badge-warning">{{ _("EOL_UNKNOWN") }}</span>{% endif %}{% else %}<span class="muted">{{ _("bilinmiyor") }}</span>{% endif %}</td>
       <td>{% if h.last_collect_at %}<span class="ts">{{ h.last_collect_at | ts }}</span>{% if h.last_collect_status == 'ok' %} <span class="badge badge-success" title="ok">{{ _("Başarılı") }}</span>{% else %} <span class="badge badge-warning" title="{{ h.last_collect_error or '' }}">{{ (h.last_collect_error or _('hata'))[:28] }}</span>{% endif %}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}</td>
       <td>{{ c.open if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
-      <td>{% if c and c.actionable %}<a class="count-link" href="/infra/servers/{{ h.id }}?view=actionable#findings">{{ c.actionable | num }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td>{% if c and c.actionable %}<span class="count-strong">{{ c.actionable | num }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td>{{ sc.third_party_count if sc and sc.third_party_count else 0 }}</td>
       <td>{% if h.enabled %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}</td>
     </tr>

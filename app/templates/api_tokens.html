@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% from "_macros.html" import confirm_action %}
-{% block title %}{{ _("API Token'larım") }}{% endblock %}
 {% block content %}
 <div class="page-header"><h2>{{ _("API token'larım") }}</h2></div>
 <p class="hint">{{ _("Read-only API için (") }}<code>GET /api/findings</code>, <code>GET /api/secret-findings</code>) <code>Authorization: Bearer &lt;token&gt;</code> {{ _("header'ı ile kullanılır.") }}</p>

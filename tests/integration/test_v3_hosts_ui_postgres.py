@@ -180,7 +180,7 @@ def test_detail_shows_pinned_fingerprint_eol_third_party_and_hides_low_severity(
     assert "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text and "bulgu bu görünümde gizli" in r.text
     assert "CVE-2099-0002" in c.get(f"/infra/servers/{hid}?show=all").text
     assert "CVE-2099-0002" in c.get(f"/infra/servers/{hid}?view=all").text
-    assert "ESM gerekli" in c.get(f"/infra/servers/{hid}?show=all").text
+    assert "Ubuntu Pro/ESM deposu gerekli" in c.get(f"/infra/servers/{hid}?show=all").text
 
 
 def test_server_detail_has_no_motor_column_and_supports_sort_and_severity_filter(engine):

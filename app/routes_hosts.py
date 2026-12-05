@@ -37,7 +37,7 @@ from core.models import (
     CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
 )
 from core.settings_store import DEFAULT_HOST_SCHEDULE, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting, set_setting
-from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters
+from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from core.view_policy import actionable_clause
 
 LOG = logging.getLogger(__name__)
@@ -185,6 +185,7 @@ def _host_or_404(db: DbSession, host_id: int) -> Host:
 _DETAIL_SORT_COLUMNS = {
     "package": HostFinding.package_name, "cve": HostFinding.canonical_vulnerability_id,
     "severity": HostFinding.severity_cvss_score,
+    "fix": fix_sort_expr(HostFinding),
 }
 
 
@@ -379,6 +380,7 @@ def kill_switch(
 _LIST_SORT_COLUMNS = {
     "package": HostFinding.package_name, "cve": HostFinding.canonical_vulnerability_id,
     "severity": HostFinding.severity_cvss_score, "status": HostFinding.lifecycle_status,
+    "fix": fix_sort_expr(HostFinding),
 }
 
 

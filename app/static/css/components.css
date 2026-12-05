@@ -46,7 +46,7 @@ body:not(.with-sidebar) main {
 
 a { color: var(--brand); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 0.18em; }
-p a, li a, .hint a, .flash a, td a:not(.row-link-target):not(.btn):not(.filter-link) { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--brand) 35%, transparent); text-underline-offset: 0.18em; }
+p a, li a, .hint a, .flash a, td a:not(.row-link-target):not(.btn) { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--brand) 35%, transparent); text-underline-offset: 0.18em; }
 p a:hover, li a:hover, .hint a:hover, .flash a:hover { text-decoration-color: currentColor; }
 
 h2 { font-size: var(--fs-lg); font-weight: 650; line-height: 1.25; margin: 0 0 1rem; letter-spacing: -0.015em; }
@@ -375,6 +375,8 @@ td code.secret, td .badge { font-variant-numeric: tabular-nums; }
   line-height: 1.3;
   white-space: nowrap;
   vertical-align: middle;
+  justify-content: center;
+  text-align: center;
   background: var(--neutral-bg);
   color: var(--neutral-text);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
@@ -1078,35 +1080,6 @@ main > h2.section-title {
 .chip-clear { background: transparent; border-color: transparent; color: var(--muted); }
 .chip-clear:hover { color: var(--text); border-color: var(--border-strong); }
 
-/* Filtrelenebilir sutun basligi: baslik metni (siralama) + huni (deger menusu). */
-.th-inner { display: inline-flex; align-items: center; gap: 0.2rem; }
-.col-filter { display: inline-block; }
-.col-filter > summary.col-filter-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  min-height: 0;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  opacity: 0.7;
-}
-.col-filter > summary.col-filter-btn svg { width: 13px; height: 13px; }
-.col-filter > summary.col-filter-btn:hover, .col-filter[open] > summary.col-filter-btn { opacity: 1; background: var(--surface); border-color: var(--border-strong); color: var(--text); }
-th.is-filtered .col-filter > summary.col-filter-btn { opacity: 1; color: var(--brand); background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 40%, transparent); }
-th.is-filtered { color: var(--text); }
-.col-filter .menu-option.is-selected { color: var(--brand); font-weight: 600; }
-.col-filter .menu-option.is-selected::before { content: "\2713"; display: inline-block; width: 1.1em; }
-.col-filter .menu-option:not(.is-selected) { padding-left: calc(0.65rem + 1.1em); }
-.col-filter .popover-panel { white-space: nowrap; }
-
-/* Hucredeki rozete tiklama = o degere gore filtre. */
-a.filter-link { display: inline-flex; text-decoration: none; border-radius: 999px; }
-a.filter-link:hover { text-decoration: none; }
-a.filter-link:hover .badge, a.filter-link:focus-visible .badge { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px color-mix(in srgb, var(--brand) 55%, transparent); }
 .cell-badges { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 
 /* "Aksiyon alinabilir" KPI: tek olumlu-eylem sinyali -- yesil onay ikonu + ince yesil cizgi
@@ -1115,8 +1088,7 @@ a.filter-link:hover .badge, a.filter-link:focus-visible .badge { box-shadow: 0 0
 .stat-action .l .icon { color: var(--success-text); }
 .mini-stat.is-action .v { color: var(--success-text); }
 .mini-stat.is-action.is-zero .v { color: var(--muted); }
-a.count-link { font-weight: 600; color: var(--success-text); font-variant-numeric: tabular-nums; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--success-text) 35%, transparent); text-underline-offset: 0.18em; }
-a.count-link:hover { text-decoration-color: currentColor; }
+.count-strong { font-weight: 600; color: var(--success-text); font-variant-numeric: tabular-nums; }
 
 /* Bulgu filtre cubugu tek satira sigsin (1280px+): arama kutusu sinirli genislikte. */
 .filter-bar input[type=text] { max-width: 260px; }
@@ -1208,3 +1180,17 @@ a.count-link:hover { text-decoration-color: currentColor; }
   box-shadow: var(--shadow);
 }
 .prefs-floating .seg { border-color: var(--border); }
+
+
+/* ---- Bulgu listesi hucreleri (sade): Onem + Yapilacak ---- */
+.sev-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+.pkg-name { font-weight: 500; }
+.action-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; }
+.action { display: inline-flex; align-items: center; gap: 0.35rem; font-size: var(--fs-sm); line-height: 1.35; }
+.action-update { color: var(--success-text); font-weight: 600; }
+.action-update .icon { flex: 0 0 auto; }
+.action-update code.ver { font-weight: 500; color: var(--text); background: var(--success-bg); }
+.action-info { color: var(--info-text); font-weight: 600; }
+.action-warn { color: var(--warning-text); font-weight: 600; }
+.action-wait { color: var(--muted); }
+.action-note { font-size: var(--fs-xs); color: var(--warning-text); }

@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, case, cast, func, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.i18n import N_
@@ -82,6 +82,14 @@ def search_clause(model: Any, term: str):
     """Paket adi / CVE kimligi / takma ad uzerinde serbest metin arama (ILIKE)."""
     like = f"%{term}%"
     return model.package_name.ilike(like) | model.canonical_vulnerability_id.ilike(like) | cast(model.aliases, String).ilike(like)
+
+
+_FIX_ORDER = {"PATCH_AVAILABLE": 0, "WORKAROUND": 1, "CONSTRAINT_BLOCKED": 2, "NO_FIX_YET": 3, "FIX_UNKNOWN": 4, "WONT_FIX": 5}
+
+
+def fix_sort_expr(model: Any):
+    """"Yapilacak" sutunu siralamasi: artan yonde once guncellenebilenler (yama var)."""
+    return case(*[(model.fix_status == key, rank) for key, rank in _FIX_ORDER.items()], else_=9)
 
 
 def view_clause(model: Any, view: str):

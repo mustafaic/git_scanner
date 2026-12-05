@@ -189,11 +189,11 @@
 
 {# Gorunum aciklamasi + aktif filtre cipleri (tiklayinca o filtre kalkar). #}
 {% macro active_filters(filters) -%}
+{% set hidden = filters.counts.get("all", 0) - filters.counts.get(filters.view, 0) %}
+{% if (filters.view != "all" and hidden > 0) or filters.chips %}
 <div class="filter-summary">
-  <p class="hint">{{ tr(VIEW_HINTS[filters.view]) }} {{ _("Bir rozete ya da sütun başlığındaki") }} <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="{{ _('filtre simgesi') }}"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/></svg> {{ _("simgesine tıklayarak listeyi daraltabilirsiniz.") }}</p>
-  {% set hidden = filters.counts.get("all", 0) - filters.counts.get(filters.view, 0) %}
   {% if filters.view != "all" and hidden > 0 %}
-  <p class="hint" id="hidden-findings-note"><strong>{{ hidden | num }}</strong> {{ _("bulgu bu görünümde gizli; silinmedi, saklanıyor.") }} <a href="{{ url_with(view='all') }}">{{ _("Tümünü göster") }}</a></p>
+  <p class="hint" id="hidden-findings-note"><strong>{{ hidden | num }}</strong> {{ _("bulgu bu görünümde gizli.") }} <a href="{{ url_with(view='all') }}">{{ _("Tümünü göster") }}</a></p>
   {% endif %}
   {% if filters.chips %}
   <div class="chips" aria-label="{{ _('Aktif filtreler') }}">
@@ -204,46 +204,50 @@
   </div>
   {% endif %}
 </div>
+{% endif %}
 {%- endmacro %}
 
-{# Filtrelenebilir sutun basligi: baslik metni (varsa) siralar, huni dugmesi deger menusunu
-   acar. Menu `details.row-menu` oldugu icin app/static/menus.js ile position:fixed konumlanir
-   (.table-wrap'in overflow'u kirpmasin). `options`: [(deger, etiket)]. #}
-{% macro filter_th(label, param, options, current, sort_field=none, current_sort="", current_dir="desc", default_dir="asc") -%}
-<th class="th-filter{% if current %} is-filtered{% endif %}">
-  <div class="th-inner">
-    {% if sort_field %}{{ sort_link(label, sort_field, current_sort, current_dir, default_dir) }}{% else %}<span>{{ label }}</span>{% endif %}
-    <details class="popover row-menu col-filter">
-      <summary class="col-filter-btn" title="{{ _('%(label)s: filtrele', label=label) }}" aria-label="{{ _('%(label)s sütununu filtrele', label=label) }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/></svg></summary>
-      <div class="popover-panel menu-panel">
-        <p class="menu-heading">{{ label }}</p>
-        <a class="menu-option{% if not current %} is-selected{% endif %}" href="{{ url_with(**{param: none}) }}">{{ _("Tümü") }}</a>
-        {% for value, text in options %}
-        <a class="menu-option{% if current == value %} is-selected{% endif %}" href="{{ url_with(**{param: value, 'view': none}) }}">{{ tr(text) }}</a>
-        {% endfor %}
-      </div>
-    </details>
-  </div>
-</th>
+{# ---- Bulgu listesi hucreleri (2026-12-06 sadelestirme) ----
+   Hucreler TIKLANMAZ (filtre linki yok): satirin tamami detay sayfasina gider
+   (app/static/rows.js); siralama yalniz sutun basliginin adina tiklayarak yapilir. #}
+
+{# Paket hucresi: ad + altinda surum. #}
+{% macro package_cell(name, version) -%}
+<div class="cell-stack"><span class="pkg-name">{{ name }}</span><span class="muted">{{ version }}</span></div>
 {%- endmacro %}
 
-{# Hucre rozetleri: rozete tiklamak o degere gore filtreler (satirin geri kalani detaya gider;
-   app/static/rows.js hucre icindeki <a> tiklamalarini satir navigasyonundan haric tutar). #}
-{% macro cvss_cell(score) -%}
-{% set bucket = score | sev_bucket %}
-{% if bucket %}<a class="filter-link" href="{{ url_with(sev=bucket, view=none) }}">{{ score | severity_badge }}</a>{% else %}{{ score | severity_badge }}{% endif %}
+{# Zafiyet hucresi: kimlik; durum "Acik" degilse yaninda durum rozeti. #}
+{% macro vuln_cell(f) -%}
+<div class="cell-stack"><span class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</span>{% if f.lifecycle_status and f.lifecycle_status != "OPEN" %}{{ f.lifecycle_status | status_badge }}{% endif %}</div>
 {%- endmacro %}
 
-{% macro fix_cell(f) -%}
-{% if f.fix_status %}<a class="filter-link" href="{{ url_with(fix=f.fix_status, view=none) }}">{{ f.fix_status | fix_status_label(f.fix_version) }}</a>{% else %}{{ f.fix_status | fix_status_label(f.fix_version) }}{% endif %}
+{# Onem hucresi: CVSS rozeti; KEV (aktif somurulen) ve yalniz YUKSEK istismar olasiligi
+   (EPSS >= %10) ek sinyal olarak gosterilir -- dusuk/orta EPSS detay sayfasinda. #}
+{% macro severity_cell(f) -%}
+<div class="sev-cell">{{ f.severity_cvss_score | severity_badge }}{% if f.kev %}{{ kev_badge() }}{% endif %}{% if f.epss_score is not none and f.epss_score | float >= 0.1 %}{{ f.epss_score | epss_badge(true) }}{% endif %}</div>
 {%- endmacro %}
 
-{% macro kev_cell(f) -%}
-{% if f.kev %}<a class="filter-link" href="{{ url_with(kev=1, view=none) }}">{{ kev_badge() }}</a>{% endif %}
-{%- endmacro %}
-
-{% macro status_cell(status) -%}
-<a class="filter-link" href="{{ url_with(status=status) }}">{{ status | status_badge }}</a>
+{# "Yapilacak" hucresi: kullanicinin ne yapmasi gerektigi tek bakista. Yama varsa
+   "Guncelle -> surum" (eylem), yoksa soluk bir durum metni (bekle / bilinmiyor). #}
+{% macro action_cell(f, note="") -%}
+{% set s = f.fix_status %}
+<div class="action-cell" title="{{ s | fix_hint }}">
+{% if s == "PATCH_AVAILABLE" %}
+  <span class="action action-update"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>{{ _("Güncelle") }}{% if f.fix_version %} <code class="ver">{{ f.fix_version }}</code>{% endif %}</span>
+{% elif s == "WORKAROUND" %}
+  <span class="action action-info">{{ _("Geçici önlem uygula") }}</span>
+{% elif s == "CONSTRAINT_BLOCKED" %}
+  <span class="action action-warn">{{ _("Elle güncelle (sürüm kısıtı)") }}</span>
+{% elif s == "NO_FIX_YET" %}
+  <span class="action action-wait">{{ _("Yama bekleniyor") }}</span>
+{% elif s == "WONT_FIX" %}
+  <span class="action action-wait">{{ _("Düzeltilmeyecek") }}</span>
+{% else %}
+  <span class="action action-wait">{{ _("Yama durumu bilinmiyor") }}</span>
+{% endif %}
+{% if f.fix_note == "fix_requires_esm" %}<span class="action-note">{{ _("Ubuntu Pro/ESM deposu gerekli") }}</span>{% endif %}
+{% if note %}<span class="action-note">{{ note }}</span>{% endif %}
+</div>
 {%- endmacro %}
 
 {# Bulgu listelerinin filtre cubugu: durum (varsa), arama, onem, yama. Gorunum ve siralama

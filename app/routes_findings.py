@@ -16,7 +16,7 @@ from starlette.requests import Request
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
-from app.list_filters import SCA_FIX_VALUES, apply_filters, parse_filters
+from app.list_filters import SCA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from app.list_sort import resolve_sort
 from core.finding_actions import MANUAL_ALLOWED_STATUSES
 from core.models import Finding, FindingEvent, FindingSource, ScanRun, User
@@ -42,6 +42,7 @@ FINDINGS_PAGE_SIZE = 100
 _LIST_SORT_COLUMNS = {
     "package": Finding.package_name, "cve": Finding.canonical_vulnerability_id,
     "severity": Finding.severity_cvss_score, "status": Finding.lifecycle_status,
+    "fix": fix_sort_expr(Finding),
 }
 
 

@@ -28,7 +28,7 @@ from core.config import load_settings
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.models import Image, ImageFinding, ImageFindingEvent, User
 from app.i18n import N_, gettext as _
-from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters
+from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from core.view_policy import image_default_view_clause
 
 router = APIRouter()
@@ -88,6 +88,7 @@ FINDINGS_PAGE_SIZE = 100
 _DETAIL_SORT_COLUMNS = {
     "package": ImageFinding.package_name, "cve": ImageFinding.canonical_vulnerability_id,
     "severity": ImageFinding.severity_cvss_score,
+    "fix": fix_sort_expr(ImageFinding),
 }
 _LIST_SORT_COLUMNS = {**_DETAIL_SORT_COLUMNS, "status": ImageFinding.lifecycle_status}
 

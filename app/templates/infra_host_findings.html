@@ -1,6 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import export_menu, findings_nav, finding_filter_bar, view_tabs, active_filters, sort_th, filter_th, cvss_cell, fix_cell, kev_cell, status_cell, result_pagination %}
-{% block title %}{{ _("Sunucu Bulguları") }}{% endblock %}
+{% from "_macros.html" import export_menu, findings_nav, finding_filter_bar, view_tabs, active_filters, sort_th, package_cell, vuln_cell, severity_cell, action_cell, result_pagination %}
 {% block content %}
 <div class="page-header">
   <h2>{{ _("Bulgular") }}</h2>
@@ -13,15 +12,13 @@
 {{ view_tabs(filters) }}
 {{ active_filters(filters) }}
 <div class="table-wrap">
-<table class="wrap-cells">
+<table>
   <thead><tr>
     <th class="col-num">#</th><th>{{ _("Sunucu") }}</th>
-    {{ sort_th(_("Kaynak paket ve sürüm"), "package", "", sort, dir) }}
-    {{ sort_th(_("Zafiyet"), "cve", "", sort, dir) }}
-    {{ filter_th("CVSS", "sev", filters.sev_options, filters.sev, "severity", sort, dir, "desc") }}
-    {{ filter_th(_("Risk"), "kev", [("1", _("Yalnız KEV (aktif sömürülen)"))], "1" if filters.kev else "") }}
-    {{ filter_th(_("Yama"), "fix", filters.fix_options, filters.fix) }}
-    {{ filter_th(_("Durum"), "status", statuses | status_options, status_filter, "status", sort, dir) }}
+      {{ sort_th(_("Paket"), "package", "", sort, dir) }}
+      {{ sort_th(_("Zafiyet"), "cve", "", sort, dir) }}
+      {{ sort_th(_("Önem"), "severity", "", sort, dir, default_dir="desc") }}
+      {{ sort_th(_("Yapılacak"), "fix", "", sort, dir) }}
   </tr></thead>
   <tbody>
     {% for f in findings %}
@@ -29,15 +26,13 @@
     <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
       <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
       <td class="nowrap"><div class="cell-stack"><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ h.hostname if h else f.host_id }}</a><span class="muted">{{ h.environment if h else '-' }}</span></div></td>
-      <td><div class="cell-stack"><span>{{ f.package_name }}{% if f.binary_packages | length > 1 %} <span class="muted" title="{{ f.binary_packages | map(attribute='name') | join(', ') }}">({{ f.binary_packages | length }} {{ _("paket)") }}</span>{% endif %}</span><span class="muted">{{ f.version }}</span></div></td>
-      <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
-      <td>{{ cvss_cell(f.severity_cvss_score) }}</td>
-      <td><div class="cell-badges">{{ kev_cell(f) }}{{ f.epss_score | epss_badge }}</div></td>
-      <td><div class="cell-badges">{{ fix_cell(f) }}{% if f.fix_note == 'fix_requires_esm' %}<span class="badge badge-warning" title="{{ _('Düzeltme yalnız Ubuntu Pro/ESM deposunda') }}">{{ _("ESM gerekli") }}</span>{% endif %}{% if h and h.os_id == 'rhel' and not rhel_validated %}<span class="badge badge-warning">{{ _("RHEL: doğrulanmadı") }}</span>{% endif %}</div></td>
-      <td>{{ status_cell(f.lifecycle_status) }}</td>
+      <td>{{ package_cell(f.package_name, f.version) }}</td>
+      <td>{{ vuln_cell(f) }}</td>
+      <td>{{ severity_cell(f) }}</td>
+      <td>{{ action_cell(f, _("RHEL: doğrulanmadı") if (h and h.os_id == 'rhel' and not rhel_validated) else "") }}</td>
     </tr>
     {% else %}
-    <tr><td colspan="8">{{ _("Bu filtreye uyan sunucu bulgusu yok.") }}</td></tr>
+    <tr><td colspan="6">{{ _("Bu filtreye uyan sunucu bulgusu yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

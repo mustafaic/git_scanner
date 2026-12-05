@@ -157,7 +157,8 @@ def test_actionable_default_view_and_column_filters(engine):
     client = _login_client(engine)
     page = client.get("/findings").text
     assert "GHSA-patched" in page and "GHSA-lowfix" not in page and "GHSA-nofix" not in page
-    assert 'class="view-tab active"' in page and "fix=PATCH_AVAILABLE" in page  # hucredeki rozet filtre linki
+    assert 'class="view-tab active"' in page and "sort=fix" in page and "Güncelle" in page
+    assert 'class="filter-link"' not in page  # hucreler tiklanmaz (2026-12-06): yalniz satir -> detay
     fixed = client.get("/findings?fix=PATCH_AVAILABLE").text  # acik filtre -> tum siddetler
     assert "GHSA-patched" in fixed and "GHSA-lowfix" in fixed and "GHSA-nofix" not in fixed
     assert "GHSA-nofix" in client.get("/findings?kev=1").text

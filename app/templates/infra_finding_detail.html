@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% from "_macros.html" import engine_badges, status_form %}
-{% block title %}{{ _("İmaj bulgusu") }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>{{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h2>

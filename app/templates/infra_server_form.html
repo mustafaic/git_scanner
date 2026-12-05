@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% block title %}{% if edit_host %}{{ _("Sunucuyu düzenle") }}{% else %}{{ _("Sunucu ekle") }}{% endif %}{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>{% if edit_host %}{{ edit_host.hostname }}{{ _(": düzenle") }}{% else %}{{ _("Sunucu ekle") }}{% endif %}</h2>

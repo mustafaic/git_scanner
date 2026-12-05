@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% from "_macros.html" import assets_nav %}
-{% block title %}{{ _("İmajlar") }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>{{ _("Varlıklar") }}</h2>
@@ -26,7 +25,7 @@
         {% if i.status == 'ready' %}<span class="badge badge-success">{{ _("hazır") }}</span>{% elif i.status == 'not_assessed' %}<span class="badge badge-warning" title="{{ i.not_assessed_reason | image_reason }}">{{ _("NOT_ASSESSED") }}</span>{% else %}<span class="badge badge-neutral">{{ i.status }}</span>{% endif %}
       </div></td>
       <td>{{ c.open if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
-      <td>{% if c and c.actionable %}<a class="count-link" href="/infra/images/{{ i.digest }}?view=actionable#findings">{{ c.actionable | num }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td>{% if c and c.actionable %}<span class="count-strong">{{ c.actionable | num }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td>{{ c.patch if c else 0 }}</td>
       <td>{{ c.no_fix if c else 0 }}</td>
       <td>{% if i.last_matched_at %}<span class="ts">{{ i.last_matched_at | ts }}</span>{% if i.last_match_status != 'success' %} <span class="badge badge-warning" title="{{ i.last_error or '' }}">{{ i.last_match_status }}</span>{% endif %}{% else %}-{% endif %}</td>

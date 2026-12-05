@@ -1,6 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import export_menu, findings_nav, finding_filter_bar, view_tabs, active_filters, sort_th, filter_th, cvss_cell, fix_cell, kev_cell, status_cell, result_pagination %}
-{% block title %}{{ _("SCA Bulguları") }}{% endblock %}
+{% from "_macros.html" import export_menu, findings_nav, finding_filter_bar, view_tabs, active_filters, sort_th, package_cell, vuln_cell, severity_cell, action_cell, result_pagination %}
 {% block content %}
 <div class="page-header">
   <h2>{{ _("Bulgular") }}</h2>
@@ -18,12 +17,9 @@
     <tr>
       <th class="col-num">#</th><th>{{ _("Repo") }}</th>
       {{ sort_th(_("Paket"), "package", "", sort, dir) }}
-      <th>{{ _("Sürüm") }}</th>
       {{ sort_th(_("Zafiyet"), "cve", "", sort, dir) }}
-      {{ filter_th("CVSS", "sev", filters.sev_options, filters.sev, "severity", sort, dir, "desc") }}
-      {{ filter_th(_("Risk"), "kev", [("1", _("Yalnız KEV (aktif sömürülen)"))], "1" if filters.kev else "") }}
-      {{ filter_th(_("Yama"), "fix", filters.fix_options, filters.fix) }}
-      {{ filter_th(_("Durum"), "status", allowed_statuses | status_options, status_filter, "status", sort, dir) }}
+      {{ sort_th(_("Önem"), "severity", "", sort, dir, default_dir="desc") }}
+      {{ sort_th(_("Yapılacak"), "fix", "", sort, dir) }}
       <th>{{ _("SLA") }}</th>
     </tr>
   </thead>
@@ -32,23 +28,20 @@
     <tr class="row-link" data-href="/findings/{{ f.id }}">
       <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
       <td><a class="row-link-target" href="/findings/{{ f.id }}">{{ repo_names.get(f.repo_id, f.repo_id) }}</a>{% if f.ref != '@default' %} <span class="badge" title="{{ _('Varsayılan dal dışı ref') }}">{{ f.ref }}</span>{% endif %}</td>
-      <td>{{ f.package_name }}</td>
-      <td>{{ f.version }}</td>
-      <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
-      <td>{{ cvss_cell(f.severity_cvss_score) }}</td>
-      <td><div class="cell-badges">{{ kev_cell(f) }}{{ f.epss_score | epss_badge }}</div></td>
-      <td>{{ fix_cell(f) }}</td>
-      <td>{{ status_cell(f.lifecycle_status) }}</td>
-      <td>
+      <td>{{ package_cell(f.package_name, f.version) }}</td>
+      <td>{{ vuln_cell(f) }}</td>
+      <td>{{ severity_cell(f) }}</td>
+      <td>{{ action_cell(f) }}</td>
+      <td class="nowrap">
         {% set sla = sla_by_id.get(f.id) %}
         {% if sla %}
           {% if sla.overdue %}<span class="badge badge-danger">{{ -sla.days_remaining }} {{ _("gün gecikmiş") }}</span>
-          {% else %}{{ sla.days_remaining }} {{ _("gün kaldı") }}{% endif %}
-        {% else %}-{% endif %}
+          {% else %}<span class="muted">{{ sla.days_remaining }} {{ _("gün kaldı") }}</span>{% endif %}
+        {% else %}<span class="muted">-</span>{% endif %}
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="10">{{ _("Bu filtreye uyan bulgu yok.") }}</td></tr>
+    <tr><td colspan="7">{{ _("Bu filtreye uyan bulgu yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

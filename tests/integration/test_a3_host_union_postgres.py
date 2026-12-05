@@ -396,15 +396,15 @@ def test_pages_show_engines_source_packages_runtime_and_rhel_gate(session, tmp_p
     assert "glibc" in detail and "libc-bin" in detail and "Trivy + Grype" in detail
     # Motor rozetleri (osv-go "üst sürüm eşlemesi", range_unbounded "üst sınır yok")
     # listelerde artik gosterilmiyor (kullanici geri bildirimi: "Motor" sutunu
-    # gereksiz) -- yalniz bulgunun kendi detay sayfasinda. Liste sayfasi hala
-    # "(N paket)" gibi liste-ozgu bilgiyi tasir.
+    # gereksiz) -- yalniz bulgunun kendi detay sayfasinda. Sade liste (2026-12-06) kaynak paketin
+    # kac ikili pakete karsilik geldigini de gostermez; o bilgi detaydaki "Etkilenen kurulu paketler"de.
     by_key = _findings(session)
     osv_finding = next(f for f in by_key.values() if f.engines and "osv-go" in f.engines)
     range_finding = next(f for f in by_key.values() if f.fix_note == "range_unbounded")
     assert "üst sürüm eşlemesi" in get(f"/infra/host-findings/{osv_finding.id}")
     assert "üst sınır yok: doğrulayın" in get(f"/infra/host-findings/{range_finding.id}")
     listing = get("/infra/host-findings?show=all")
-    assert "(2 paket)" in listing
+    assert "(2 paket)" not in listing and "glibc" in listing
     server = get(f"/infra/servers/{h.id}")
     assert "Container runtime paketleri" in server and "embedded_version_unknown" in server
     assert "RHEL_NOT_VALIDATED" in get(f"/infra/servers/{rhel.id}")

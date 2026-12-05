@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% block title %}{{ _("Ayarlar") }}{% endblock %}
 {% block content %}
 <h2>{{ _("Ayarlar") }}</h2>
 <nav class="toc" aria-label="{{ _('Ayarlar bölümleri') }}"><a href="#integrations">{{ _("Entegrasyonlar") }}</a><a href="#schedule">{{ _("Tarama planı") }}</a><a href="#notifications">{{ _("Bildirimler") }}</a><a href="#other">{{ _("Diğer") }}</a></nav>
@@ -83,9 +82,9 @@
     <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("Durum") }}</th><th></th></tr></thead>
     <tbody>
       {% for h in hosts %}
-      <tr>
+      <tr class="row-link" data-href="/infra/servers/{{ h.id }}">
         <td class="col-num">{{ loop.index }}</td>
-        <td><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td>
+        <td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td>
         <td>{{ h.environment }}</td>
         <td>{% if h.enabled %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}</td>
         <td class="cell-actions">
