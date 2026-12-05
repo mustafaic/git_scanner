@@ -5,6 +5,8 @@
   }
 })();
 
+// Tema anahtari: hangi SVG ikonun (ay/gunes) gorunecegini CSS belirler
+// (bkz. components.css .theme-icon-*); burada yalniz etiket ve aria-label guncellenir.
 document.addEventListener('DOMContentLoaded', function () {
   var buttons = document.querySelectorAll('.js-theme-toggle');
   if (!buttons.length) return;
@@ -16,14 +18,12 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   function render() {
-    var isDark = current() === 'dark';
+    var text = current() === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç';
     buttons.forEach(function (btn) {
-      var icon = btn.querySelector('.icon');
       var label = btn.querySelector('.label');
-      if (icon) icon.textContent = isDark ? '☀️' : '\u{1F319}';
-      if (label) label.textContent = isDark ? 'Açık moda geç' : 'Koyu moda geç';
-      if (!icon && !label) btn.textContent = isDark ? '☀️' : '\u{1F319}';
-      btn.setAttribute('aria-label', isDark ? 'Açık moda geç' : 'Koyu moda geç');
+      if (label) label.textContent = text;
+      btn.setAttribute('aria-label', text);
+      btn.setAttribute('title', text);
     });
   }
 

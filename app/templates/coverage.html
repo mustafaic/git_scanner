@@ -202,7 +202,7 @@
     {% for i in img.eosl[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ i.os_family }} {{ i.os_name }}</li>{% else %}<li>Yok.</li>{% endfor %}
   </ul>
   <h4>Tarama yaşı</h4>
-  <p class="hint">Son imaj taraması: {% if img.scan_age_hours is none %}hiç çalışmadı{% else %}{{ img.scan_age_hours }} saat önce{% if img.scan_overdue %} <span class="badge badge-OPEN">GECİKMİŞ</span>{% endif %}{% endif %}.
+  <p class="hint">Son imaj taraması: {% if img.scan_age_hours is none %}hiç çalışmadı{% else %}{{ img.scan_age_hours }} saat önce{% if img.scan_overdue %} <span class="badge badge-danger">GECİKMİŞ</span>{% endif %}{% endif %}.
     Trivy DB yayın yaşı: {% if img.trivy_db_age_hours is none %}bilinmiyor{% else %}{{ img.trivy_db_age_hours }} saat{% endif %}.
     Grype DB yayın yaşı: {% if img.grype_db_age_hours is none %}bilinmiyor{% else %}{{ img.grype_db_age_hours }} saat{% endif %}. Taranması gecikmiş imaj: {{ img.stale | length }}.</p>
   {% endif %}
@@ -219,7 +219,7 @@
   <h4>Vendor veritabanında karşılığı olmayan 3. parti paketler (NOT_ASSESSED) — {{ hcov.third_party | length }} sunucu</h4>
   <ul class="hint">{% for h, sc in hcov.third_party %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a>: {{ sc.third_party_count }} paket{% if sc.third_party_packages %} (örn. <code>{{ sc.third_party_packages[0].name }}</code>){% endif %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
   <h4>Toplama hatası — {{ hcov.collect_failed | length }}</h4>
-  <ul class="hint">{% for h in hcov.collect_failed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {% if h.last_collect_error == 'host_key_mismatch' %}<span class="badge badge-OPEN">HOST ANAHTARI UYUŞMUYOR</span> (olası MITM veya yeniden kurulum){% else %}{{ h.last_collect_error }}{% endif %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
+  <ul class="hint">{% for h in hcov.collect_failed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {% if h.last_collect_error == 'host_key_mismatch' %}<span class="badge badge-danger">HOST ANAHTARI UYUŞMUYOR</span> (olası MITM veya yeniden kurulum){% else %}{{ h.last_collect_error }}{% endif %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
   <h4>PARTIAL tarama (sanity gate; hiçbir bulgu kapatılmadı) — {{ hcov.partial | length }}</h4>
   <ul class="hint">{% for h in hcov.partial %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ (hcov.latest[h.id].details or {}).get('partial_reasons', []) | join(', ') }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
   <h4>Destek sonu bilinmeyen sürüm (EOL_UNKNOWN) — {{ hcov.eol_unknown | length }}</h4>

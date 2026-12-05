@@ -2,10 +2,12 @@
    sunucuda uretilen sayilar girer. #}
 
 {% macro stat(value, label, tone="plain", href=none, title=none) -%}
-{# tone: plain | primary | alert (deger > 0 ise kirmizi, 0 ise sakin) #}
+{# tone: plain | primary | alert (deger > 0 ise kirmizi sayi + uyari ikonu, 0 ise sakin).
+   href verilirse kutunun TAMAMI tiklanir (gercek <a> etiketin icinde kalir). #}
+{% set is_alert = tone == 'alert' and value %}
 <div class="stat {% if tone == 'primary' %}stat-primary{% elif tone == 'alert' %}{% if value %}stat-alert{% else %}stat-zero{% endif %}{% endif %}"{% if title %} title="{{ title }}"{% endif %}>
   <div class="n">{{ value | num }}</div>
-  <div class="l">{% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}{{ label }}{% endif %}</div>
+  <div class="l">{% if is_alert %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endif %}{% if href %}<a href="{{ href }}">{{ label }}</a><svg class="icon icon-sm go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>{% else %}{{ label }}{% endif %}</div>
 </div>
 {%- endmacro %}
 
@@ -15,11 +17,11 @@
   {% for key in ("critical", "high", "medium", "low", "none") %}{% if data.severity[key] %}<span class="seg-{{ key }}" style="width:{{ data.severity_pct[key] }}%"></span>{% endif %}{% endfor %}
 </div>
 <div class="sev-legend">
-  <span><span class="dot" style="background:var(--sev-critical)"></span>Critical ({{ data.severity.critical | num }})</span>
-  <span><span class="dot" style="background:var(--sev-high)"></span>High ({{ data.severity.high | num }})</span>
-  <span><span class="dot" style="background:var(--sev-medium)"></span>Medium ({{ data.severity.medium | num }})</span>
-  <span><span class="dot" style="background:var(--sev-low)"></span>Low ({{ data.severity.low | num }})</span>
-  {% if data.severity.none %}<span><span class="dot" style="background:var(--sev-none)"></span>Skor yok ({{ data.severity.none | num }})</span>{% endif %}
+  <span><span class="dot" style="background:var(--sev-critical)"></span>Kritik {{ data.severity.critical | num }}</span>
+  <span><span class="dot" style="background:var(--sev-high)"></span>Yüksek {{ data.severity.high | num }}</span>
+  <span><span class="dot" style="background:var(--sev-medium)"></span>Orta {{ data.severity.medium | num }}</span>
+  <span><span class="dot" style="background:var(--sev-low)"></span>Düşük {{ data.severity.low | num }}</span>
+  {% if data.severity.none %}<span><span class="dot" style="background:var(--sev-none)"></span>Skor yok {{ data.severity.none | num }}</span>{% endif %}
 </div>
 {% else %}
 <p class="donut-empty">Açık bulgu yok.</p>

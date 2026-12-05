@@ -18,11 +18,11 @@ OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
 TREND_DAYS = 90
 EPSS_HIGH = 0.10  # app/deps.py epss_badge ile ayni esik
 SEVERITIES = ("critical", "high", "medium", "low", "none")
-SEVERITY_LABELS = {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low", "none": "Skor yok"}
+SEVERITY_LABELS = {"critical": "Kritik", "high": "Yüksek", "medium": "Orta", "low": "Düşük", "none": "Skor yok"}
 SEVERITY_COLORS = {key: f"var(--sev-{key})" for key in SEVERITIES}
 FIX_LABELS = {"patch_available": "Yama mevcut", "no_fix_yet": "Henüz yama yok", "unknown": "Durum bilinmiyor", "other": "Diğer"}
 FIX_COLORS = {
-    "patch_available": "var(--success-text)", "no_fix_yet": "var(--warning-text)",
+    "patch_available": "var(--success-text)", "no_fix_yet": "var(--chart-bar)",
     "unknown": "var(--neutral-text)", "other": "var(--sev-none)",
 }
 _FIX_BUCKETS = {

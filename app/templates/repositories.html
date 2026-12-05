@@ -2,13 +2,13 @@
 {% from "_macros.html" import assets_nav, confirm_action %}
 {% block title %}Repolar{% endblock %}
 {% block content %}
-<h2>Varlıklar</h2>
+<div class="page-header"><h2>Varlıklar</h2></div>
 {{ assets_nav("/repositories") }}
 {% if error %}<div class="flash flash-error">{{ error }}</div>{% endif %}
 
 {% if user.role == "admin" %}
-<div class="card">
-  <h3>+ Proje Ekle</h3>
+<details class="card disclosure"{% if error or not repos %} open{% endif %}>
+  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Repo ekle (GitHub token ile)</summary>
   <p class="hint">GitHub App'in kurulu olduğu organizasyon dışında tek bir repoyu hızlıca eklemek için kullanın. Fine-grained bir Personal Access Token önerilir -- App'imizle aynı minimum izin: <strong>Contents: Read-only, Metadata: Read-only</strong>. Token sunucuda şifreli saklanır, kaydedildikten sonra bir daha ekranda gösterilmez.</p>
   {% if not repo_token_crypto_ready %}
   <div class="flash flash-error">Sunucuda REPO_TOKEN_ENCRYPTION_KEY_PATH yapılandırılmamış -- token kaydedilemez. Bkz. deploy/secrets/README.md.</div>
@@ -22,7 +22,7 @@
     <p><button class="btn btn-primary" type="submit">Doğrula ve ekle</button></p>
   </form>
   <p class="hint">Token'ı GitHub'a karşı doğrulama ve ilk keşif, panelin bir sonraki tarama döngüsünde (orchestrator) yapılır -- aşağıdaki listede "Bekliyor" olarak görünür, bir dakika içinde aktif repo olarak güncellenir ya da anlaşılır bir hata mesajı gösterir.</p>
-</div>
+</details>
 
 {% if pending_requests %}
 <div class="card">
@@ -37,7 +37,7 @@
         <td>{{ req.owner }}/{{ req.repo_name }}</td>
         <td>
           {% if req.status == "pending" %}<span class="badge badge-NEEDS_REVIEW">Bekliyor</span>
-          {% else %}<span class="badge badge-OPEN">Hata</span> <span class="hint">{{ req.error_message }}</span>
+          {% else %}<span class="badge badge-danger">Hata</span> <span class="hint">{{ req.error_message }}</span>
           {% endif %}
         </td>
         <td>{{ req.created_at | ts }}</td>
@@ -141,7 +141,7 @@
                    trigger_label="Taramadan hariç tut",
                    trigger_class="menu-option",
                    title="Bu repo taramadan çıkarılsın mı?",
-                   body=r.full_name ~ " bundan sonra taranmaz; mevcut bulguları listede kalır ama güncellenmez. Gerekçe audit log'a yazılır.",
+                   body=r.full_name ~ " bundan sonra taranmaz; mevcut bulguları listede kalır ama güncellenmez. Gerekçe denetim kaydına yazılır.",
                    confirm_label="Hariç tut") %}
                 <label for="exclude-reason-{{ r.github_repo_id }}">Gerekçe (zorunlu)</label>
                 <input type="text" id="exclude-reason-{{ r.github_repo_id }}" name="reason"

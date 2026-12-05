@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Bulgu #{{ finding.id }}{% endblock %}
 {% block content %}
-<p><a href="/findings">&larr; Bulgu listesi</a></p>
+<a class="back-link" href="/findings">&larr; Bulgu listesi</a>
 <div class="card">
   <h2>{{ finding.package_name }} {{ finding.version }} &mdash; {{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h2>
-  <p><span class="badge badge-{{ finding.lifecycle_status }}">{{ finding.lifecycle_status }}</span>
-     {% if finding.kev %}<span class="badge sev-critical" title="CISA KEV: aktif olarak sömürülüyor">⚠️ KEV</span>{% endif %}
-     {% if finding.verification_status == "NEEDS_REVIEW" %}<span class="badge badge-NEEDS_REVIEW">NEEDS_REVIEW</span>{% endif %}</p>
+  <p>{{ finding.lifecycle_status | status_badge }}
+     {% if finding.kev %}{{ kev_badge() }}{% endif %}
+     {% if finding.verification_status == "NEEDS_REVIEW" %}<span class="badge badge-NEEDS_REVIEW" title="NEEDS_REVIEW">İnceleme gerekli</span>{% endif %}</p>
   <table>
     <tr><th>Repo</th><td>{{ repo_name }}</td></tr>
     <tr><th>Dal / etiket</th><td>{% if finding.ref == '@default' %}varsayılan dal{% else %}{{ finding.ref }}{% endif %}</td></tr>
@@ -16,10 +16,10 @@
     <tr><th>Scope/Relation</th><td>{{ finding.scope }} / {{ finding.relation }}</td></tr>
     <tr><th>CVSS</th><td>{{ finding.severity_cvss_score | severity_badge }} ({{ finding.severity_cvss_vector or "-" }}, kaynak: {{ finding.severity_source or "-" }})</td></tr>
     <tr><th>EPSS</th><td>{{ finding.epss_score if finding.epss_score is not none else "-" }} (percentile {{ finding.epss_percentile if finding.epss_percentile is not none else "-" }})</td></tr>
-    <tr><th>Fix</th><td>{{ finding.fix_status | fix_status_label(finding.fix_version) }}</td></tr>
+    <tr><th>Yama</th><td>{{ finding.fix_status | fix_status_label(finding.fix_version) }}</td></tr>
     {% if sla %}
     <tr><th>SLA</th><td>
-      {% if sla.overdue %}<span class="badge badge-OPEN">{{ -sla.days_remaining }} gün gecikmiş</span> (hedef: {{ sla.due_date }})
+      {% if sla.overdue %}<span class="badge badge-danger">{{ -sla.days_remaining }} gün gecikmiş</span> (hedef: {{ sla.due_date }})
       {% else %}{{ sla.days_remaining }} gün kaldı (hedef: {{ sla.due_date }}){% endif %}
     </td></tr>
     {% endif %}
@@ -39,14 +39,14 @@
     <label for="new_status">Yeni durum</label>
     <select name="new_status" id="new_status">
       {% for s in manual_statuses %}
-      <option value="{{ s }}" {% if s == finding.lifecycle_status %}selected{% endif %}>{{ s }}</option>
+      <option value="{{ s }}" {% if s == finding.lifecycle_status %}selected{% endif %}>{{ s | status_label }}</option>
       {% endfor %}
     </select>
-    <label for="reason">Gerekçe (audit log'a yazılır)</label>
+    <label for="reason">Gerekçe (denetim kaydına yazılır)</label>
     <input type="text" id="reason" name="reason" placeholder="örn. false positive, test kodu">
     <p><button class="btn btn-primary" type="submit">Kaydet</button></p>
   </form>
-  <p class="hint">RESOLVED durumu panelden elle ayarlanamaz -- sadece eşleştirme motoru (taze advisory DB ile) kapatabilir.</p>
+  <p class="hint">"Çözüldü" (RESOLVED) durumu panelden elle ayarlanamaz: yalnız eşleştirme motoru, taze advisory verisiyle kapatabilir.</p>
 </div>
 {% endif %}
 
@@ -83,8 +83,8 @@
       <tr>
         <td class="col-num">{{ loop.index }}</td>
         <td>{{ e.created_at | ts }}</td>
-        <td>{{ e.event_type }}</td>
-        <td>{{ e.from_status or "-" }} &rarr; {{ e.to_status or "-" }}</td>
+        <td>{{ e.event_type | event_label }}</td>
+        <td>{{ e.from_status | status_label if e.from_status else "-" }} &rarr; {{ e.to_status | status_label if e.to_status else "-" }}</td>
         <td>{{ e.actor }}</td>
         <td>{{ e.reason or "-" }}</td>
       </tr>

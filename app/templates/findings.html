@@ -1,21 +1,20 @@
 {% extends "base.html" %}
-{% from "_macros.html" import findings_nav %}
+{% from "_macros.html" import export_menu, findings_nav %}
 {% block title %}SCA Bulguları{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>Bulgular</h2>
   <div class="page-actions">
-    <a class="btn" href="/findings/export.csv?status={{ status_filter }}">CSV indir</a>
-    <a class="btn" href="/findings/export.json?status={{ status_filter }}">JSON indir</a>
+    {{ export_menu("/findings/export.csv?status=" ~ status_filter, "/findings/export.json?status=" ~ status_filter) }}
   </div>
 </div>
 {{ findings_nav("/findings") }}
 <form method="get" action="/findings" class="filter-bar">
-  <label for="status">Durum filtresi</label>
+  <label for="status">Durum</label>
   <select name="status" id="status" class="auto-submit">
     <option value="" {% if not status_filter %}selected{% endif %}>Açık/Aktif (varsayılan)</option>
     {% for s in allowed_statuses %}
-    <option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s }}</option>
+    <option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s | status_label }}</option>
     {% endfor %}
   </select>
   {% if show_all %}<input type="hidden" name="show" value="all">{% endif %}
@@ -29,7 +28,7 @@
 <div class="table-wrap">
 <table>
   <thead>
-    <tr><th class="col-num">#</th><th>Repo</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th>Risk</th><th>Fix</th><th>Durum</th><th>SLA</th></tr>
+    <tr><th class="col-num">#</th><th>Repo</th><th>Paket</th><th>Sürüm</th><th>Zafiyet</th><th>CVSS</th><th title="KEV: aktif sömürülüyor. EPSS: 30 gün içinde istismar olasılığı.">Risk</th><th>Yama</th><th>Durum</th><th>SLA</th></tr>
   </thead>
   <tbody>
     {% for f in findings %}
@@ -41,15 +40,15 @@
       <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
       <td>{{ f.severity_cvss_score | severity_badge }}</td>
       <td>
-        {% if f.kev %}<span class="badge sev-critical" title="CISA KEV: aktif olarak sömürülüyor">⚠️ KEV</span>{% endif %}
+        {% if f.kev %}{{ kev_badge() }}{% endif %}
         {{ f.epss_score | epss_badge }}
       </td>
       <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
-      <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
+      <td>{{ f.lifecycle_status | status_badge }}</td>
       <td>
         {% set sla = sla_by_id.get(f.id) %}
         {% if sla %}
-          {% if sla.overdue %}<span class="badge badge-OPEN">{{ -sla.days_remaining }} gün gecikmiş</span>
+          {% if sla.overdue %}<span class="badge badge-danger">{{ -sla.days_remaining }} gün gecikmiş</span>
           {% else %}{{ sla.days_remaining }} gün kaldı{% endif %}
         {% else %}-{% endif %}
       </td>

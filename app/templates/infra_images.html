@@ -25,7 +25,7 @@
         {% if i.scan_excluded %}<span class="badge badge-ACCEPTED_RISK" title="{{ i.scan_exclude_reason or '' }}">hariç</span>{% endif %}
         {% if i.status == 'ready' %}<span class="badge badge-success">hazır</span>{% elif i.status == 'not_assessed' %}<span class="badge badge-warning" title="{{ i.not_assessed_reason | image_reason }}">NOT_ASSESSED</span>{% else %}<span class="badge badge-neutral">{{ i.status }}</span>{% endif %}
       </div></td>
-      <td>{{ c.open if c else 0 }}{% if c and c.kev %} <span class="badge sev-critical">KEV {{ c.kev }}</span>{% endif %}</td>
+      <td>{{ c.open if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
       <td>{{ c.patch if c else 0 }}</td>
       <td>{{ c.no_fix if c else 0 }}</td>
       <td>{% if i.last_matched_at %}<span class="ts">{{ i.last_matched_at | ts }}</span>{% if i.last_match_status != 'success' %} <span class="badge badge-warning" title="{{ i.last_error or '' }}">{{ i.last_match_status }}</span>{% endif %}{% else %}-{% endif %}</td>

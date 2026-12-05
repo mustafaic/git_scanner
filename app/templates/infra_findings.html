@@ -1,20 +1,19 @@
 {% extends "base.html" %}
-{% from "_macros.html" import findings_nav, result_pagination, sort_th %}
+{% from "_macros.html" import export_menu, findings_nav, result_pagination, sort_th %}
 {% block title %}İmaj Bulguları{% endblock %}
 {% block content %}
 <div class="page-header">
   <h2>Bulgular</h2>
   <div class="page-actions">
-    <a class="btn" href="/infra/findings/export.csv?status={{ status_filter }}">CSV indir</a>
-    <a class="btn" href="/infra/findings/export.json?status={{ status_filter }}">JSON indir</a>
+    {{ export_menu("/infra/findings/export.csv?status=" ~ status_filter, "/infra/findings/export.json?status=" ~ status_filter) }}
   </div>
 </div>
 {{ findings_nav("/infra/findings") }}
 <form method="get" action="/infra/findings" class="filter-bar">
-  <label for="status">Durum filtresi</label>
+  <label for="status">Durum</label>
   <select name="status" id="status" class="auto-submit">
     <option value="" {% if not status_filter %}selected{% endif %}>Açık/Aktif (varsayılan)</option>
-    {% for s in statuses %}<option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    {% for s in statuses %}<option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
   </select>
   <label for="q">Paket adı veya CVE</label>
   <input type="text" name="q" id="q" value="{{ q }}" placeholder="ör. jq, CVE-2026-...">
@@ -43,7 +42,7 @@
     {{ sort_th("Paket ve sürüm", "package", "/infra/findings", sort, dir, sort_qs) }}
     {{ sort_th("Zafiyet", "cve", "/infra/findings", sort, dir, sort_qs) }}
     {{ sort_th("CVSS", "severity", "/infra/findings", sort, dir, sort_qs, default_dir="desc") }}
-    <th>Risk</th><th>Fix</th>
+    <th title="KEV: aktif sömürülüyor. EPSS: 30 gün içinde istismar olasılığı.">Risk</th><th>Yama</th>
     {{ sort_th("Durum", "status", "/infra/findings", sort, dir, sort_qs) }}
   </tr></thead>
   <tbody>
@@ -56,9 +55,9 @@
       <td><div class="cell-stack"><span>{{ f.package_name }}</span><span class="muted">{{ f.version }}</span></div></td>
       <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
       <td>{{ f.severity_cvss_score | severity_badge }}</td>
-      <td>{% if f.kev %}<span class="badge sev-critical" title="CISA KEV: aktif olarak sömürülüyor">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
+      <td>{% if f.kev %}{{ kev_badge() }}{% endif %} {{ f.epss_score | epss_badge }}</td>
       <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
-      <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
+      <td>{{ f.lifecycle_status | status_badge }}</td>
     </tr>
     {% else %}
     <tr><td colspan="10">Bu filtreye uyan imaj bulgusu yok.</td></tr>

@@ -25,7 +25,7 @@
       <tr><td>İşletim sistemi / kernel</td><td>{{ host.os_pretty or host.os_id or '-' }}{% if host.eosl or eol_state == 'eol' %} <span class="badge badge-warning">EOL: bu host için sonuçlar güvenilir değil</span>{% elif eol_state == 'unknown' %} <span class="badge badge-warning">EOL_UNKNOWN</span>{% endif %}{% if eol_date %} <span class="muted">destek sonu {{ eol_date }}</span>{% endif %} / {{ host.kernel or '-' }}</td></tr>
       <tr><td>Container runtime / imaj envanteri</td><td>{{ host.runtime or '-' }}{% if host.runtime_version %} <span class="muted">{{ host.runtime_version }}</span>{% endif %} / {{ host.image_inventory_status or '-' }}</td></tr>
       <tr><td>Toplayıcı şeması</td><td>{{ host.collector_version or '-' }}{% if host.collector_version and host.collector_version < current_collector %} <span class="badge badge-warning">eski toplayıcı: güncelleyin</span>{% endif %}</td></tr>
-      <tr><td>Son toplama</td><td>{% if host.last_collect_at %}{{ host.last_collect_at | ts }} — {{ host.last_collect_status }}{% if host.last_collect_error %} ({{ host.last_collect_error }}){% endif %}{% else %}-{% endif %}</td></tr>
+      <tr><td>Son toplama</td><td>{% if host.last_collect_at %}{{ host.last_collect_at | ts }} {{ host.last_collect_status | run_status_badge }}{% if host.last_collect_error %} ({{ host.last_collect_error }}){% endif %}{% else %}-{% endif %}</td></tr>
       <tr><td>Son başarılı tarama</td><td>{% if host.last_success_scan_at %}{{ host.last_success_scan_at | ts }}{% else %}-{% endif %}</td></tr>
     </tbody>
   </table>
@@ -44,13 +44,13 @@
 
 {% if latest %}
 <div class="card">
-  <h3>Son tarama ({{ latest.status }})</h3>
+  <div class="page-header"><h3>Son tarama</h3>{{ latest.status | run_status_badge }}</div>
   <p class="hint">Paket: {{ latest.package_count }} · yok sayılan eski kernel paketi: {{ latest.ignored_kernel_count }} · 3. parti (NOT_ASSESSED): {{ latest.third_party_count }}
     {% if latest.details and latest.details.get('partial_reasons') %}· <strong>PARTIAL nedeni: {{ latest.details.get('partial_reasons') | join(', ') }}</strong> — hiçbir bulgu kapatılmadı{% endif %}</p>
   {% if latest.gate_reason and user.role == "admin" %}
   <p class="hint">Bu envanter sanity gate'e takıldı (<code>{{ latest.gate_reason }}</code>) ve sonraki taramalar için taban sayılmıyor. Değişiklik beklenen bir değişiklikse (temizlik, OS geçişi) kabul edin.</p>
   {% call confirm_action(id="accept-inventory", action="/infra/servers/" ~ host.id ~ "/accept-inventory", csrf_token=csrf_token, trigger_label="Envanteri taban olarak kabul et",
-       title="Envanter taban olarak kabul edilsin mi?", body="Sonraki taramalar bu envanterle karşılaştırılır; tarama modunda bu envanterde görünmeyen bulgular kapatılabilir. İşlem audit log'a yazılır.",
+       title="Envanter taban olarak kabul edilsin mi?", body="Sonraki taramalar bu envanterle karşılaştırılır; tarama modunda bu envanterde görünmeyen bulgular kapatılabilir. İşlem denetim kaydına yazılır.",
        confirm_label="Kabul et") %}<input type="hidden" name="scan_id" value="{{ latest.id }}">{% endcall %}
   {% endif %}
   {% set runtime = (latest.details or {}).get('runtime_components') or [] %}
@@ -79,9 +79,9 @@
       {% for row in containers %}
       {% set c = row.inst %}
       <tr><td class="col-num">{{ loop.index }}</td><td>{{ c.container_name }}</td><td><code>{{ c.image_ref }}</code><div class="muted">{{ c.image_id[:19] }}…</div></td>
-        <td><span class="badge {% if c.origin == 'registry_verified' %}badge-success{% else %}badge-warning{% endif %}">{{ c.origin }}</span></td>
+        <td><span class="badge {% if c.origin == 'registry_verified' %}badge-success{% else %}badge-warning{% endif %}" title="{{ c.origin }}">{% if c.origin == 'registry_verified' %}Registry'de doğrulandı{% elif c.origin == 'local_build' %}Yerel build{% else %}{{ c.origin }}{% endif %}</span></td>
         <td>{% if row.reason %}<span class="badge badge-warning" title="{{ row.reason | image_reason }}">NOT_ASSESSED: {{ row.reason }}</span>{% if row.image %} <a href="/infra/images/{{ row.image.digest }}">imaj</a>{% endif %}
-          {% else %}{% set n = image_counts.get(row.image.digest) %}<a href="/infra/images/{{ row.image.digest }}">{{ n.open if n else 0 }} açık bulgu</a>{% if n and n.kev %} <span class="badge sev-critical">KEV {{ n.kev }}</span>{% endif %}{% endif %}</td>
+          {% else %}{% set n = image_counts.get(row.image.digest) %}<a href="/infra/images/{{ row.image.digest }}">{{ n.open if n else 0 }} açık bulgu</a>{% if n and n.kev %} {{ kev_badge(n.kev) }}{% endif %}{% endif %}</td>
         <td>{% if c.size_bytes %}{{ '%.1f' | format(c.size_bytes / 1048576) }} MiB{% else %}-{% endif %}</td><td><span class="ts">{{ c.last_seen_at | ts }}</span></td></tr>
       {% endfor %}
     </tbody>
@@ -117,7 +117,7 @@
       <th>Sürüm</th>
       {{ sort_th("Zafiyet", "cve", "/infra/servers/" ~ host.id, sort, dir, sort_qs) }}
       {{ sort_th("CVSS", "severity", "/infra/servers/" ~ host.id, sort, dir, sort_qs, default_dir="desc") }}
-      <th>Risk</th><th>Fix</th>
+      <th>Risk</th><th>Yama</th>
     </tr></thead>
     <tbody>
       {% for f in findings %}
@@ -126,7 +126,7 @@
         <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ f.package_name }}</a></td>
         <td>{{ f.version }}</td><td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
-        <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
+        <td>{% if f.kev %}{{ kev_badge() }}{% endif %} {{ f.epss_score | epss_badge }}</td>
         <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{% if f.fix_note == 'fix_requires_esm' %} <span class="badge badge-warning" title="Düzeltme yalnız Ubuntu Pro/ESM deposunda">ESM gerekli</span>{% endif %}</td>
       </tr>
       {% else %}
@@ -144,7 +144,7 @@
   <table>
     <thead><tr><th>Zaman</th><th>Durum</th><th>Paket</th><th>Hata</th></tr></thead>
     <tbody>
-      {% for s in scans %}<tr><td>{{ s.started_at | ts }}</td><td>{{ s.status }}</td><td>{{ s.package_count if s.package_count is not none else '-' }}</td><td>{{ s.error or '' }}</td></tr>
+      {% for s in scans %}<tr><td>{{ s.started_at | ts }}</td><td>{{ s.status | run_status_badge }}</td><td>{{ s.package_count if s.package_count is not none else '-' }}</td><td>{{ s.error or '' }}</td></tr>
       {% else %}<tr><td colspan="4">Henüz tarama yok.</td></tr>{% endfor %}
     </tbody>
   </table>

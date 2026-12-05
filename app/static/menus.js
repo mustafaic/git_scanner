@@ -71,3 +71,15 @@ document.addEventListener('DOMContentLoaded', function () {
   // Kaydirmada panel tetikleyiciden kopacagi icin kapatmak en dogrusu.
   window.addEventListener('scroll', function () { closeAll(null); }, true);
 });
+
+/* Diger acilir paneller (ör. "Disa aktar" menusu): dis tiklama veya Esc ile kapanir. */
+document.addEventListener('DOMContentLoaded', function () {
+  var pops = Array.prototype.slice.call(document.querySelectorAll('details.popover:not(.row-menu)'));
+  if (!pops.length) return;
+  document.addEventListener('click', function (event) {
+    pops.forEach(function (p) { if (p.open && !p.contains(event.target)) p.open = false; });
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') pops.forEach(function (p) { p.open = false; });
+  });
+});

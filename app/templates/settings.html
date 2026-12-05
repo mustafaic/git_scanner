@@ -2,9 +2,10 @@
 {% block title %}Ayarlar{% endblock %}
 {% block content %}
 <h2>Ayarlar</h2>
+<nav class="toc" aria-label="Ayarlar bölümleri"><a href="#integrations">Entegrasyonlar</a><a href="#schedule">Tarama planı</a><a href="#notifications">Bildirimler</a><a href="#other">Diğer</a></nav>
 {% if error %}<div class="flash flash-error">{{ error }}</div>{% endif %}
 
-<h2>Entegrasyonlar</h2>
+<h2 class="section-title" id="integrations">Entegrasyonlar</h2>
 
 <div class="card">
   <h3>GitHub</h3>
@@ -45,7 +46,7 @@
   {% endif %}
 </div>
 
-<h2>Tarama planı</h2>
+<h2 class="section-title" id="schedule">Tarama planı</h2>
 
 <div class="card">
   <h3>Tarama periyotları</h3>
@@ -75,7 +76,7 @@
 
 <div class="card" id="host-exclusions">
   <h3>Kapsam: hangi kaynaklar taramaya dahil</h3>
-  <p class="hint">Sunucuları burada aç/kapat edebilirsiniz; devre dışı bırakılana SSH bağlantısı kurulmaz, yeni toplama işi oluşturulmaz. Depo bazlı geçici hariç tutma için <a href="/repositories">Depolar</a> sayfasındaki "Taramadan hariç tut", imaj bazlı hariç tutma için ilgili <a href="/infra/images">imajın detay sayfasındaki</a> aynı aksiyonu kullanın -- üçü de aynı ilkeyle çalışır: gerekçe zorunlu, audit log'a yazılır, mevcut bulgular listede kalır ama güncellenmez. Tüm sunucuları birden durdurmak için <a href="/infra/servers">Sunucular</a> sayfasındaki kill-switch'i kullanın.</p>
+  <p class="hint">Sunucuları burada aç/kapat edebilirsiniz; devre dışı bırakılana SSH bağlantısı kurulmaz, yeni toplama işi oluşturulmaz. Depo bazlı geçici hariç tutma için <a href="/repositories">Depolar</a> sayfasındaki "Taramadan hariç tut", imaj bazlı hariç tutma için ilgili <a href="/infra/images">imajın detay sayfasındaki</a> aynı aksiyonu kullanın -- üçü de aynı ilkeyle çalışır: gerekçe zorunlu, denetim kaydına yazılır, mevcut bulgular listede kalır ama güncellenmez. Tüm sunucuları birden durdurmak için <a href="/infra/servers">Sunucular</a> sayfasındaki kill-switch'i kullanın.</p>
   {% if hosts %}
   <div class="table-wrap">
   <table>
@@ -86,7 +87,7 @@
         <td class="col-num">{{ loop.index }}</td>
         <td><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td>
         <td>{{ h.environment }}</td>
-        <td>{% if h.enabled %}<span class="badge badge-success">aktif</span>{% else %}<span class="badge badge-neutral">devre dışı</span>{% endif %}</td>
+        <td>{% if h.enabled %}<span class="badge badge-success">Aktif</span>{% else %}<span class="badge badge-neutral">Devre dışı</span>{% endif %}</td>
         <td class="cell-actions">
           <form method="post" action="/infra/servers/{{ h.id }}/toggle">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -103,7 +104,7 @@
   {% endif %}
 </div>
 
-<h2>Bildirimler</h2>
+<h2 class="section-title" id="notifications">Bildirimler</h2>
 
 <div class="card">
   <h3>İç e-posta bildirimleri</h3>
@@ -169,7 +170,7 @@
   {% endif %}
 </div>
 
-<h2>Diğer</h2>
+<h2 class="section-title" id="other">Diğer</h2>
 
 <div class="card">
   <h3>SLA hedef süreleri (gün)</h3>

@@ -2,7 +2,7 @@
 {% from "_macros.html" import confirm_action %}
 {% block title %}API Token'larım{% endblock %}
 {% block content %}
-<h2>API Token'larım</h2>
+<div class="page-header"><h2>API token'larım</h2></div>
 <p class="hint">Read-only API için (<code>GET /api/findings</code>, <code>GET /api/secret-findings</code>) <code>Authorization: Bearer &lt;token&gt;</code> header'ı ile kullanılır.</p>
 
 {% if new_raw_token %}
@@ -12,8 +12,8 @@
 </div>
 {% endif %}
 
-<div class="card">
-  <h3>Yeni token oluştur</h3>
+<details class="card disclosure"{% if not tokens %} open{% endif %}>
+  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Yeni token oluştur</summary>
   <form method="post" action="/tokens">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="name">İsim</label>
@@ -22,11 +22,11 @@
     <input type="text" id="expires_in_days" name="expires_in_days" placeholder="90">
     <p><button class="btn btn-primary" type="submit">Oluştur</button></p>
   </form>
-</div>
+</details>
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>İsim</th><th>Scope</th><th>Oluşturuldu</th><th>Son kullanım</th><th>Süre sonu</th><th>Durum</th><th></th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>İsim</th><th>Kapsam</th><th>Oluşturuldu</th><th>Son kullanım</th><th>Süre sonu</th><th>Durum</th><th></th></tr></thead>
   <tbody>
     {% for t in tokens %}
     <tr>
@@ -37,8 +37,8 @@
       <td>{{ t.last_used_at | ts }}</td>
       <td>{{ t.expires_at | ts }}</td>
       <td>
-        {% if t.revoked_at %}<span class="badge badge-ACCEPTED_RISK">iptal edildi</span>
-        {% else %}<span class="badge badge-RESOLVED">aktif</span>{% endif %}
+        {% if t.revoked_at %}<span class="badge badge-neutral">İptal edildi</span>
+        {% else %}<span class="badge badge-success">Aktif</span>{% endif %}
       </td>
       <td class="cell-actions">
         {% if not t.revoked_at %}

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Blast Radius{% endblock %}
+{% block title %}Etki alanı{% endblock %}
 {% block content %}
-<h2>Blast Radius</h2>
+<h2>Etki alanı (blast radius)</h2>
 <p class="hint">Bir CVE/GHSA/OSV kimliği veya paket adı girin: etkilenen repo, imaj ve sunucular listelenir. Paket adı ararken ayrıca, zafiyet bilgisinden bağımsız olarak paketin kurulu olduğu sunucu ve imajlar gösterilir.</p>
 <form method="get" action="/blast-radius" class="filter-bar">
   <label for="q">CVE / GHSA / OSV ID veya paket adı</label>
@@ -67,7 +67,7 @@
       <td><a class="row-link-target" href="/findings/{{ r.finding.id }}">{{ r.finding.package_name }}</a></td>
       <td>{{ r.finding.version }}</td>
       <td>{{ r.finding.canonical_vulnerability_id | cve_id(r.finding.aliases) }}</td>
-      <td><span class="badge badge-{{ r.finding.lifecycle_status }}">{{ r.finding.lifecycle_status }}</span></td>
+      <td>{{ r.finding.lifecycle_status | status_badge }}</td>
     </tr>
     {% else %}
     <tr><td colspan="7">Eşleşen bulgu yok.</td></tr>
@@ -91,7 +91,7 @@
       <td>{{ r.finding.package_name }}</td>
       <td>{{ r.finding.version }}</td>
       <td>{{ r.finding.canonical_vulnerability_id | cve_id(r.finding.aliases) }}</td>
-      <td><span class="badge badge-{{ r.finding.lifecycle_status }}">{{ r.finding.lifecycle_status }}</span></td>
+      <td>{{ r.finding.lifecycle_status | status_badge }}</td>
     </tr>
     {% else %}
     <tr><td colspan="8">Eşleşen imaj bulgusu yok.</td></tr>
@@ -112,7 +112,7 @@
       <td>{{ r.host.environment if r.host else '-' }}</td><td>{{ (r.host.owner if r.host else None) or '-' }}</td>
       <td>{{ r.finding.package_name }}</td><td>{{ r.finding.version }}</td>
       <td>{{ r.finding.canonical_vulnerability_id | cve_id(r.finding.aliases) }}</td>
-      <td><span class="badge badge-{{ r.finding.lifecycle_status }}">{{ r.finding.lifecycle_status }}</span></td>
+      <td>{{ r.finding.lifecycle_status | status_badge }}</td>
     </tr>
     {% else %}
     <tr><td colspan="8">Eşleşen sunucu bulgusu yok.</td></tr>

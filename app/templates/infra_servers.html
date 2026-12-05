@@ -15,24 +15,28 @@
 <div class="flash flash-error" id="kill-switch-banner"><strong>Tüm sunucu taramaları DURDURULDU</strong> (kill-switch, {{ kill.by }}). Executor hiçbir SSH bağlantısı kurmuyor.</div>
 {% endif %}
 {% if user.role == "admin" %}
-<div class="card">
-  <h3>Kill-switch</h3>
-  <p class="hint">Tüm sunucu SSH taramalarını anında durdurur (executor her döngüde ve her bağlantıdan hemen önce kontrol eder). Veri/bulgular silinmez.</p>
+<div class="card card-row">
+  <div class="text">
+    <h3>Acil durdurma (kill-switch)</h3>
+    <p class="hint">Tüm sunucu SSH taramalarını anında durdurur; executor her döngüde ve her bağlantıdan hemen önce kontrol eder. Veri ve bulgular silinmez.</p>
+  </div>
+  <div>
   {% if kill.stopped %}
   {% call confirm_action(id="kill-off", action="/infra/servers/kill-switch", csrf_token=csrf_token, trigger_label="Taramaları yeniden başlat",
        title="Sunucu taramaları yeniden başlatılsın mı?", body="Executor bir sonraki döngüde vadesi gelen sunuculara SSH ile bağlanır.",
        confirm_label="Yeniden başlat", danger=false) %}<input type="hidden" name="stopped" value="0">{% endcall %}
   {% else %}
   {% call confirm_action(id="kill-on", action="/infra/servers/kill-switch", csrf_token=csrf_token, trigger_label="Tüm sunucu taramalarını durdur",
-       title="Tüm sunucu taramaları durdurulsun mu?", body="Yeni SSH bağlantısı kurulmaz. İşlem audit log'a yazılır.",
+       title="Tüm sunucu taramaları durdurulsun mu?", body="Yeni SSH bağlantısı kurulmaz. İşlem denetim kaydına yazılır.",
        confirm_label="Hepsini durdur") %}<input type="hidden" name="stopped" value="1">{% endcall %}
   {% endif %}
+  </div>
 </div>
 {% endif %}
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Ortam</th><th>İşletim sistemi</th><th>Son toplama</th><th>Açık bulgu</th><th>Yama var</th><th>3. parti (NOT_ASSESSED)</th><th>Durum</th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Ortam</th><th>İşletim sistemi</th><th>Son toplama</th><th>Açık bulgu</th><th>Yama var</th><th title="Vendor veritabanında karşılığı olmayan, taranamayan paketler (NOT_ASSESSED)">3. parti paket</th><th>Durum</th></tr></thead>
   <tbody>
     {% for h in hosts %}
     {% set c = counts.get(h.id) %}{% set sc = latest.get(h.id) %}
@@ -41,11 +45,11 @@
       <td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a><div class="muted">{{ h.ip }}</div></td>
       <td><span class="badge {% if h.environment == 'prod' %}badge-warning{% else %}badge-neutral{% endif %}">{{ h.environment }}</span></td>
       <td>{% if h.os_id %}{{ h.os_pretty or h.os_id }}{% if h.eosl or eol.get(h.id) == 'eol' %} <span class="badge badge-warning" title="İşletim sistemi destek ömrünü doldurmuş: bu host için sonuçlar güvenilir değil">EOL</span>{% elif eol.get(h.id) == 'unknown' %} <span class="badge badge-warning">EOL_UNKNOWN</span>{% endif %}{% else %}<span class="muted">bilinmiyor</span>{% endif %}</td>
-      <td>{% if h.last_collect_at %}<span class="ts">{{ h.last_collect_at | ts }}</span>{% if h.last_collect_status == 'ok' %} <span class="badge badge-success">ok</span>{% else %} <span class="badge badge-warning" title="{{ h.last_collect_error or '' }}">{{ (h.last_collect_error or 'hata')[:28] }}</span>{% endif %}{% else %}<span class="muted">henüz yok</span>{% endif %}</td>
-      <td>{{ c.open if c else 0 }}{% if c and c.kev %} <span class="badge sev-critical">KEV {{ c.kev }}</span>{% endif %}</td>
+      <td>{% if h.last_collect_at %}<span class="ts">{{ h.last_collect_at | ts }}</span>{% if h.last_collect_status == 'ok' %} <span class="badge badge-success" title="ok">Başarılı</span>{% else %} <span class="badge badge-warning" title="{{ h.last_collect_error or '' }}">{{ (h.last_collect_error or 'hata')[:28] }}</span>{% endif %}{% else %}<span class="muted">henüz yok</span>{% endif %}</td>
+      <td>{{ c.open if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
       <td>{{ c.patch if c else 0 }}</td>
       <td>{{ sc.third_party_count if sc and sc.third_party_count else 0 }}</td>
-      <td>{% if h.enabled %}<span class="badge badge-success">aktif</span>{% else %}<span class="badge badge-neutral">devre dışı</span>{% endif %}</td>
+      <td>{% if h.enabled %}<span class="badge badge-success">Aktif</span>{% else %}<span class="badge badge-neutral">Devre dışı</span>{% endif %}</td>
     </tr>
     {% else %}
     <tr><td colspan="9">Henüz sunucu yok.{% if user.role == "admin" %} <a href="/infra/servers/new">İlk sunucuyu ekleyin</a> (önce RUNBOOK §13: hedefe toplayıcıyı kurun ve SOC'u bilgilendirin).{% endif %}</td></tr>

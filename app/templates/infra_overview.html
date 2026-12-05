@@ -23,7 +23,7 @@
   <h3>Tarama sağlığı</h3>
   <table>
     <tbody>
-      <tr><td>Son imaj taraması</td><td>{% if cov.scan_age_hours is none %}hiç çalışmadı{% else %}{{ cov.scan_age_hours }} saat önce{% if cov.scan_overdue %} <span class="badge badge-OPEN">GECİKMİŞ</span>{% endif %}{% endif %}</td></tr>
+      <tr><td>Son imaj taraması</td><td>{% if cov.scan_age_hours is none %}hiç çalışmadı{% else %}{{ cov.scan_age_hours }} saat önce{% if cov.scan_overdue %} <span class="badge badge-danger">GECİKMİŞ</span>{% endif %}{% endif %}</td></tr>
       <tr><td>Trivy DB yayın yaşı</td><td>{% if cov.trivy_db_age_hours is none %}bilinmiyor{% else %}{{ cov.trivy_db_age_hours }} saat{% endif %}</td></tr>
       <tr><td>Trivy DB son senkron</td><td>{% if cov.trivy_db_sync_age_hours is none %}hiç{% else %}{{ cov.trivy_db_sync_age_hours }} saat önce{% endif %}</td></tr>
       <tr><td>Grype DB yayın yaşı (ikinci motor)</td><td>{% if cov.grype_db_age_hours is none %}bilinmiyor{% else %}{{ cov.grype_db_age_hours }} saat{% endif %}</td></tr>
@@ -37,7 +37,7 @@
   <h3>Sunucular</h3>
   <ul class="hint">
     <li>Kayıtlı sunucu: <strong>{{ hcov.hosts | length }}</strong> · son başarılı tarama hiç olmayan: <strong>{{ hcov.never | length }}</strong> · taraması gecikmiş (3× sıklık): <strong>{{ hcov.stale | length }}</strong></li>
-    <li>EOL işletim sistemi: <strong>{{ hcov.eol | length }}</strong> · desteklenmeyen OS (NOT_ASSESSED): <strong>{{ hcov.unsupported | length }}</strong> · toplama hatası: <strong>{{ hcov.collect_failed | length }}</strong>{% if hcov.key_mismatch %} · <span class="badge badge-OPEN">HOST ANAHTARI UYUŞMUYOR: {{ hcov.key_mismatch | length }}</span>{% endif %}</li>
+    <li>EOL işletim sistemi: <strong>{{ hcov.eol | length }}</strong> · desteklenmeyen OS (NOT_ASSESSED): <strong>{{ hcov.unsupported | length }}</strong> · toplama hatası: <strong>{{ hcov.collect_failed | length }}</strong>{% if hcov.key_mismatch %} · <span class="badge badge-danger">HOST ANAHTARI UYUŞMUYOR: {{ hcov.key_mismatch | length }}</span>{% endif %}</li>
     <li>Executor son çalışma: {% if hcov.executor_age_hours is none %}hiç{% else %}{{ hcov.executor_age_hours }} saat önce{% endif %}</li>
   </ul>
 </div>

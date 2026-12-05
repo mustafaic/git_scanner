@@ -3,7 +3,7 @@
 {% block title %}Repo analizi{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>Repo analizi</h2>
+  <h2>Analiz</h2>
 </div>
 {{ analytics_nav("/analytics/repos") }}
 
@@ -33,7 +33,7 @@
 
 {{ trend_card("Son 90 günde açık bulgu sayısı", trend, "Henüz trend gösterecek kadar veri yok.") }}
 {{ sla_card(sla_rows) }}
-{{ hbar_card("En riskli 10 repo (açık critical + high + KEV)", top_repos, "Açık critical/high bulgusu olan repo yok.") }}
+{{ hbar_card("En riskli 10 repo (açık kritik + yüksek + KEV)", top_repos, "Açık kritik/yüksek bulgusu olan repo yok.") }}
 
 <div class="analytics-grid">
   {{ hbar_card("Ekosistem dağılımı (açık SCA bulgusu)", ecosystems, "Açık bulgu yok.") }}
@@ -50,13 +50,13 @@
       {% for f in priority %}
       <tr class="row-link" data-href="/findings/{{ f.id }}">
         <td class="col-num">{{ loop.index }}</td>
-        <td>{% if f.id in new_ids %}<span class="badge badge-OPEN">YENİ</span>{% endif %}</td>
+        <td>{% if f.id in new_ids %}<span class="badge badge-info">YENİ</span>{% endif %}</td>
         <td>{{ priority_repo_names.get(f.repo_id, f.repo_id) }}{% if f.ref != '@default' %} <span class="badge">{{ f.ref }}</span>{% endif %}</td>
         <td><a class="row-link-target" href="/findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
         <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
-        <td>{% if f.kev %}<span class="badge sev-critical" title="CISA KEV: aktif olarak sömürülüyor">⚠️ KEV</span>{% endif %}</td>
-        <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
+        <td>{% if f.kev %}{{ kev_badge() }}{% endif %}</td>
+        <td>{{ f.lifecycle_status | status_badge }}</td>
       </tr>
       {% else %}
       <tr><td colspan="8">Aksiyon gereken bulgu yok.</td></tr>

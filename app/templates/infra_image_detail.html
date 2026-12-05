@@ -19,7 +19,7 @@
          csrf_token=csrf_token,
          trigger_label="Taramadan hariç tut",
          title="Bu imaj taramadan hariç tutulsun mu?",
-         body="İmaj bundan sonra çekilmez/eşleştirilmez; mevcut bulguları listede kalır ama güncellenmez. Gerekçe audit log'a yazılır.",
+         body="İmaj bundan sonra çekilmez/eşleştirilmez; mevcut bulguları listede kalır ama güncellenmez. Gerekçe denetim kaydına yazılır.",
          confirm_label="Hariç tut") %}
       <label for="exclude-image-reason">Gerekçe (zorunlu)</label>
       <input type="text" id="exclude-image-reason" name="reason" placeholder="örn. kaldırılacak eski sürüm" required>
@@ -113,7 +113,7 @@
       <th>Sürüm</th>
       {{ sort_th("Zafiyet", "cve", "/infra/images/" ~ image.digest, sort, dir, sort_qs) }}
       {{ sort_th("CVSS", "severity", "/infra/images/" ~ image.digest, sort, dir, sort_qs, default_dir="desc") }}
-      <th>Risk</th><th>Fix</th>
+      <th>Risk</th><th>Yama</th>
     </tr></thead>
     <tbody>
       {% for f in findings %}
@@ -123,7 +123,7 @@
         <td>{{ f.version }}</td>
         <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
-        <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %} {{ f.epss_score | epss_badge }}</td>
+        <td>{% if f.kev %}{{ kev_badge() }}{% endif %} {{ f.epss_score | epss_badge }}</td>
         <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
       </tr>
       {% else %}

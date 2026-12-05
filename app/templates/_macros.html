@@ -90,7 +90,25 @@
   <a href="{{ href }}" {% if current == href %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
-<p class="hint">Repo (SCA), sunucu ve imaj açık bulguları tek dosyada: <a href="/infra/all-findings/export.csv">CSV</a> ya da <a href="/infra/all-findings/export.json">JSON</a>.</p>
+{%- endmacro %}
+
+{# Liste sayfalarinin tek "Disa aktar" menusu: bu listenin CSV/JSON'u + (bulgu
+   sayfalarinda) tum kaynaklarin tek dosyasi. Iki ayri buton + alt satirdaki
+   link yerine tek, etiketli bir menu (daha az gorsel gurultu). #}
+{% macro export_menu(csv_href, json_href, all_sources=true) -%}
+<details class="popover export-menu">
+  <summary class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Dışa aktar</summary>
+  <div class="popover-panel menu-panel">
+    <p class="menu-heading">Bu liste</p>
+    <a class="menu-option" href="{{ csv_href }}">CSV olarak indir</a>
+    <a class="menu-option" href="{{ json_href }}">JSON olarak indir</a>
+    {% if all_sources %}
+    <p class="menu-heading">Tüm kaynaklar (repo, imaj, sunucu)</p>
+    <a class="menu-option" href="/infra/all-findings/export.csv">CSV olarak indir</a>
+    <a class="menu-option" href="/infra/all-findings/export.json">JSON olarak indir</a>
+    {% endif %}
+  </div>
+</details>
 {%- endmacro %}
 
 {# A4: bulgu durumunu elle degistirme (yalniz admin). RESOLVED secenek degildir. #}
@@ -101,13 +119,13 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="new_status">Yeni durum</label>
     <select name="new_status" id="new_status">
-      {% for s in statuses %}<option value="{{ s }}" {% if s == current %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      {% for s in statuses %}<option value="{{ s }}" {% if s == current %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
     </select>
-    <label for="reason">Gerekçe (audit log'a yazılır; FALSE_POSITIVE, NOT_AFFECTED ve ACCEPTED_RISK için zorunlu)</label>
+    <label for="reason">Gerekçe (denetim kaydına yazılır; "Yanlış alarm", "Etkilenmiyor" ve "Risk kabul edildi" için zorunlu)</label>
     <input type="text" id="reason" name="reason" maxlength="500" placeholder="örn. bileşen kullanılmıyor, vendor değerlendirmesi">
     <p><button class="btn btn-primary" type="submit">Kaydet</button></p>
   </form>
-  <p class="hint">RESOLVED panelden ayarlanamaz: yalnız eşleştirme motorları (taze veritabanı ile) kapatır.</p>
+  <p class="hint">"Çözüldü" (RESOLVED) panelden ayarlanamaz: yalnız eşleştirme motorları, taze veritabanıyla kapatır.</p>
 </div>
 {%- endmacro %}
 

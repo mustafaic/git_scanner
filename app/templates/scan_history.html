@@ -2,7 +2,6 @@
 {% from "_macros.html" import result_pagination %}
 {% block title %}Tarama geçmişi{% endblock %}
 {% block content %}
-{% set status_badge = {"success": "badge-success", "partial": "badge-warning", "failed": "badge-danger", "needs_review": "badge-warning"} %}
 <div class="page-header"><h2>Tarama geçmişi</h2></div>
 <p class="hint">Hangi tarihte/saatte hangi kategori tarandı ve ne değişti. Her satıra tıklayınca o taramanın ayrıntıları görünür.</p>
 <nav class="subnav" aria-label="Tarama kategorileri">
@@ -22,7 +21,7 @@
       <td><a class="row-link-target" href="/scan-history/{{ r.id }}">{{ r.started_at | ts }}</a></td>
       <td><span class="badge badge-neutral">{{ categories.get(row.category, row.category) }}</span></td>
       <td>{{ row.target }}</td>
-      <td><span class="badge {{ status_badge.get(r.status, 'badge-neutral') }}">{{ r.status }}</span></td>
+      <td>{{ r.status | run_status_badge }}</td>
       <td>
         {% if row.created is not none or row.resolved is not none %}
         <span class="muted">{{ row.created | num if row.created is not none else 0 }} yeni · {{ row.resolved | num if row.resolved is not none else 0 }} kapandı{% if row.reopened %} · {{ row.reopened | num }} yeniden açıldı{% endif %}</span>

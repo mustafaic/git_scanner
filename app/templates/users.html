@@ -2,11 +2,11 @@
 {% from "_macros.html" import confirm_action %}
 {% block title %}Kullanıcılar{% endblock %}
 {% block content %}
-<h2>Kullanıcılar</h2>
+<div class="page-header"><h2>Kullanıcılar</h2></div>
 {% if error %}<div class="flash flash-error">{{ error }}</div>{% endif %}
 
-<div class="card">
-  <h3>Yeni kullanıcı oluştur</h3>
+<details class="card disclosure"{% if error %} open{% endif %}>
+  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Yeni kullanıcı oluştur</summary>
   <form method="post" action="/users">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="username">Kullanıcı adı</label>
@@ -15,24 +15,24 @@
     <input type="password" id="password" name="password" required>
     <label for="role">Rol</label>
     <select id="role" name="role">
-      <option value="viewer" selected>viewer</option>
-      <option value="admin">admin</option>
+      <option value="viewer" selected>Görüntüleyici (salt okunur)</option>
+      <option value="admin">Yönetici</option>
     </select>
     <p><button class="btn btn-primary" type="submit">Oluştur</button></p>
   </form>
-</div>
+</details>
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>Kullanıcı adı</th><th>Rol</th><th>Durum</th><th>Kilitli mi</th><th></th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>Kullanıcı adı</th><th>Rol</th><th>Durum</th><th>Kilit</th><th></th></tr></thead>
   <tbody>
     {% for u in users %}
     <tr>
       <td class="col-num">{{ loop.index }}</td>
       <td>{{ u.username }}</td>
-      <td>{{ u.role }}</td>
-      <td>{% if u.is_active %}aktif{% else %}<span class="badge badge-ACCEPTED_RISK">devre dışı</span>{% endif %}</td>
-      <td>{% if u.locked_until %}evet, {{ u.locked_until | ts }} tarihine kadar{% else %}-{% endif %}</td>
+      <td>{% if u.role == "admin" %}Yönetici{% elif u.role == "viewer" %}Görüntüleyici{% else %}{{ u.role }}{% endif %}</td>
+      <td>{% if u.is_active %}<span class="badge badge-success">Aktif</span>{% else %}<span class="badge badge-neutral">Devre dışı</span>{% endif %}</td>
+      <td>{% if u.locked_until %}<span class="badge badge-warning">Kilitli</span> <span class="muted">{{ u.locked_until | ts }} tarihine kadar</span>{% else %}<span class="muted">-</span>{% endif %}</td>
       <td class="cell-actions">
         <div class="row-actions">
           {% if u.username != user.username %}

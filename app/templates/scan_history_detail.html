@@ -49,7 +49,7 @@
         <td><a class="row-link-target" href="{{ finding_href | replace('{id}', f.id | string) }}">{{ f.package_name }}</a></td>
         <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
-        <td><span class="badge badge-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
+        <td>{{ f.lifecycle_status | status_badge }}</td>
       </tr>
       {% else %}
       <tr><td colspan="5">Bu taramadan kaynaklanan bulgu bulunamadı (ör. hiç yeni/güncellenen bulgu yoktu, ya da bu run'ın bulguları sonradan başka bir taramayla güncellendi).</td></tr>

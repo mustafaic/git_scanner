@@ -40,30 +40,139 @@ def severity_badge(score: object) -> Markup:
     except (TypeError, ValueError):
         return Markup(f'<span class="muted">{escape(score)}</span>')
     if numeric >= 9.0:
-        css_class, label = "sev-critical", "Critical"
+        css_class, label = "sev-critical", "Kritik"
     elif numeric >= 7.0:
-        css_class, label = "sev-high", "High"
+        css_class, label = "sev-high", "Yüksek"
     elif numeric >= 4.0:
-        css_class, label = "sev-medium", "Medium"
+        css_class, label = "sev-medium", "Orta"
     else:
-        css_class, label = "sev-low", "Low"
+        css_class, label = "sev-low", "Düşük"
     formatted = f"{numeric:g}"
-    return Markup(f'<span class="badge {css_class}" title="{label} ({formatted})">{formatted}</span>')
+    return Markup(
+        f'<span class="badge cvss {css_class}" title="CVSS {formatted}: {label} önem">{formatted}</span>'
+    )
 
 
 templates.env.filters["severity_badge"] = severity_badge
 
+# Durum rozetleri: ham enum (OPEN, RESOLVED ...) yerine Turkce, sade etiket.
+# Ham kod `title`'da kalir (uzman kullanici / dokumantasyon eslemesi icin).
+# Renk ailesi tokens.css "RENK ANLAM SOZLUGU"nu izler: "Acik" bir alarm
+# DEGIL, bekleyen istir (info); kirmizi yalniz gercek problem icin.
+_LIFECYCLE_LABELS: dict[str, str] = {
+    "OPEN": "Açık",
+    "IN_PROGRESS": "Üzerinde çalışılıyor",
+    "RESOLVED": "Çözüldü",
+    "REOPENED": "Yeniden açıldı",
+    "FALSE_POSITIVE": "Yanlış alarm",
+    "NOT_AFFECTED": "Etkilenmiyor",
+    "ACCEPTED_RISK": "Risk kabul edildi",
+    "ROTATED": "Anahtar yenilendi",
+    "NEEDS_REVIEW": "İnceleme gerekli",
+    "VERIFIED": "Doğrulandı",
+}
+
+
+def status_label(status: object) -> str:
+    """Bulgu yasam dongusu durumunun Turkce etiketi (select option'lari icin)."""
+    return _LIFECYCLE_LABELS.get(str(status), str(status))
+
+
+def status_badge(status: object) -> Markup:
+    """Bulgu durum rozeti: `badge-<KOD>` sinifi (renk) + Turkce etiket + title'da ham kod."""
+    if not status:
+        return Markup('<span class="muted">-</span>')
+    key = str(status)
+    return Markup(
+        f'<span class="badge badge-{escape(key)}" title="{escape(key)}">{escape(status_label(key))}</span>'
+    )
+
+
+templates.env.filters["status_label"] = status_label
+templates.env.filters["status_badge"] = status_badge
+
+# Bulgu olay gecmisi (finding_events.event_type): ham kod yerine okunur etiket.
+_EVENT_LABELS: dict[str, str] = {
+    "CREATED": "Bulundu",
+    "RESOLVED": "Çözüldü",
+    "REOPENED": "Yeniden açıldı",
+    "KEV_ADDED": "KEV listesine eklendi",
+    "SUPPRESSED": "Bastırıldı",
+    "ROTATED": "Anahtar yenilendi",
+    "REMOVED_FROM_CODE": "Koddan silindi",
+    "REAPPEARED_IN_CODE": "Kodda yeniden görüldü",
+    "HOST_REMOVED": "Sunucu silindi",
+}
+
+
+def event_label(code: object) -> Markup:
+    if not code:
+        return Markup('<span class="muted">-</span>')
+    key = str(code)
+    label = _EVENT_LABELS.get(key) or _LIFECYCLE_LABELS.get(key) or key
+    return Markup(f'<span title="{escape(key)}">{escape(label)}</span>')
+
+
+templates.env.filters["event_label"] = event_label
+
+# Tarama kosusu / toplama durumlari (scan_runs, host_scans, jobs).
+_RUN_STATUS: dict[str, tuple[str, str]] = {
+    "success": ("badge-success", "Başarılı"),
+    "partial": ("badge-warning", "Kısmi"),
+    "failed": ("badge-danger", "Başarısız"),
+    "needs_review": ("badge-warning", "İnceleme gerekli"),
+    "collected": ("badge-success", "Toplandı"),
+    "collect_failed": ("badge-danger", "Toplanamadı"),
+    "inventory": ("badge-neutral", "Yalnız envanter"),
+    "pending": ("badge-neutral", "Bekliyor"),
+    "running": ("badge-info", "Sürüyor"),
+    "done": ("badge-success", "Tamamlandı"),
+    "cancelled": ("badge-neutral", "İptal edildi"),
+    "ok": ("badge-success", "Başarılı"),
+}
+
+
+def run_status_badge(status: object) -> Markup:
+    if not status:
+        return Markup('<span class="muted">-</span>')
+    key = str(status)
+    css_class, label = _RUN_STATUS.get(key, ("badge-neutral", key))
+    return Markup(f'<span class="badge {css_class}" title="{escape(key)}">{escape(label)}</span>')
+
+
+templates.env.filters["run_status_badge"] = run_status_badge
+
+_ICON_ALERT = (
+    '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>'
+)
+
+
+def kev_badge(count: object = None) -> Markup:
+    """CISA KEV (aktif olarak somurulen) rozeti -- uygulamadaki tek "alarm"
+    rozeti: dolu kritik renk + uyari ikonu (renk tek basina anlam tasimaz)."""
+    suffix = f" {escape(count)}" if count not in (None, "") else ""
+    return Markup(
+        f'<span class="badge badge-kev" title="CISA KEV: aktif olarak sömürülüyor">{_ICON_ALERT}KEV{suffix}</span>'
+    )
+
+
+templates.env.globals["kev_badge"] = kev_badge
+
 # Gelistirici-dostu yama durumu etiketleri (core.models.Finding.fix_status
 # CheckConstraint ile birebir ayni altı deger). Amac: ham enum string'i
 # yerine "patch var mi / henuz yayinlanmadi mi / bilinmiyor mu" sorusuna
-# tek bakista cevap vermek -- bkz. plan "Faz 3: Triyaj netligi".
-_FIX_STATUS_STYLE: dict[str, tuple[str, str, str]] = {
-    "PATCH_AVAILABLE": ("badge-success", "✅", "Yama mevcut"),
-    "NO_FIX_YET": ("badge-warning", "⚠️", "Henüz resmi yama yok"),
-    "FIX_UNKNOWN": ("badge-neutral", "❓", "Yama durumu bilinmiyor"),
-    "WONT_FIX": ("badge-neutral", "🚫", "Yayıncı düzeltmeyecek"),
-    "CONSTRAINT_BLOCKED": ("badge-warning", "🔒", "Üst sürüm kısıtlaması"),
-    "WORKAROUND": ("badge-warning", "🛠️", "Geçici çözüm var"),
+# tek bakista cevap vermek. Kisa etiket hucrede, aciklama title'da.
+# Yalniz eyleme donuk durum (yama var) renk tasir; "yama yok" bir uyari
+# degil bir bilgidir (her satirda turuncu rozet alarm yorgunlugu yaratiyordu).
+_FIX_STATUS_STYLE: dict[str, tuple[str, str]] = {
+    "PATCH_AVAILABLE": ("badge-success", "Yama var"),
+    "NO_FIX_YET": ("badge-neutral", "Henüz yama yok"),
+    "FIX_UNKNOWN": ("badge-neutral", "Bilinmiyor"),
+    "WONT_FIX": ("badge-neutral", "Düzeltilmeyecek"),
+    "CONSTRAINT_BLOCKED": ("badge-warning", "Sürüm kısıtı"),
+    "WORKAROUND": ("badge-info", "Geçici çözüm var"),
 }
 _FIX_STATUS_TOOLTIP: dict[str, str] = {
     "PATCH_AVAILABLE": "Bu bileşen için düzeltilmiş bir sürüm yayınlanmış.",
@@ -83,12 +192,13 @@ def fix_status_label(status: object, fix_version: object = None) -> Markup:
     if not status:
         return Markup('<span class="muted">-</span>')
     key = str(status)
-    css_class, icon, label = _FIX_STATUS_STYLE.get(key, ("badge-neutral", "❓", key))
+    css_class, label = _FIX_STATUS_STYLE.get(key, ("badge-neutral", key))
     tooltip = _FIX_STATUS_TOOLTIP.get(key, "")
-    text = label
+    text = escape(label)
     if key == "PATCH_AVAILABLE" and fix_version:
-        text = f"{label}: {escape(fix_version)} sürümüne güncelleyin"
-    return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">{icon} {text}</span>')
+        text = Markup(f"{escape(label)}: {escape(fix_version)}")
+        tooltip = f"{tooltip} {fix_version} sürümüne güncelleyin."
+    return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">{text}</span>')
 
 
 templates.env.filters["fix_status_label"] = fix_status_label
@@ -107,14 +217,17 @@ def epss_badge(score: object) -> Markup:
     except (TypeError, ValueError):
         return Markup("")
     if numeric >= 0.10:
-        css_class, label = "badge-danger", "Yüksek istismar olasılığı"
+        css_class, label = "badge-danger", "Yüksek"
     elif numeric >= 0.01:
-        css_class, label = "badge-warning", "Orta istismar olasılığı"
+        css_class, label = "badge-warning", "Orta"
     else:
-        css_class, label = "badge-neutral", "Düşük istismar olasılığı"
-    pct = numeric * 100
-    tooltip = "EPSS: önümüzdeki 30 gün içinde gerçekten istismar edilme olasılığı tahmini (first.org)."
-    return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">{label} (%{pct:.1f})</span>')
+        css_class, label = "badge-neutral", "Düşük"
+    pct = f"{numeric * 100:.1f}".replace(".", ",")
+    tooltip = (
+        f"EPSS %{pct}: önümüzdeki 30 gün içinde gerçekten istismar edilme olasılığı tahmini "
+        f"(first.org). {label} olasılık."
+    )
+    return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">EPSS {label} %{pct}</span>')
 
 
 templates.env.filters["epss_badge"] = epss_badge

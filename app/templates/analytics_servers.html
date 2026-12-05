@@ -4,7 +4,7 @@
 {% block title %}Sunucu analizi{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>Sunucu analizi</h2>
+  <h2>Analiz</h2>
   <div class="page-actions"><a class="btn" href="/infra/servers">Sunucu listesi</a><a class="btn" href="/infra/host-findings">Sunucu bulguları</a></div>
 </div>
 {{ analytics_nav("/analytics/servers") }}
@@ -65,7 +65,7 @@
   <h3>Öncelikli sunucu bulguları</h3>
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Paket</th><th>Zafiyet</th><th>CVSS</th><th>KEV</th><th>Fix</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>Sunucu</th><th>Paket</th><th>Zafiyet</th><th>CVSS</th><th>KEV</th><th>Yama</th></tr></thead>
     <tbody>
       {% for f in priority %}
       <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
@@ -74,7 +74,7 @@
         <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
         <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
-        <td>{% if f.kev %}<span class="badge sev-critical">⚠️ KEV</span>{% endif %}</td>
+        <td>{% if f.kev %}{{ kev_badge() }}{% endif %}</td>
         <td>{{ f.fix_status | fix_status_label(f.fix_version) }}{{ engine_badges(f) }}</td>
       </tr>
       {% else %}

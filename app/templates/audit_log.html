@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Audit Log{% endblock %}
+{% block title %}Denetim kaydı{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>Audit Log</h2>
+  <h2>Denetim kaydı</h2>
   <div class="page-actions">
     <a class="btn" href="/audit-log/export.csv">CSV indir</a>
   </div>
@@ -21,7 +21,7 @@
       <td>{{ e.detail or "-" }}</td>
     </tr>
     {% else %}
-    <tr><td colspan="6">Henüz audit log kaydı yok.</td></tr>
+    <tr><td colspan="6">Henüz denetim kaydı yok.</td></tr>
     {% endfor %}
   </tbody>
 </table>
