@@ -66,3 +66,21 @@ app şifreler (admin formdan girince), orchestrator çözüp GitHub'a karşı
 kullanır. Anahtar değişirse önceden eklenmiş manuel repoların token'ı
 çözülemez hale gelir -- repo taranamaz duruma düşer, admin token'ı
 `/repositories` sayfasından yeniden girmelidir.
+
+## netbox_encryption_key
+
+NetBox entegrasyonu (`/settings` sayfası "NetBox entegrasyonu", sunucu ekleme
+formundaki "NetBox'tan ara", `core/netbox_client.py`) için Fernet anahtarı --
+yukarıdakilerle AYNI mekanizma, AYRI bir anahtar (NetBox API key'i farklı bir
+veri sınıfı). Üretmek için:
+
+```
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" > deploy/secrets/netbox_encryption_key
+```
+
+Bu dosya yoksa (veya `NETBOX_ENCRYPTION_KEY_PATH` boşsa) `/settings` sayfası
+API key kaydetmeyi reddeder (açık hata, sessizce şifresiz saklamaz).
+`docker-compose.yml` bu dosyayı YALNIZ `app` servisine
+`/run/secrets/netbox_encryption_key` olarak salt-okunur mount eder -- NetBox'a
+yalnız app bağlanır (bkz. docs/EGRESS_REPORT.md). Anahtar değişirse kayıtlı
+API key çözülemez; admin `/settings` sayfasından key'i yeniden girmelidir.

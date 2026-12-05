@@ -5,6 +5,7 @@ anahtar dizinindeki dosya adidir. Host/paket/maintainer metinleri GUVENILMEYEN: 
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from typing import Dict, List
 
 from fastapi import APIRouter, Depends, Form, HTTPException
@@ -29,7 +30,7 @@ from core.host_schedule import limit_remaining
 from core.host_validation import ENVIRONMENTS, validate_host_input
 from core.image_model import resolve_for_removed_host
 from core.image_usage import digests_in_use
-from core.netbox_client import NetboxError, list_devices, load_credentials as netbox_credentials
+from core.netbox_client import NetboxError, load_credentials as netbox_credentials, search_servers
 from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import (
     CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
@@ -37,6 +38,7 @@ from core.models import (
 from core.settings_store import DEFAULT_HOST_SCHEDULE, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting, set_setting
 from core.view_policy import host_default_view_clause
 
+LOG = logging.getLogger(__name__)
 router = APIRouter()
 _settings = load_settings()
 FINDINGS_PAGE_SIZE = 100
@@ -136,17 +138,21 @@ def server_new_netbox(
     creds = netbox_credentials(db, _settings)
     error = None
     devices: List[dict] = []
+    warnings: List[str] = []
     if creds is None:
         error = "NetBox yapılandırılmamış ya da API key çözülemiyor -- bkz. Ayarlar."
     else:
         base_url, api_key = creds
         try:
-            devices = list_devices(base_url, api_key, q=q)
-        except NetboxError:
+            devices, warnings = search_servers(base_url, api_key, q=q)
+        except NetboxError as exc:
+            LOG.warning("NetBox sunucu listesi alinamadi: %s", exc)
             error = "NetBox'a bağlanılamadı (sunucu loglarına bakın)."
+        if warnings:
+            LOG.warning("NetBox sunucu listesi eksik: %s", "; ".join(warnings))
     return render_page(
         request, "infra_server_netbox_picker.html",
-        {"devices": devices, "q": q, "error": error},
+        {"devices": devices, "q": q, "error": error, "warnings": warnings},
         user=user,
     )
 

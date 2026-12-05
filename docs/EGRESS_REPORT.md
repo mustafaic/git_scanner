@@ -202,7 +202,7 @@ görülmedi (Teams dahil).
 - Panel "Teams testi" (sabit metin) ve watchdog `HEARTBEAT_URL` çağrısı (gövdesiz GET); `app` ve
   `watchdog` egress katmanının dışındadır (LIMITATIONS 59).
 - Panel NetBox entegrasyonu (`core/netbox_client.py`, 2026-12-05): admin'in Ayarlar'da girdiği
-  NetBox adresine GET (cihaz listesi/bağlantı testi) -- yalnız `app` servisinden çağrılır, aynı
+  NetBox adresine GET (cihaz ve sanal makine listesi/bağlantı testi) -- yalnız `app` servisinden çağrılır, aynı
   nedenle (`app` egress katmanının dışında) denetim kapsamı dışında. İstekte sunucu/paket/CVE adı
   gitmez, sadece admin'in kendi yapılandırdığı NetBox adresine arama terimi gider.
 - Gerçek registry kimlik doğrulaması ve katman indirme (sahte registry katman vermez), GHES.

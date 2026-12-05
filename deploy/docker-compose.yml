@@ -305,6 +305,8 @@ services:
       # bkz. orchestrator servisindeki ayni degiskenin yorumu -- app burada
       # SIFRELER (form submit), orchestrator cozup kullanir.
       REPO_TOKEN_ENCRYPTION_KEY_PATH: ${REPO_TOKEN_ENCRYPTION_KEY_PATH:-/run/secrets/repo_token_encryption_key}
+      # NetBox API key'i: hem sifreleme (Ayarlar) hem cozme (cihaz arama) app'te -- yalniz app'e verilir.
+      NETBOX_ENCRYPTION_KEY_PATH: ${NETBOX_ENCRYPTION_KEY_PATH:-/run/secrets/netbox_encryption_key}
       # Ayarlar sayfasi alicilari bu alan adlarina gore denetler (SMTP kimligi app'e VERILMEZ).
       SMTP_ALLOWED_RECIPIENT_DOMAINS: ${SMTP_ALLOWED_RECIPIENT_DOMAINS:-}
       # Sunucu sayfalari: mod rozeti ve gunluk toplama limiti mesaji (orchestrator ile AYNI degerler).

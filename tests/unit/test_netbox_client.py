@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from core.netbox_client import NetboxError, check_connection, list_devices  # noqa: E402
+from core.netbox_client import NetboxError, check_connection, list_devices, list_virtual_machines, search_servers  # noqa: E402
 
 
 def _client(handler):
@@ -45,7 +45,8 @@ def test_list_devices_sends_query_and_normalizes_fields():
 
     # Sondaki "/" normalize edilmeli (cift slash gitmemeli).
     devices = list_devices("https://netbox.example/", "abc123", q="web", http_client=_client(handler))
-    assert devices[0] == {"id": 1, "name": "web-01", "ip": "10.0.0.5", "site": "dc1", "role": "server", "status": "Active"}
+    assert devices[0] == {"id": 1, "kind": "device", "name": "web-01", "ip": "10.0.0.5", "site": "dc1", "role": "server",
+                          "status": "Active"}
     assert devices[1]["ip"] == "" and devices[1]["role"] == "server" and devices[1]["status"] == "-"
 
 
@@ -55,3 +56,41 @@ def test_list_devices_raises_netbox_error_on_invalid_json():
 
     with pytest.raises(NetboxError):
         list_devices("https://netbox.example", "abc123", http_client=_client(handler))
+
+
+def _netbox(devices=None, vms=None, fail=()):
+    """`fail`: 403 donecek uc noktalar ('devices' / 'vms')."""
+    def handler(request):
+        kind = "vms" if request.url.path == "/api/virtualization/virtual-machines/" else "devices"
+        assert request.url.path in ("/api/dcim/devices/", "/api/virtualization/virtual-machines/")
+        if kind in fail:
+            return httpx.Response(403)
+        return httpx.Response(200, json={"results": (vms if kind == "vms" else devices) or []})
+    return _client(handler)
+
+
+def test_list_virtual_machines_uses_cluster_when_no_site():
+    vms = [{"id": 7, "name": "lab-ubuntu", "primary_ip": {"address": "192.168.56.101/24"}, "site": None,
+            "cluster": {"name": "lab-virtualbox"}, "role": {"name": "Server"}, "status": {"label": "Active"}}]
+    out = list_virtual_machines("https://netbox.example", "k", http_client=_netbox(vms=vms))
+    assert out == [{"id": 7, "kind": "vm", "name": "lab-ubuntu", "ip": "192.168.56.101", "site": "lab-virtualbox (küme)",
+                    "role": "Server", "status": "Active"}]
+
+
+def test_search_servers_merges_devices_and_vms_sorted_by_name():
+    client = _netbox(devices=[{"id": 1, "name": "web-01"}], vms=[{"id": 2, "name": "Api-vm"}, {"id": 3, "name": "zeta-vm"}])
+    items, warnings = search_servers("https://netbox.example", "k", q="x", http_client=client)
+    assert [(i["name"], i["kind"]) for i in items] == [("Api-vm", "vm"), ("web-01", "device"), ("zeta-vm", "vm")]
+    assert warnings == []
+
+
+def test_search_servers_warns_instead_of_silently_dropping_unreadable_vms():
+    items, warnings = search_servers("https://netbox.example", "k", http_client=_netbox(devices=[{"id": 1, "name": "web-01"}],
+                                                                                        fail=("vms",)))
+    assert [i["name"] for i in items] == ["web-01"]
+    assert len(warnings) == 1 and warnings[0].startswith("Sanal makineler") and "eksik" in warnings[0]
+
+
+def test_search_servers_raises_when_nothing_is_readable():
+    with pytest.raises(NetboxError):
+        search_servers("https://netbox.example", "k", http_client=_netbox(fail=("devices", "vms")))

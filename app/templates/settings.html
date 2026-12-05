@@ -22,7 +22,8 @@
 
 <div class="card">
   <h3>NetBox entegrasyonu</h3>
-  <p class="hint">Sunucu ekleme formunda NetBox'tan cihaz arayıp ad/IP'yi önceden doldurmak için. NetBox SSH kimlik bilgisi tutmaz -- SSH alanlarını yine elle gireceksiniz. API key sunucuda şifreli saklanır, kaydedildikten sonra bir daha ekranda gösterilmez.</p>
+  <p class="hint">Sunucu ekleme formunda NetBox'taki fiziksel cihazları ve sanal makineleri arayıp ad/IP'yi önceden doldurmak için (Varlıklar → Sunucular → "+ Sunucu ekle" → "NetBox'tan ara"). NetBox SSH kimlik bilgisi tutmaz -- SSH alanlarını yine elle gireceksiniz. API key sunucuda şifreli saklanır, kaydedildikten sonra bir daha ekranda gösterilmez.</p>
+  <p class="hint">Salt-okunur bir token yeterli (cihaz ve sanal makine okuma izni). NetBox 4.5 ve sonrasında token'ı <code>nbt_</code> ile başlayan <strong>tam hâliyle</strong> girin; yalnız gizli kısım girilirse bağlantı reddedilir.</p>
   {% if not netbox_crypto_ready %}
   <div class="flash flash-error">Sunucuda NETBOX_ENCRYPTION_KEY_PATH yapılandırılmamış -- API key kaydedilemez.</div>
   {% endif %}

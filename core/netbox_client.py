@@ -55,14 +55,13 @@ def check_connection(base_url: str, api_key: str, http_client: Optional[httpx.Cl
             client.close()
 
 
-def list_devices(base_url: str, api_key: str, q: str = "", limit: int = 50, http_client: Optional[httpx.Client] = None) -> list[dict]:
-    """NetBox DCIM cihaz listesi, basitlestirilmis alanlarla: id, name, ip, site, role, status."""
+def _results(base_url: str, api_key: str, path: str, q: str, limit: int, http_client: Optional[httpx.Client]) -> list[dict]:
     client = http_client or httpx.Client(timeout=15.0)
     try:
         params = {"limit": limit}
         if q:
             params["q"] = q
-        response = client.get(f"{base_url.rstrip('/')}/api/dcim/devices/", headers=_headers(api_key), params=params)
+        response = client.get(f"{base_url.rstrip('/')}{path}", headers=_headers(api_key), params=params)
         response.raise_for_status()
         payload = response.json()
     except httpx.HTTPError as exc:
@@ -72,14 +71,47 @@ def list_devices(base_url: str, api_key: str, q: str = "", limit: int = 50, http
     finally:
         if http_client is None:
             client.close()
-    out = []
-    for device in payload.get("results") or []:
-        primary_ip = device.get("primary_ip") or {}
-        ip = str(primary_ip.get("address") or "").split("/")[0]
-        out.append({
-            "id": device.get("id"), "name": device.get("name") or f"device-{device.get('id')}",
-            "ip": ip, "site": (device.get("site") or {}).get("name") or "-",
-            "role": (device.get("role") or device.get("device_role") or {}).get("name") or "-",
-            "status": (device.get("status") or {}).get("label") or "-",
-        })
-    return out
+    return payload.get("results") or []
+
+
+def _normalize(obj: dict, kind: str) -> dict:
+    primary_ip = obj.get("primary_ip") or {}
+    site = (obj.get("site") or {}).get("name")
+    cluster = (obj.get("cluster") or {}).get("name")
+    return {
+        "id": obj.get("id"), "kind": kind, "name": obj.get("name") or f"{kind}-{obj.get('id')}",
+        "ip": str(primary_ip.get("address") or "").split("/")[0],
+        "site": site or (f"{cluster} (küme)" if cluster else "-"),
+        "role": (obj.get("role") or obj.get("device_role") or {}).get("name") or "-",
+        "status": (obj.get("status") or {}).get("label") or "-",
+    }
+
+
+def list_devices(base_url: str, api_key: str, q: str = "", limit: int = 50, http_client: Optional[httpx.Client] = None) -> list[dict]:
+    """NetBox DCIM (fiziksel) cihaz listesi, basitlestirilmis alanlarla: id, kind, name, ip, site, role, status."""
+    return [_normalize(d, "device") for d in _results(base_url, api_key, "/api/dcim/devices/", q, limit, http_client)]
+
+
+def list_virtual_machines(base_url: str, api_key: str, q: str = "", limit: int = 50, http_client: Optional[httpx.Client] = None) -> list[dict]:
+    """NetBox sanal makine listesi, list_devices ile AYNI alanlar. Site atanmamis VM'de konum olarak kume gosterilir."""
+    return [_normalize(v, "vm") for v in _results(base_url, api_key, "/api/virtualization/virtual-machines/", q, limit, http_client)]
+
+
+def search_servers(
+    base_url: str, api_key: str, q: str = "", limit: int = 50, http_client: Optional[httpx.Client] = None,
+) -> tuple[list[dict], list[str]]:
+    """Fiziksel cihazlar + sanal makineler, ada gore sirali. Sirketlerde sunucularin cogu NetBox'ta VM olarak
+    tutulur. Biri okunamazsa (ör. token'in o nesneyi okuma izni yok) digeri yine gosterilir ama UYARI doner --
+    eksik liste sessizce tam gibi gosterilmez. Ikisi de okunamazsa NetboxError."""
+    items: list[dict] = []
+    warnings: list[str] = []
+    failures: list[NetboxError] = []
+    for label, fn in (("Fiziksel cihazlar", list_devices), ("Sanal makineler", list_virtual_machines)):
+        try:
+            items.extend(fn(base_url, api_key, q=q, limit=limit, http_client=http_client))
+        except NetboxError as exc:
+            failures.append(exc)
+            warnings.append(f"{label} NetBox'tan okunamadı (API key'in bu nesneleri okuma izni olmayabilir) -- liste eksik.")
+    if len(failures) == 2:
+        raise failures[0]
+    return sorted(items, key=lambda d: str(d["name"]).lower()), warnings
