@@ -324,6 +324,8 @@ services:
       DAILY_JOBS_INTERVAL_HOURS: ${DAILY_JOBS_INTERVAL_HOURS:-24}
       # Ayarlar > gunluk ozet onizlemesindeki panel linki (orchestrator ile AYNI deger).
       PANEL_BASE_URL: ${PANEL_BASE_URL:-}
+      # Arayuzde saatlerin gosterildigi dilim (sunucu/DB UTC kalir; yalniz gosterim cevrilir).
+      DISPLAY_TIMEZONE: ${DISPLAY_TIMEZONE:-Europe/Istanbul}
       TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
       IMAGE_CYCLE_INTERVAL_HOURS: ${IMAGE_CYCLE_INTERVAL_HOURS:-6}
       HOST_CYCLE_INTERVAL_MINUTES: ${HOST_CYCLE_INTERVAL_MINUTES:-2}

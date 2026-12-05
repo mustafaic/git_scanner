@@ -59,7 +59,7 @@
 {% endif %}
 {% endif %}
 
-<div class="table-wrap">
+<div class="table-wrap"{% if auto_refresh %} data-auto-refresh="3"{% endif %}>
 <table>
   <thead>
     <tr>
@@ -70,7 +70,7 @@
       <th>{{ _("Varsayılan dal") }}</th>
       <th>{{ _("HEAD SHA") }}</th>
       <th>{{ _("Tarama durumu") }}</th>
-      <th>{{ _("Son güncelleme") }}</th>
+      <th>{{ _("Açık bulgu") }}</th>
       <th></th>
     </tr>
   </thead>
@@ -100,16 +100,18 @@
           {% if r.scan_excluded and r.scan_exclude_reason %}
           <span class="hint">{{ r.scan_exclude_reason }}</span>
           {% endif %}
-          {% set t = trigger_status.get(r.github_repo_id) %}
-          {% if t and not r.scan_excluded %}
-            {% if t.scanning %}<span class="hint">{{ _("Taranıyor&hellip;") }}</span>
-            {% elif t.queued %}<span class="hint">{{ _("Kuyrukta, kısa sürede başlayacak") }}</span>
-            {% elif t.last_trigger_at %}<span class="hint">{{ _("Son kontrol:") }} {{ t.last_trigger_at | ts }}</span>
+          {% set t = trigger_status.get(r.github_repo_id, {}) %}
+          {% if not r.scan_excluded %}
+            {% if t.scanning %}<span class="badge badge-info">{{ _("Taranıyor&hellip;") }}</span>
+            {% elif t.queued %}<span class="badge badge-info">{{ _("Kontrol ediliyor&hellip;") }}</span>
+            {% elif t.last_trigger_at %}<span class="hint">{{ _("Son kontrol:") }} {{ t.last_trigger_at | ts }} — {% if t.rescanned %}{{ _("yeni commit tarandı") }}{% else %}{{ _("yeni commit yok, sonuç güncel") }}{% endif %}</span>
             {% endif %}
+            {% if t.last_run %}<span class="hint">{{ _("Son tarama:") }} {{ t.last_run.started_at | ts }} {{ t.last_run.status | run_status_badge }}</span>
+            {% else %}<span class="hint">{{ _("Henüz taranmadı") }}</span>{% endif %}
           {% endif %}
         </div>
       </td>
-      <td>{{ r.updated_at | ts }}</td>
+      <td>{% set n = trigger_status.get(r.github_repo_id, {}).get("open_findings", 0) %}{% if n %}<strong>{{ n | num }}</strong>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td class="cell-actions">
         <div class="row-actions">
           {% if can_trigger and not r.scan_excluded %}

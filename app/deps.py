@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import contextvars
 import datetime as dt
+import logging
 from pathlib import Path
 from typing import Any, Iterator, Optional
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi.templating import Jinja2Templates
@@ -274,6 +276,21 @@ def epss_badge(score: object, short: bool = False) -> Markup:
 templates.env.filters["epss_badge"] = epss_badge
 
 
+def _display_tz() -> dt.tzinfo:
+    """Gosterim saat dilimi; gecersiz/eksik ad UTC'ye duser (sayfa bozulmaz, log'a yazilir)."""
+    global _DISPLAY_TZ
+    if _DISPLAY_TZ is None:
+        try:
+            _DISPLAY_TZ = ZoneInfo(_settings.display_timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            logging.getLogger(__name__).error("Gecersiz DISPLAY_TIMEZONE: %r -- UTC kullaniliyor", _settings.display_timezone)
+            _DISPLAY_TZ = dt.timezone.utc
+    return _DISPLAY_TZ
+
+
+_DISPLAY_TZ: Optional[dt.tzinfo] = None
+
+
 def timestamp(value: object) -> Markup:
     """Tarih/saat gosterimi: `2026-11-11 18:08:58`.
 
@@ -287,7 +304,11 @@ def timestamp(value: object) -> Markup:
     if value is None or value == "":
         return Markup('<span class="muted">-</span>')
     if isinstance(value, dt.datetime):
-        short, full = value.strftime("%Y-%m-%d %H:%M:%S"), value.isoformat()
+        # DB UTC (timestamptz) saklar; arayuz DISPLAY_TIMEZONE'da (varsayilan Europe/Istanbul) gosterir.
+        # Saat dilimsiz deger gelirse UTC kabul edilir. Tam deger (ofsetiyle) title'da.
+        aware = value if value.tzinfo is not None else value.replace(tzinfo=dt.timezone.utc)
+        local = aware.astimezone(_display_tz())
+        short, full = local.strftime("%Y-%m-%d %H:%M:%S"), local.isoformat()
     elif isinstance(value, dt.date):
         short, full = value.strftime("%Y-%m-%d"), value.isoformat()
     else:

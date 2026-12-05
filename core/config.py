@@ -194,6 +194,11 @@ class Settings(BaseSettings):
     # SADECE minimal -- sayilar + panel linki"). Bos ise link eklenmez.
     panel_base_url: Optional[str] = None
 
+    # Panelde tarih/saatlerin GOSTERILDIGI saat dilimi (IANA adi). Sunucular, container'lar ve
+    # veritabani UTC calismaya devam eder; zamanlar DB'de saat dilimli (timestamptz) kesin an
+    # olarak saklanir, yalniz arayuzde bu dilime cevrilir (2026-12-06 kullanici karari).
+    display_timezone: str = "Europe/Istanbul"
+
 
 def load_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]  # pydantic-settings env'den doldurur

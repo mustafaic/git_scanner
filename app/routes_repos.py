@@ -32,7 +32,7 @@ from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
 from core.backup_crypto import encrypt_bytes, load_fernet_key
 from core.config import load_settings
-from core.models import Job, Repository, RepoCredential, RepoOnboardingRequest, ScanTrigger, User
+from core.models import Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun, ScanTrigger, User
 from core.settings_store import DEFAULT_VIEWER_TRIGGER, VIEWER_TRIGGER_KEY, get_setting
 
 LOG = logging.getLogger(__name__)
@@ -43,10 +43,11 @@ _PENDING_REQUEST_LIMIT = 20
 
 
 def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dict]:
-    """Her repo icin "Simdi kontrol et" butonunun sonucunu gorunur kilar --
-    oncesinde sadece sessiz bir redirect vardi, admin tetiklemenin isleyip
-    islemedigini anlayamiyordu. En son ScanTrigger (henuz tuketilmemisse
-    "kuyrukta") + bekleyen/calisan Job (varsa "taraniyor") bilgisini birlestirir."""
+    """Her repo icin "Simdi kontrol et" butonunun SONUCUNU gorunur kilar.
+    En son ScanTrigger (tuketilmemisse "kuyrukta") + bekleyen/calisan Job ("taraniyor")
+    + son extraction kosusu: tetikleme tuketildikten sonra yeni bir extraction baslamadiysa
+    orchestrator HEAD'i degismemis bulmustur ("yeni commit yok, sonuc guncel"); baslamissa
+    yeni commit taranmistir. Ayrica son tarama zamani/durumu ve acik bulgu sayisi."""
     if not repo_ids:
         return {}
     status: dict[int, dict] = {}
@@ -64,6 +65,21 @@ def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dic
     ).scalars().all()
     for repo_id in active_jobs:
         status.setdefault(repo_id, {})["scanning"] = True
+    latest_run_ids = (
+        select(func.max(ScanRun.id)).where(ScanRun.repo_id.in_(repo_ids), ScanRun.run_type == "extraction")
+        .group_by(ScanRun.repo_id)
+    )
+    for run in db.execute(select(ScanRun).where(ScanRun.id.in_(latest_run_ids))).scalars():
+        entry = status.setdefault(run.repo_id, {})
+        entry["last_run"] = run
+        trig_at = entry.get("last_trigger_at")
+        entry["rescanned"] = bool(trig_at and run.started_at and run.started_at >= trig_at)
+    for repo_id, count in db.execute(
+        select(Finding.repo_id, func.count()).where(
+            Finding.repo_id.in_(repo_ids), Finding.lifecycle_status.in_(("OPEN", "IN_PROGRESS", "REOPENED")))
+        .group_by(Finding.repo_id)
+    ).all():
+        status.setdefault(repo_id, {})["open_findings"] = count
     return status
 
 
@@ -112,13 +128,26 @@ def _repositories_context(db: DbSession, user: User) -> dict:
     return {
         "repos": repos, "can_trigger": can_trigger, "trigger_status": trigger_status,
         "pending_requests": pending_requests, "manual_repo_ids": manual_repo_ids,
-        "repo_token_crypto_ready": _settings.repo_token_encryption_key_path is not None,
+        # Yalniz yolun tanimli olmasi yetmez: dosya okunamiyorsa uyari formu doldurmadan ONCE gorunsun.
+        "repo_token_crypto_ready": _repo_token_fernet_key() is not None,
+        # Kontrol kuyruktayken/taranirken sayfa birkac saniyede bir kendini yeniler (app/static/nav.js).
+        "auto_refresh": any(t.get("queued") or t.get("scanning") for t in trigger_status.values()),
     }
 
 
 @router.get("/repositories")
-def list_repositories(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    return render_page(request, "repositories.html", _repositories_context(db, user), user=user)
+def list_repositories(
+    request: Request, checked: Optional[int] = None, db: DbSession = Depends(get_db), user: User = Depends(require_user),
+):
+    context = _repositories_context(db, user)
+    if checked is not None:
+        repo = db.get(Repository, checked)
+        if repo is not None:
+            context["flash_ok"] = _(
+                "{repo} için kontrol başlatıldı: GitHub'daki son commit'e bakılıyor. Yeni commit varsa taranır; "
+                "sonuç aşağıdaki \"Tarama durumu\" sütununda görünür."
+            ).format(repo=repo.full_name)
+    return render_page(request, "repositories.html", context, user=user)
 
 
 @router.post("/repositories/add")
@@ -140,7 +169,7 @@ def add_repository(
     if parsed is None:
         error = _("Repo 'owner/repo' biçiminde olmalı (ör. octocat/hello-world) veya tam bir GitHub URL'si olmalı.")
     elif not token:
-        error = "GitHub token zorunlu."
+        error = _("GitHub token zorunlu.")
     key = _repo_token_fernet_key()
     if error is None and key is None:
         error = _("Sunucuda REPO_TOKEN_ENCRYPTION_KEY_PATH yapılandırılmamış -- deploy/secrets/README.md'ye bakın.")
@@ -229,7 +258,7 @@ def trigger_repository(
 
     db.add(ScanTrigger(repo_id=repo_id, source="manual", note=f"panel:{user.username}"))
     record_audit(db, user, "repo_manual_trigger", "repository", str(repo_id))
-    return RedirectResponse("/repositories", status_code=303)
+    return RedirectResponse(f"/repositories?checked={repo_id}", status_code=303)
 
 
 @router.post("/repositories/{repo_id}/exclude")

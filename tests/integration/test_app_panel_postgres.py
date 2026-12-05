@@ -984,7 +984,16 @@ def test_admin_excludes_and_reincludes_repo_blocking_trigger_meanwhile(client, e
     unexclude_resp = client.post("/repositories/70/unexclude", data={"csrf_token": csrf}, follow_redirects=False)
     assert unexclude_resp.status_code == 303
     trigger_resp2 = client.post("/repositories/70/trigger", data={"csrf_token": csrf}, follow_redirects=False)
-    assert trigger_resp2.status_code == 303
+    assert trigger_resp2.status_code == 303 and trigger_resp2.headers["location"] == "/repositories?checked=70"
+
+    # Tetikleme gorunur: kuyruktayken bildirim + "Kontrol ediliyor" + otomatik yenileme; orchestrator
+    # tuketip yeni extraction baslatmadiysa (HEAD ayni) "yeni commit yok, sonuc guncel".
+    queued = client.get("/repositories?checked=70").text
+    assert "için kontrol başlatıldı" in queued and "Kontrol ediliyor" in queued and "data-auto-refresh" in queued
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE scan_triggers SET consumed_at = now() WHERE repo_id=70"))
+    done = client.get("/repositories").text
+    assert "yeni commit yok, sonuç güncel" in done and "data-auto-refresh" not in done
 
 
 def test_viewer_trigger_blocked_by_default_then_allowed_then_rate_limited(client, engine):
