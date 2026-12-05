@@ -1,31 +1,31 @@
 {% extends "base.html" %}
 {% set r = row.run %}
-{% block title %}Tarama #{{ r.id }}{% endblock %}
+{% block title %}{{ _("Tarama #") }}{{ r.id }}{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>Tarama #{{ r.id }}</h2>
-  <div class="page-actions"><a class="btn" href="/scan-history">Tarama geçmişi</a></div>
+  <h2>{{ _("Tarama #") }}{{ r.id }}</h2>
+  <div class="page-actions"><a class="btn" href="/scan-history">{{ _("Tarama geçmişi") }}</a></div>
 </div>
 
 <div class="card">
   <div class="table-wrap">
   <table class="kv">
     <tbody>
-      <tr><td>Kategori</td><td>{{ categories.get(row.category, row.category) }}</td></tr>
-      <tr><td>Hedef</td><td>{{ row.target }}</td></tr>
-      <tr><td>Tür</td><td><code>{{ r.run_type }}</code></td></tr>
-      <tr><td>Durum</td><td>{{ r.status }}{% if r.error %} — <span class="text-danger">{{ r.error }}</span>{% endif %}</td></tr>
-      <tr><td>Başladı / bitti</td><td>{{ r.started_at | ts }} / {% if r.finished_at %}{{ r.finished_at | ts }}{% else %}-{% endif %}</td></tr>
-      <tr><td>Motor</td><td>{{ r.scanner_name or '-' }}{% if r.scanner_version %} {{ r.scanner_version }}{% endif %}</td></tr>
-      {% if r.advisory_db_as_of %}<tr><td>Advisory DB zamanı</td><td>{{ r.advisory_db_as_of | ts }}</td></tr>{% endif %}
+      <tr><td>{{ _("Kategori") }}</td><td>{{ tr(categories.get(row.category, row.category)) }}</td></tr>
+      <tr><td>{{ _("Hedef") }}</td><td>{{ row.target }}</td></tr>
+      <tr><td>{{ _("Tür") }}</td><td><code>{{ r.run_type }}</code></td></tr>
+      <tr><td>{{ _("Durum") }}</td><td>{{ r.status }}{% if r.error %} — <span class="text-danger">{{ r.error }}</span>{% endif %}</td></tr>
+      <tr><td>{{ _("Başladı / bitti") }}</td><td>{{ r.started_at | ts }} / {% if r.finished_at %}{{ r.finished_at | ts }}{% else %}-{% endif %}</td></tr>
+      <tr><td>{{ _("Motor") }}</td><td>{{ r.scanner_name or '-' }}{% if r.scanner_version %} {{ r.scanner_version }}{% endif %}</td></tr>
+      {% if r.advisory_db_as_of %}<tr><td>{{ _("Advisory DB zamanı") }}</td><td>{{ r.advisory_db_as_of | ts }}</td></tr>{% endif %}
       {% if row.created is not none or row.resolved is not none %}
-      <tr><td>Değişim</td><td>{{ row.created | num if row.created is not none else 0 }} yeni · {{ row.resolved | num if row.resolved is not none else 0 }} kapandı{% if row.reopened %} · {{ row.reopened | num }} yeniden açıldı{% endif %}</td></tr>
+      <tr><td>{{ _("Değişim") }}</td><td>{{ row.created | num if row.created is not none else 0 }} {{ _("yeni ·") }} {{ row.resolved | num if row.resolved is not none else 0 }} {{ _("kapandı") }}{% if row.reopened %} · {{ row.reopened | num }} {{ _("yeniden açıldı") }}{% endif %}</td></tr>
       {% endif %}
     </tbody>
   </table>
   </div>
   {% if r.details %}
-  <h3>Ham ayrıntı</h3>
+  <h3>{{ _("Ham ayrıntı") }}</h3>
   <div class="table-wrap">
   <table class="kv">
     <tbody>
@@ -37,11 +37,11 @@
 </div>
 
 <div class="card">
-  <h3>Bu taramadan kaynaklanan bulgular</h3>
-  <p class="hint">İlk {{ finding_limit }} bulgu gösterilir.</p>
+  <h3>{{ _("Bu taramadan kaynaklanan bulgular") }}</h3>
+  <p class="hint">{{ _("İlk") }} {{ finding_limit }} {{ _("bulgu gösterilir.") }}</p>
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Paket</th><th>Zafiyet</th><th>CVSS</th><th>Durum</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Paket") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("CVSS") }}</th><th>{{ _("Durum") }}</th></tr></thead>
     <tbody>
       {% for f in findings %}
       <tr class="row-link" data-href="{{ finding_href | replace('{id}', f.id | string) }}">
@@ -52,7 +52,7 @@
         <td>{{ f.lifecycle_status | status_badge }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="5">Bu taramadan kaynaklanan bulgu bulunamadı (ör. hiç yeni/güncellenen bulgu yoktu, ya da bu run'ın bulguları sonradan başka bir taramayla güncellendi).</td></tr>
+      <tr><td colspan="5">{{ _("Bu taramadan kaynaklanan bulgu bulunamadı (ör. hiç yeni/güncellenen bulgu yoktu, ya da bu run'ın bulguları sonradan başka bir taramayla güncellendi).") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

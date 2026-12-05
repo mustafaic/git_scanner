@@ -25,10 +25,9 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
    `docs/THREAT_MODEL.md` madde 9. Bilinen sınırlama: olay bazlı
    (kritik SCA / yeni secret / günlük özet) açık-kapalı anahtarları var
    ama SMTP'deki gibi alıcı/kanal başına ayrı hız sınırlama yok.
-4. **CODEOWNERS otomatik tespiti yok.** Sahip eşlemesi (A5) sadece admin'in
-   içe aktardığı CSV ile çalışır (ASSUMPTIONS.md #13). Şema (`repo_owners.source`)
-   CODEOWNERS desteğine hazır, ama orchestrator'da henüz bir senkron adımı
-   yok.
+4. **Repo sahip eşlemesi yok.** "Sahipler" özelliği (CSV ile repo → ekip
+   eşlemesi) 2026-12-06'da kullanıcı kararıyla kaldırıldı (ASSUMPTIONS.md #13);
+   bildirimler ve listeler repo sahibine göre yönlendirilmez/filtrelenmez.
 5. **Repo bazlı tarama dahil/hariç politikası var ama arşiv/fork için
    otomatik varsayılan YOK.** Admin her repoyu tek tek hariç tutmalı
    (`app/routes_repos.py`); "arşiv/fork'lar varsayılan olarak hariç" kuralı

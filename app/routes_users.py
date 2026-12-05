@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
+from app.i18n import N_, gettext as _
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin
@@ -45,7 +46,7 @@ def create_user(
     if not 1 <= len(username) <= 100:  # kolon siniri
         users = db.execute(select(User).order_by(User.username)).scalars().all()
         return render_page(
-            request, "users.html", {"users": users, "error": "Kullanıcı adı zorunlu (en çok 100 karakter)."},
+            request, "users.html", {"users": users, "error": _("Kullanıcı adı zorunlu (en çok 100 karakter).")},
             user=user, status_code=400)
 
     existing = db.execute(select(User).where(User.username == username)).scalar_one_or_none()

@@ -1,37 +1,37 @@
 {% extends "base.html" %}
 {% from "_charts.html" import stat %}
 {% from "_macros.html" import health_nav %}
-{% block title %}Sistem sağlığı{% endblock %}
+{% block title %}{{ _("Sistem sağlığı") }}{% endblock %}
 {% block content %}
-{% set state_labels = {"ok": ("Çalışıyor", "badge-success"), "stale": ("Gecikmiş", "badge-danger"), "never": ("Henüz çalışmadı", "badge-warning"), "disabled": ("Kapalı", "badge-neutral")} %}
-<h2>Sistem sağlığı</h2>
+{% set state_labels = {"ok": (_("Çalışıyor"), "badge-success"), "stale": (_("Gecikmiş"), "badge-danger"), "never": (_("Henüz çalışmadı"), "badge-warning"), "disabled": (_("Kapalı"), "badge-neutral")} %}
+<h2>{{ _("Sistem sağlığı") }}</h2>
 {{ health_nav("/health") }}
 
 {% if health.canary_failed %}
-<div class="flash flash-error" role="alert" id="canary-alert"><strong>CANARY BAŞARISIZ:</strong> sentetik advisory ile uçtan uca test bulgu üretemedi — hat yeni bulguları kaçırıyor olabilir. Orchestrator loglarına bakın.</div>
+<div class="flash flash-error" role="alert" id="canary-alert"><strong>{{ _("CANARY BAŞARISIZ:") }}</strong> {{ _("sentetik advisory ile uçtan uca test bulgu üretemedi — hat yeni bulguları kaçırıyor olabilir. Orchestrator loglarına bakın.") }}</div>
 {% endif %}
 
 <div class="card" id="health-problems">
-  <h3>Durum</h3>
+  <h3>{{ _("Durum") }}</h3>
   {% if health.problems %}
-  <ul>{% for p in health.problems %}<li class="text-danger">{{ p }}</li>{% endfor %}</ul>
+  <ul>{% for p in health.problems %}<li class="text-danger">{{ tr(p) }}</li>{% endfor %}</ul>
   {% else %}
-  <p><span class="badge badge-success">Bilinen sorun yok</span></p>
+  <p><span class="badge badge-success">{{ _("Bilinen sorun yok") }}</span></p>
   {% endif %}
 </div>
 
 <div class="card">
-  <h3>Servisler ve döngüler</h3>
+  <h3>{{ _("Servisler ve döngüler") }}</h3>
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Bileşen</th><th>Durum</th><th>Son başarılı çalışma</th><th>Gecikme eşiği</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Bileşen") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Son başarılı çalışma") }}</th><th>{{ _("Gecikme eşiği") }}</th></tr></thead>
     <tbody>
       {% for c in health.components %}
       <tr>
         <td class="col-num">{{ loop.index }}</td>
-        <td>{{ c.label }} <span class="muted">({{ c.name }})</span></td>
+        <td>{{ tr(c.label) }} <span class="muted">({{ c.name }})</span></td>
         <td><span class="badge {{ state_labels[c.status][1] }}">{{ state_labels[c.status][0] }}</span></td>
-        <td>{% if c.age is none %}-{% else %}{{ c.age | age }} önce{% endif %}</td>
+        <td>{% if c.age is none %}-{% else %}{{ c.age | age }} {{ _("önce") }}{% endif %}</td>
         <td>{{ c.limit | age }}</td>
       </tr>
       {% endfor %}
@@ -42,61 +42,61 @@
 
 <div class="analytics-grid">
   <div class="card" id="advisory-freshness">
-    <h3>Advisory verisi tazeliği</h3>
+    <h3>{{ _("Advisory verisi tazeliği") }}</h3>
     <div class="table-wrap">
     <table>
-      <thead><tr><th class="col-num">#</th><th>Kaynak</th><th>Son başarılı senkron</th><th>Durum</th></tr></thead>
+      <thead><tr><th class="col-num">#</th><th>{{ _("Kaynak") }}</th><th>{{ _("Son başarılı senkron") }}</th><th>{{ _("Durum") }}</th></tr></thead>
       <tbody>
         {% for m in health.mirrors %}
-        <tr><td class="col-num">{{ loop.index }}</td><td>{{ m.source }}</td><td>{% if m.age is none %}hiç{% else %}{{ m.age | age }} önce{% endif %}</td>
-          <td>{% if m.stale %}<span class="badge badge-danger">Bayat</span>{% elif m.failing %}<span class="badge badge-warning">Son deneme başarısız</span>{% else %}<span class="badge badge-success">Güncel</span>{% endif %}</td></tr>
+        <tr><td class="col-num">{{ loop.index }}</td><td>{{ m.source }}</td><td>{% if m.age is none %}{{ _("hiç") }}{% else %}{{ m.age | age }} {{ _("önce") }}{% endif %}</td>
+          <td>{% if m.stale %}<span class="badge badge-danger">{{ _("Bayat") }}</span>{% elif m.failing %}<span class="badge badge-warning">{{ _("Son deneme başarısız") }}</span>{% else %}<span class="badge badge-success">{{ _("Güncel") }}</span>{% endif %}</td></tr>
         {% else %}
-        <tr><td colspan="4">Henüz senkron kaydı yok.</td></tr>
+        <tr><td colspan="4">{{ _("Henüz senkron kaydı yok.") }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
-    <p class="hint">Taze olmayan advisory verisi hiçbir bulguyu "Çözüldü" (RESOLVED) yapamaz.</p>
+    <p class="hint">{{ _("Taze olmayan advisory verisi hiçbir bulguyu \"Çözüldü\" (RESOLVED) yapamaz.") }}</p>
   </div>
   <div class="card">
-    <h3>Zafiyet veritabanları (imaj ve sunucu)</h3>
+    <h3>{{ _("Zafiyet veritabanları (imaj ve sunucu)") }}</h3>
     <div class="table-wrap">
     <table>
-      <thead><tr><th class="col-num">#</th><th>Motor</th><th>Veritabanı yayın yaşı</th><th>Sınır</th><th>Durum</th></tr></thead>
+      <thead><tr><th class="col-num">#</th><th>{{ _("Motor") }}</th><th>{{ _("Veritabanı yayın yaşı") }}</th><th>{{ _("Sınır") }}</th><th>{{ _("Durum") }}</th></tr></thead>
       <tbody>
         {% for d in health.databases %}
-        <tr><td class="col-num">{{ loop.index }}</td><td>{{ d.label }}</td><td>{% if d.age is none %}bilinmiyor{% else %}{{ d.age | age }}{% endif %}</td><td>{{ d.limit | age }}</td>
-          <td>{% if not d.enabled %}<span class="badge badge-neutral">Kapalı</span>{% elif d.stale %}<span class="badge badge-danger">Bayat / yok</span>{% else %}<span class="badge badge-success">Güncel</span>{% endif %}</td></tr>
+        <tr><td class="col-num">{{ loop.index }}</td><td>{{ d.label }}</td><td>{% if d.age is none %}{{ _("bilinmiyor") }}{% else %}{{ d.age | age }}{% endif %}</td><td>{{ d.limit | age }}</td>
+          <td>{% if not d.enabled %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>{% elif d.stale %}<span class="badge badge-danger">{{ _("Bayat / yok") }}</span>{% else %}<span class="badge badge-success">{{ _("Güncel") }}</span>{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
-    <p class="hint">Sınır aşılırsa hiçbir imaj / sunucu bulgusu kapanmaz (yalnız yeni bulgular eklenir).</p>
+    <p class="hint">{{ _("Sınır aşılırsa hiçbir imaj / sunucu bulgusu kapanmaz (yalnız yeni bulgular eklenir).") }}</p>
   </div>
 </div>
 
 <div class="card">
-  <h3>İş kuyruğu</h3>
+  <h3>{{ _("İş kuyruğu") }}</h3>
   <div class="stat-grid compact">
-    {{ stat(health.repo_jobs.pending, "Bekleyen repo işi") }}
-    {{ stat(health.repo_jobs.running, "Çalışan repo işi") }}
-    {{ stat(health.repo_jobs.failed_24h, "Başarısız repo işi (24 sa)", "alert") }}
-    {{ stat(health.collect_jobs.pending, "Bekleyen sunucu toplaması") }}
-    {{ stat(health.collect_jobs.failed_24h, "Başarısız toplama (24 sa)", "alert") }}
+    {{ stat(health.repo_jobs.pending, _("Bekleyen repo işi")) }}
+    {{ stat(health.repo_jobs.running, _("Çalışan repo işi")) }}
+    {{ stat(health.repo_jobs.failed_24h, _("Başarısız repo işi (24 sa)"), "alert") }}
+    {{ stat(health.collect_jobs.pending, _("Bekleyen sunucu toplaması")) }}
+    {{ stat(health.collect_jobs.failed_24h, _("Başarısız toplama (24 sa)"), "alert") }}
   </div>
 </div>
 
 <div class="card">
-  <h3>Sunucu toplaması</h3>
-  <p>Kill-switch: {% if health.kill_switch %}<span class="badge badge-danger">AÇIK — taramalar durdurulmuş</span>{% else %}<span class="badge badge-success">kapalı</span>{% endif %} <a href="/infra/servers">Sunucular</a></p>
+  <h3>{{ _("Sunucu toplaması") }}</h3>
+  <p>{{ _("Kill-switch:") }} {% if health.kill_switch %}<span class="badge badge-danger">{{ _("AÇIK — taramalar durdurulmuş") }}</span>{% else %}<span class="badge badge-success">{{ _("kapalı") }}</span>{% endif %} <a href="/infra/servers">{{ _("Sunucular") }}</a></p>
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Envanteri alınamayan sunucu</th><th>Neden</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Envanteri alınamayan sunucu") }}</th><th>{{ _("Neden") }}</th></tr></thead>
     <tbody>
       {% for h in health.failed_hosts %}
       <tr class="row-link" data-href="/infra/servers/{{ h.id }}"><td class="col-num">{{ loop.index }}</td><td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td><td><code>{{ h.last_collect_error }}</code></td></tr>
       {% else %}
-      <tr><td colspan="3">Toplama hatası olan sunucu yok.</td></tr>
+      <tr><td colspan="3">{{ _("Toplama hatası olan sunucu yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

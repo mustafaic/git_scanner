@@ -1,29 +1,29 @@
 {% extends "base.html" %}
 {% from "_macros.html" import health_nav %}
-{% block title %}Coverage{% endblock %}
+{% block title %}{{ _("Coverage") }}{% endblock %}
 {% block content %}
-<h2>Sistem sağlığı</h2>
+<h2>{{ _("Sistem sağlığı") }}</h2>
 {{ health_nav("/coverage") }}
 
 <div class="card">
-  <h3>Hiç taranmamış aktif repolar</h3>
+  <h3>{{ _("Hiç taranmamış aktif repolar") }}</h3>
   <table>
-    <thead><tr><th class="col-num">#</th><th>Repo</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th></tr></thead>
     <tbody>
       {% for r in never_scanned %}
       <tr><td class="col-num">{{ loop.index }}</td><td>{{ r.full_name }}</td></tr>
       {% else %}
-      <tr><td colspan="2">Yok.</td></tr>
+      <tr><td colspan="2">{{ _("Yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
 <div class="card">
-  <h3>Lockfile'sız (veya bileşensiz) görünen repolar</h3>
-  <p class="hint">Bilinen sınırlama: bu liste "repo'da lockfile yok" ile "repo'nun bağımlılığı yok" durumlarını ayırt etmez.</p>
+  <h3>{{ _("Lockfile'sız (veya bileşensiz) görünen repolar") }}</h3>
+  <p class="hint">{{ _("Bilinen sınırlama: bu liste \"repo'da lockfile yok\" ile \"repo'nun bağımlılığı yok\" durumlarını ayırt etmez.") }}</p>
   <table>
-    <thead><tr><th class="col-num">#</th><th>Repo</th><th>Son extraction</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Son extraction") }}</th></tr></thead>
     <tbody>
       {% for run in lockfile_less %}
       <tr>
@@ -32,17 +32,17 @@
         <td>{{ (run.finished_at or run.started_at) | ts }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="3">Yok.</td></tr>
+      <tr><td colspan="3">{{ _("Yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
 <div class="card">
-  <h3>PARTIAL / başarısız / review gerektiren son taramalar</h3>
+  <h3>{{ _("PARTIAL / başarısız / review gerektiren son taramalar") }}</h3>
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Repo</th><th>Durum</th><th>Hata</th><th>Zaman</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Hata") }}</th><th>{{ _("Zaman") }}</th></tr></thead>
     <tbody>
       {% for run in partial_or_failed %}
       <tr>
@@ -53,7 +53,7 @@
         <td>{{ (run.finished_at or run.started_at) | ts }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="5">Yok.</td></tr>
+      <tr><td colspan="5">{{ _("Yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -61,9 +61,9 @@
 </div>
 
 <div class="card">
-  <h3>{{ stale_days_threshold }}+ gündür doğrulanmamış repolar</h3>
+  <h3>{{ stale_days_threshold }}{{ _("+ gündür doğrulanmamış repolar") }}</h3>
   <table>
-    <thead><tr><th class="col-num">#</th><th>Repo</th><th>Gün</th><th>Son başarılı/denenen tarama</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Gün") }}</th><th>{{ _("Son başarılı/denenen tarama") }}</th></tr></thead>
     <tbody>
       {% for run, days in stale %}
       <tr>
@@ -73,16 +73,16 @@
         <td>{{ (run.finished_at or run.started_at) | ts }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="4">Yok.</td></tr>
+      <tr><td colspan="4">{{ _("Yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
 <div class="card">
-  <h3>{{ stale_trigger_minutes }}+ dakikadır işlenmemiş tetikleyiciler (gecikme/rate-limit belirtisi)</h3>
+  <h3>{{ stale_trigger_minutes }}{{ _("+ dakikadır işlenmemiş tetikleyiciler (gecikme/rate-limit belirtisi)") }}</h3>
   <table>
-    <thead><tr><th class="col-num">#</th><th>Repo</th><th>Kaynak</th><th>Oluşturuldu</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Kaynak") }}</th><th>{{ _("Oluşturuldu") }}</th></tr></thead>
     <tbody>
       {% for t in lagging_triggers %}
       <tr>
@@ -92,52 +92,38 @@
         <td>{{ t.created_at | ts }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="4">Yok.</td></tr>
+      <tr><td colspan="4">{{ _("Yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
 <div class="card">
-  <h3>Arşiv / fork repolar</h3>
+  <h3>{{ _("Arşiv / fork repolar") }}</h3>
   <table>
-    <thead><tr><th class="col-num">#</th><th>Repo</th><th>Arşiv</th><th>Fork</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Arşiv") }}</th><th>{{ _("Fork") }}</th></tr></thead>
     <tbody>
       {% for r in archived_or_fork %}
       <tr>
         <td class="col-num">{{ loop.index }}</td>
         <td>{{ r.full_name }}</td>
-        <td>{% if r.archived %}Evet{% else %}-{% endif %}</td>
-        <td>{% if r.fork %}Evet{% else %}-{% endif %}</td>
+        <td>{% if r.archived %}{{ _("Evet") }}{% else %}-{% endif %}</td>
+        <td>{% if r.fork %}{{ _("Evet") }}{% else %}-{% endif %}</td>
       </tr>
       {% else %}
-      <tr><td colspan="4">Yok.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-
-<div class="card">
-  <h3>Sahipsiz repolar <a class="hint" href="/owners">(sahip ata)</a></h3>
-  <table>
-    <thead><tr><th class="col-num">#</th><th>Repo</th></tr></thead>
-    <tbody>
-      {% for r in unowned_active %}
-      <tr><td class="col-num">{{ loop.index }}</td><td>{{ r.full_name }}</td></tr>
-      {% else %}
-      <tr><td colspan="2">Yok -- tüm aktif repoların sahibi var.</td></tr>
+      <tr><td colspan="4">{{ _("Yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
 <div class="card" id="blind-spots">
-  <h3>Kör nokta envanteri</h3>
-  <p class="hint">Yalnızca raporlama: aşağıdakiler taranmıyor ya da eksik taranıyor. Bulgu üretmezler; "bir şey kaçmasın" hedefinin kaçabileceği yerlerdir.</p>
+  <h3>{{ _("Kör nokta envanteri") }}</h3>
+  <p class="hint">{{ _("Yalnızca raporlama: aşağıdakiler taranmıyor ya da eksik taranıyor. Bulgu üretmezler; \"bir şey kaçmasın\" hedefinin kaçabileceği yerlerdir.") }}</p>
   {% for category, label in blind_spot_labels.items() %}
     {% set b = blind_spots.get(category) %}
     {% if b %}
-    <h4>{{ label }} — {{ b.total }}</h4>
+    <h4>{{ tr(label) }} — {{ b.total }}</h4>
     <ul class="hint">
       {% for r in b.repos[:8] %}
       <li>{{ repo_names.get(r.repo_id, r.repo_id) }} ({{ r.count }}){% if r.samples %}: <code>{{ r.samples[0] }}</code>{% if r.count > 1 %} …{% endif %}{% endif %}</li>
@@ -146,109 +132,107 @@
     {% endif %}
   {% else %}
   {% endfor %}
-  {% if not blind_spots %}<p>Henüz kör nokta verisi yok (yeni extraction bekleniyor).</p>{% endif %}
+  {% if not blind_spots %}<p>{{ _("Henüz kör nokta verisi yok (yeni extraction bekleniyor).") }}</p>{% endif %}
 </div>
 
 <div class="card" id="unmatched-packages">
-  <h3>Eşleşmeyen zafiyetli paketler (güvenlik ağı)</h3>
-  <p class="hint">OSV-Scanner zafiyetli bildirdi ama envanterde karşılığı bulunamadı (ad/sürüm temsil uyuşmazlığı). Bu bulgular DÜŞMÜŞ olabilir — son {{ 7 }} gün.</p>
+  <h3>{{ _("Eşleşmeyen zafiyetli paketler (güvenlik ağı)") }}</h3>
+  <p class="hint">{{ _("OSV-Scanner zafiyetli bildirdi ama envanterde karşılığı bulunamadı (ad/sürüm temsil uyuşmazlığı). Bu bulgular DÜŞMÜŞ olabilir — son") }} {{ 7 }} {{ _("gün.") }}</p>
   <table>
-    <thead><tr><th class="col-num">#</th><th>Repo</th><th>Adet</th><th>Örnek</th><th>Zaman</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Adet") }}</th><th>{{ _("Örnek") }}</th><th>{{ _("Zaman") }}</th></tr></thead>
     <tbody>
       {% for run in unmatched_runs %}
       <tr>
         <td class="col-num">{{ loop.index }}</td>
-        <td>{{ repo_names.get(run.repo_id, "tüm repolar (günlük)") }}</td>
+        <td>{{ repo_names.get(run.repo_id, _("tüm repolar (günlük)")) }}</td>
         <td>{{ run.details.unmatched_vulnerable_packages }}</td>
         <td><code>{{ (run.details.unmatched_sample or [])[:3] | join(", ") }}</code></td>
         <td>{{ (run.finished_at or run.started_at) | ts }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="5">Yok.</td></tr>
+      <tr><td colspan="5">{{ _("Yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
 <div class="card" id="image-coverage">
-  <h3>İmaj kapsamı</h3>
-  <p class="hint">Sunucuda çalışan imajlar ve Dockerfile/compose referansları. Bulgu üretmeyen ama "bir şey kaçmasın" hedefinin kaçabileceği yerler.</p>
+  <h3>{{ _("İmaj kapsamı") }}</h3>
+  <p class="hint">{{ _("Sunucuda çalışan imajlar ve Dockerfile/compose referansları. Bulgu üretmeyen ama \"bir şey kaçmasın\" hedefinin kaçabileceği yerler.") }}</p>
   {% if not img.enabled_seen and not img.image_count and not img.unresolved and not img.containers_total %}
-  <p>İmaj taraması kapalı ya da henüz çalışmadı.</p>
+  <p>{{ _("İmaj taraması kapalı ya da henüz çalışmadı.") }}</p>
   {% else %}
-  <h4>UNRESOLVED_REF — çözülemeyen ARG/değişken — {{ img.unresolved | length }}</h4>
+  <h4>{{ _("UNRESOLVED_REF — çözülemeyen ARG/değişken —") }} {{ img.unresolved | length }}</h4>
   <ul class="hint">
-    {% for r in img.unresolved[:20] %}<li>{{ img.repo_names.get(r.repo_id, r.repo_id) }}: <code>{{ r.path }}:{{ r.line_no }}</code> <code>{{ r.raw_ref }}</code> — {{ r.note | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
+    {% for r in img.unresolved[:20] %}<li>{{ img.repo_names.get(r.repo_id, r.repo_id) }}: <code>{{ r.path }}:{{ r.line_no }}</code> <code>{{ r.raw_ref }}</code> — {{ r.note | image_reason }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}
   </ul>
-  <h4>Registry'den çözülemeyen / erişilemeyen referanslar — {{ img.unreachable | length }}</h4>
+  <h4>{{ _("Registry'den çözülemeyen / erişilemeyen referanslar —") }} {{ img.unreachable | length }}</h4>
   <ul class="hint">
-    {% for r in img.unreachable[:20] %}<li>{{ img.repo_names.get(r.repo_id, r.repo_id) }}: <code>{{ r.image_name }}</code> — {{ r.resolve_error | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
+    {% for r in img.unreachable[:20] %}<li>{{ img.repo_names.get(r.repo_id, r.repo_id) }}: <code>{{ r.image_name }}</code> — {{ r.resolve_error | image_reason }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}
   </ul>
-  <h4>Değerlendirilemeyen çalışan container'lar (NOT_ASSESSED) — {{ img.containers_not_assessed | length }} / {{ img.containers_total }}</h4>
+  <h4>{{ _("Değerlendirilemeyen çalışan container'lar (NOT_ASSESSED) —") }} {{ img.containers_not_assessed | length }} / {{ img.containers_total }}</h4>
   <ul class="hint">
-    {% for c in img.containers_not_assessed[:50] %}<li><a href="/infra/servers/{{ c.host.id }}">{{ c.host.hostname }}</a> / <code>{{ c.inst.container_name }}</code> (<code>{{ c.inst.image_ref }}</code>) — <code>{{ c.reason }}</code> {{ c.reason | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
-    {% if img.containers_not_assessed | length > 50 %}<li>… {{ img.containers_not_assessed | length - 50 }} kayıt daha.</li>{% endif %}
+    {% for c in img.containers_not_assessed[:50] %}<li><a href="/infra/servers/{{ c.host.id }}">{{ c.host.hostname }}</a> / <code>{{ c.inst.container_name }}</code> (<code>{{ c.inst.image_ref }}</code>) — <code>{{ c.reason }}</code> {{ c.reason | image_reason }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}
+    {% if img.containers_not_assessed | length > 50 %}<li>… {{ img.containers_not_assessed | length - 50 }} {{ _("kayıt daha.") }}</li>{% endif %}
   </ul>
-  <h4>NOT_ASSESSED imajlar — {{ img.not_assessed | length }}</h4>
+  <h4>{{ _("NOT_ASSESSED imajlar —") }} {{ img.not_assessed | length }}</h4>
   <ul class="hint">
-    {% for i in img.not_assessed[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ (i.not_assessed_reason or i.last_error or i.status) | image_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}
+    {% for i in img.not_assessed[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ (i.not_assessed_reason or i.last_error or i.status) | image_reason }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}
   </ul>
-  <h4>PARTIAL / başarısız imaj eşleştirmesi (hiçbir bulgu kapatılmadı) — {{ img.partial | length }}</h4>
+  <h4>{{ _("PARTIAL / başarısız imaj eşleştirmesi (hiçbir bulgu kapatılmadı) —") }} {{ img.partial | length }}</h4>
   <ul class="hint">
-    {% for i in img.partial[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ i.last_match_status }}: {{ i.last_error or '-' }}</li>{% else %}<li>Yok.</li>{% endfor %}
+    {% for i in img.partial[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ i.last_match_status }}: {{ i.last_error or '-' }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}
   </ul>
-  <h4>EOL tabanlı imajlar (sonuçlar güvenilir değil) — {{ img.eosl | length }}</h4>
+  <h4>{{ _("EOL tabanlı imajlar (sonuçlar güvenilir değil) —") }} {{ img.eosl | length }}</h4>
   <ul class="hint">
-    {% for i in img.eosl[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ i.os_family }} {{ i.os_name }}</li>{% else %}<li>Yok.</li>{% endfor %}
+    {% for i in img.eosl[:20] %}<li><a href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a> — {{ i.os_family }} {{ i.os_name }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}
   </ul>
-  <h4>Tarama yaşı</h4>
-  <p class="hint">Son imaj taraması: {% if img.scan_age_hours is none %}hiç çalışmadı{% else %}{{ img.scan_age_hours }} saat önce{% if img.scan_overdue %} <span class="badge badge-danger">GECİKMİŞ</span>{% endif %}{% endif %}.
-    Trivy DB yayın yaşı: {% if img.trivy_db_age_hours is none %}bilinmiyor{% else %}{{ img.trivy_db_age_hours }} saat{% endif %}.
-    Grype DB yayın yaşı: {% if img.grype_db_age_hours is none %}bilinmiyor{% else %}{{ img.grype_db_age_hours }} saat{% endif %}. Taranması gecikmiş imaj: {{ img.stale | length }}.</p>
+  <h4>{{ _("Tarama yaşı") }}</h4>
+  <p class="hint">{{ _("Son imaj taraması:") }} {% if img.scan_age_hours is none %}{{ _("hiç çalışmadı") }}{% else %}{{ img.scan_age_hours }} {{ _("saat önce") }}{% if img.scan_overdue %} <span class="badge badge-danger">{{ _("GECİKMİŞ") }}</span>{% endif %}{% endif %}{{ _(". Trivy DB yayın yaşı:") }} {% if img.trivy_db_age_hours is none %}{{ _("bilinmiyor") }}{% else %}{{ img.trivy_db_age_hours }} {{ _("saat") }}{% endif %}{{ _(". Grype DB yayın yaşı:") }} {% if img.grype_db_age_hours is none %}{{ _("bilinmiyor") }}{% else %}{{ img.grype_db_age_hours }} {{ _("saat") }}{% endif %}{{ _(". Taranması gecikmiş imaj:") }} {{ img.stale | length }}.</p>
   {% endif %}
 </div>
 
 <div class="card" id="host-coverage">
-  <h3>Sunucu kapsamı</h3>
-  <p class="hint">Agentless SSH ile toplanan işletim sistemi paketleri. Bulgu üretmeyen ama "bir şey kaçmasın" hedefinin kaçabileceği yerler.</p>
-  {% if not hcov.hosts %}<p>Kayıtlı sunucu yok (sunucu taraması kapalı ya da henüz eklenmedi).</p>{% else %}
-  <h4>EOL işletim sistemi (bu host için sonuçlar güvenilir değil) — {{ hcov.eol | length }}</h4>
-  <ul class="hint">{% for h in hcov.eol %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_pretty or h.os_id }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Desteklenmeyen işletim sistemi (NOT_ASSESSED) — {{ hcov.unsupported | length }}</h4>
-  <ul class="hint">{% for h in hcov.unsupported %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_id }} {{ h.os_version_id }} (yalnız Debian, Ubuntu, RHEL doğrulandı)</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Vendor veritabanında karşılığı olmayan 3. parti paketler (NOT_ASSESSED) — {{ hcov.third_party | length }} sunucu</h4>
-  <ul class="hint">{% for h, sc in hcov.third_party %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a>: {{ sc.third_party_count }} paket{% if sc.third_party_packages %} (örn. <code>{{ sc.third_party_packages[0].name }}</code>){% endif %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Toplama hatası — {{ hcov.collect_failed | length }}</h4>
-  <ul class="hint">{% for h in hcov.collect_failed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {% if h.last_collect_error == 'host_key_mismatch' %}<span class="badge badge-danger">HOST ANAHTARI UYUŞMUYOR</span> (olası MITM veya yeniden kurulum){% else %}{{ h.last_collect_error }}{% endif %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>PARTIAL tarama (sanity gate; hiçbir bulgu kapatılmadı) — {{ hcov.partial | length }}</h4>
-  <ul class="hint">{% for h in hcov.partial %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ (hcov.latest[h.id].details or {}).get('partial_reasons', []) | join(', ') }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Destek sonu bilinmeyen sürüm (EOL_UNKNOWN) — {{ hcov.eol_unknown | length }}</h4>
-  <ul class="hint">{% for h in hcov.eol_unknown %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_id }} {{ h.os_version_id }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>RHEL kapısı: eşleştirme kapalı (RHEL_NOT_VALIDATED) — {{ hcov.rhel_blocked | length }}</h4>
-  <ul class="hint">{% for h in hcov.rhel_blocked %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_pretty or h.os_id }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>RHEL sonuçları doğrulanmadı (non-prod) — {{ hcov.rhel_unverified | length }}</h4>
-  <ul class="hint">{% for h in hcov.rhel_unverified %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Değerlendirilemeyen container runtime paketleri — {{ hcov.runtime_unassessed | length }} sunucu</h4>
-  <ul class="hint">{% for h, items in hcov.runtime_unassessed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a>: {% for u in items[:6] %}<code>{{ u.package }}</code> ({{ u.reason }}){% if not loop.last %}, {% endif %}{% endfor %}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Listelenemeyen container runtime (NOT_ASSESSED: UNSUPPORTED_RUNTIME) — {{ hcov.unsupported_runtime | length }}</h4>
-  <ul class="hint">{% for h, reason in hcov.unsupported_runtime %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ reason | runtime_reason }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Eski toplayıcı sürümü — {{ hcov.outdated | length }}</h4>
-  <ul class="hint">{% for h in hcov.outdated %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — şema {{ h.collector_version }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>İmaj envanteri eksik/alınamadı (NOT_ASSESSED) — {{ hcov.no_images | length }}</h4>
-  <ul class="hint">{% for h in hcov.no_images %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.image_inventory_status }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Kaynağı registry ile doğrulanmamış çalışan container'lar</h4>
-  <ul class="hint">{% for origin, n in hcov.unverified_origins %}<li><code>{{ origin }}</code>: {{ n }}</li>{% else %}<li>Yok.</li>{% endfor %}</ul>
-  <h4>Tarama yaşı</h4>
-  <p class="hint">Hiç başarılı taraması olmayan: {{ hcov.never | length }} · 3× sıklıktan eski: {{ hcov.stale | length }} · executor son çalışma: {% if hcov.executor_age_hours is none %}hiç{% else %}{{ hcov.executor_age_hours }} saat önce{% endif %}.</p>
+  <h3>{{ _("Sunucu kapsamı") }}</h3>
+  <p class="hint">{{ _("Agentless SSH ile toplanan işletim sistemi paketleri. Bulgu üretmeyen ama \"bir şey kaçmasın\" hedefinin kaçabileceği yerler.") }}</p>
+  {% if not hcov.hosts %}<p>{{ _("Kayıtlı sunucu yok (sunucu taraması kapalı ya da henüz eklenmedi).") }}</p>{% else %}
+  <h4>{{ _("EOL işletim sistemi (bu host için sonuçlar güvenilir değil) —") }} {{ hcov.eol | length }}</h4>
+  <ul class="hint">{% for h in hcov.eol %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_pretty or h.os_id }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Desteklenmeyen işletim sistemi (NOT_ASSESSED) —") }} {{ hcov.unsupported | length }}</h4>
+  <ul class="hint">{% for h in hcov.unsupported %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_id }} {{ h.os_version_id }} {{ _("(yalnız Debian, Ubuntu, RHEL doğrulandı)") }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Vendor veritabanında karşılığı olmayan 3. parti paketler (NOT_ASSESSED) —") }} {{ hcov.third_party | length }} {{ _("sunucu") }}</h4>
+  <ul class="hint">{% for h, sc in hcov.third_party %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a>: {{ sc.third_party_count }} {{ _("paket") }}{% if sc.third_party_packages %} {{ _("(örn.") }} <code>{{ sc.third_party_packages[0].name }}</code>){% endif %}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Toplama hatası —") }} {{ hcov.collect_failed | length }}</h4>
+  <ul class="hint">{% for h in hcov.collect_failed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {% if h.last_collect_error == 'host_key_mismatch' %}<span class="badge badge-danger">{{ _("HOST ANAHTARI UYUŞMUYOR") }}</span> {{ _("(olası MITM veya yeniden kurulum)") }}{% else %}{{ h.last_collect_error }}{% endif %}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("PARTIAL tarama (sanity gate; hiçbir bulgu kapatılmadı) —") }} {{ hcov.partial | length }}</h4>
+  <ul class="hint">{% for h in hcov.partial %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ (hcov.latest[h.id].details or {}).get('partial_reasons', []) | join(', ') }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Destek sonu bilinmeyen sürüm (EOL_UNKNOWN) —") }} {{ hcov.eol_unknown | length }}</h4>
+  <ul class="hint">{% for h in hcov.eol_unknown %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_id }} {{ h.os_version_id }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("RHEL kapısı: eşleştirme kapalı (RHEL_NOT_VALIDATED) —") }} {{ hcov.rhel_blocked | length }}</h4>
+  <ul class="hint">{% for h in hcov.rhel_blocked %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_pretty or h.os_id }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("RHEL sonuçları doğrulanmadı (non-prod) —") }} {{ hcov.rhel_unverified | length }}</h4>
+  <ul class="hint">{% for h in hcov.rhel_unverified %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Değerlendirilemeyen container runtime paketleri —") }} {{ hcov.runtime_unassessed | length }} {{ _("sunucu") }}</h4>
+  <ul class="hint">{% for h, items in hcov.runtime_unassessed %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a>: {% for u in items[:6] %}<code>{{ u.package }}</code> ({{ u.reason }}){% if not loop.last %}, {% endif %}{% endfor %}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Listelenemeyen container runtime (NOT_ASSESSED: UNSUPPORTED_RUNTIME) —") }} {{ hcov.unsupported_runtime | length }}</h4>
+  <ul class="hint">{% for h, reason in hcov.unsupported_runtime %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ reason | runtime_reason }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Eski toplayıcı sürümü —") }} {{ hcov.outdated | length }}</h4>
+  <ul class="hint">{% for h in hcov.outdated %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> {{ _("— şema") }} {{ h.collector_version }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("İmaj envanteri eksik/alınamadı (NOT_ASSESSED) —") }} {{ hcov.no_images | length }}</h4>
+  <ul class="hint">{% for h in hcov.no_images %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.image_inventory_status }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Kaynağı registry ile doğrulanmamış çalışan container'lar") }}</h4>
+  <ul class="hint">{% for origin, n in hcov.unverified_origins %}<li><code>{{ origin }}</code>: {{ n }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>
+  <h4>{{ _("Tarama yaşı") }}</h4>
+  <p class="hint">{{ _("Hiç başarılı taraması olmayan:") }} {{ hcov.never | length }} {{ _("· 3× sıklıktan eski:") }} {{ hcov.stale | length }} {{ _("· executor son çalışma:") }} {% if hcov.executor_age_hours is none %}{{ _("hiç") }}{% else %}{{ hcov.executor_age_hours }} {{ _("saat önce") }}{% endif %}.</p>
   {% endif %}
 </div>
 
 <div class="card">
-  <h3>Bilinen kör noktalar</h3>
+  <h3>{{ _("Bilinen kör noktalar") }}</h3>
   <ul class="hint">
-    <li>Varsayılan olarak yalnızca default branch taranır; ek branch/tag'ler yalnızca <code>EXTRA_REFS</code> ile yapılandırıldıysa taranır.</li>
-    <li>pnpm-lock.yaml'da yalnızca dev bağımlılıkları olan paketler envantere girmez (Trivy sınırı).</li>
-    <li>"Lockfile'sız" sinyali, bağımlılığı olmayan bir repo ile lockfile'ı eksik bir repoyu ayırt etmez.</li>
+    <li>{{ _("Varsayılan olarak yalnızca default branch taranır; ek branch/tag'ler yalnızca") }} <code>EXTRA_REFS</code> {{ _("ile yapılandırıldıysa taranır.") }}</li>
+    <li>{{ _("pnpm-lock.yaml'da yalnızca dev bağımlılıkları olan paketler envantere girmez (Trivy sınırı).") }}</li>
+    <li>{{ _("\"Lockfile'sız\" sinyali, bağımlılığı olmayan bir repo ile lockfile'ı eksik bir repoyu ayırt etmez.") }}</li>
   </ul>
 </div>
 {% endblock %}

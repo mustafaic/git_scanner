@@ -8,11 +8,12 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
+from app.i18n import N_, gettext as _
 from core.health import STATUS_NEVER, STATUS_OK, STATUS_STALE, component_status, components
 from core.models import AdvisoryMirrorSync, CollectionJob, Host, Job, SystemHeartbeat
 from core.settings_store import HOST_KILL_SWITCH_KEY, get_setting
 
-_ORCHESTRATOR_LABEL = "Orchestrator (ana servis)"
+_ORCHESTRATOR_LABEL = N_("Orchestrator (ana servis)")
 
 
 def _age(now: dt.datetime, ts: Optional[dt.datetime]) -> Optional[int]:
@@ -32,7 +33,7 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
     rows = [{"name": "orchestrator", "label": _ORCHESTRATOR_LABEL, "age": age, "status": status,
              "limit": settings.heartbeat_stale_threshold_seconds}]
     if status != STATUS_OK:
-        problems.append(f"{_ORCHESTRATOR_LABEL} yanıt vermiyor: taramalar işlenmiyor olabilir.")
+        problems.append(_("{label} yanıt vermiyor: taramalar işlenmiyor olabilir.").format(label=_(_ORCHESTRATOR_LABEL)))
     for component in components(settings):
         beat = heartbeats.get(component.name)
         age = _age(now, beat.last_success_at if beat else None)
@@ -40,11 +41,11 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
         rows.append({"name": component.name, "label": component.label, "age": age, "status": status,
                      "limit": int(component.stale_after_seconds)})
         if status == STATUS_STALE:
-            problems.append(f"{component.label} gecikmiş.")
+            problems.append(_("{label} gecikmiş.").format(label=_(component.label)))
 
     canary_failed = "canary_failed" in heartbeats
     if canary_failed:
-        problems.insert(0, "Canary testi başarısız: hat yeni bulguları kaçırıyor olabilir.")
+        problems.insert(0, _("Canary testi başarısız: hat yeni bulguları kaçırıyor olabilir."))
 
     latest_ok = dict(db.execute(
         select(AdvisoryMirrorSync.source, func.max(AdvisoryMirrorSync.synced_at))
@@ -60,9 +61,9 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
         stale = timed and (age is None or age > settings.advisory_max_age_seconds)
         mirrors.append({"source": source, "age": age, "failing": failing, "stale": stale})
         if stale:
-            problems.append(f"Advisory verisi bayat: {source} (bu veriyle bulgu kapanmaz).")
+            problems.append(_("Advisory verisi bayat: {source} (bu veriyle bulgu kapanmaz).").format(source=source))
         elif failing:
-            problems.append(f"Son senkron başarısız: {source}.")
+            problems.append(_("Son senkron başarısız: {source}.").format(source=source))
 
     databases = []
     wanted = {"mirror_trivy": ("Trivy", settings.trivy_db_max_age_seconds),
@@ -75,19 +76,19 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
         stale = enabled.get(name, False) and (age is None or age > limit)
         databases.append({"label": label, "age": age, "limit": limit, "enabled": enabled.get(name, False), "stale": stale})
         if stale and age is not None:
-            problems.append(f"{label} veritabanı bayat (bulgu kapanmaz).")
+            problems.append(_("{label} veritabanı bayat (bulgu kapanmaz).").format(label=label))
 
     kill = get_setting(db, HOST_KILL_SWITCH_KEY, default={}) or {}
     failed_hosts = db.execute(
         select(Host).where(Host.enabled.is_(True), Host.last_collect_status == "failed").order_by(Host.hostname)
     ).scalars().all()
     if kill.get("stopped"):
-        problems.append("Kill-switch açık: sunucu taramaları durdurulmuş.")
+        problems.append(_("Kill-switch açık: sunucu taramaları durdurulmuş."))
     mismatched = [h for h in failed_hosts if h.last_collect_error == "host_key_mismatch"]
     if mismatched:
-        problems.append(f"{len(mismatched)} sunucuda host anahtarı uyuşmuyor.")
+        problems.append(_("{n} sunucuda host anahtarı uyuşmuyor.").format(n=len(mismatched)))
     if len(failed_hosts) > len(mismatched):
-        problems.append(f"{len(failed_hosts) - len(mismatched)} sunucudan envanter alınamıyor.")
+        problems.append(_("{n} sunucudan envanter alınamıyor.").format(n=len(failed_hosts) - len(mismatched)))
 
     day_ago = now - dt.timedelta(hours=24)
 

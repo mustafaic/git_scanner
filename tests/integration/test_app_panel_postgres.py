@@ -62,7 +62,7 @@ def _clean(engine):
             "secret_finding_events", "secret_findings", "finding_events", "finding_sources", "findings",
             "api_tokens", "audit_log", "sessions", "users",
             "repo_credentials", "repo_onboarding_requests", "repositories", "scan_triggers", "scan_runs",
-            "notification_log", "settings", "repo_owners",
+            "notification_log", "settings",
         ):
             conn.execute(text(f"DELETE FROM {table}"))
     yield
@@ -439,12 +439,8 @@ def test_viewer_can_only_reach_own_token_write_endpoints_all_other_writes_blocke
     assert users_resp.status_code == 403
     settings_resp = client.get("/settings")
     assert settings_resp.status_code == 403
-    owners_resp = client.get("/owners")
-    assert owners_resp.status_code == 403
-    owners_import_resp = client.post(
-        "/owners/import", files={"file": ("x.csv", b"acme/x,team-a", "text/csv")}, data={"csrf_token": csrf},
-    )
-    assert owners_import_resp.status_code == 403
+    # "Sahipler" ozelligi 2026-12-06'da tamamen kaldirildi: rota artik yok.
+    assert client.get("/owners").status_code == 404
 
     # TEK istisna (kullanici karari): kendi read-only API token'ini yonetmek.
     token_resp = client.post("/tokens", data={"name": "viewer-own-token", "expires_in_days": "", "csrf_token": csrf})
@@ -781,117 +777,12 @@ def test_findings_list_shows_overdue_sla_badge_with_custom_settings(client, engi
     # SLA'yi KEV disinda herkes icin 1 gune cekiyoruz -- CVSS 9.5 "cvss_9" dilimine girer.
     client.post("/settings/sla", data={"kev": "1", "cvss_9": "1", "cvss_7": "14", "cvss_4": "60", "default": "90", "csrf_token": csrf})
 
-    resp = client.get("/findings")
+    resp = client.get("/findings?view=all")
     assert resp.status_code == 200
     assert "gün gecikmiş" in resp.text
 
     detail_resp = client.get(f"/findings/{finding_id}")
     assert "gün gecikmiş" in detail_resp.text
-
-
-# --- Stage 4 part 4: A5 sahip yonlendirme (CSV import) ----------------------
-
-def test_owners_csv_import_maps_known_repo_and_flags_unknown(client, engine):
-    _make_admin(engine)
-    from sqlalchemy.orm import sessionmaker
-
-    Session = sessionmaker(bind=engine, future=True)
-    with Session() as session:
-        session.add(Repository(github_repo_id=50, full_name="acme/owned-repo", owner="acme", name="owned-repo", default_branch="main", visibility="private"))
-        session.commit()
-
-    _login(client, "admin", ADMIN_PASSWORD)
-    csrf = _csrf_token(client)
-
-    csv_content = b"acme/owned-repo,team-platform\nacme/does-not-exist,team-ghost\n"
-    resp = client.post("/owners/import", files={"file": ("owners.csv", csv_content, "text/csv")}, data={"csrf_token": csrf})
-    assert resp.status_code == 200
-    assert "İçe aktarıldı: 1" in resp.text
-    assert "bilinmeyen repo: 1" in resp.text
-
-    with engine.begin() as conn:
-        owner = conn.execute(text("SELECT owner_identifier, source FROM repo_owners WHERE repo_id=50")).one()
-        action = conn.execute(text("SELECT action FROM audit_log WHERE action='owners_csv_imported'")).scalar_one()
-    assert owner == ("team-platform", "csv")
-    assert action == "owners_csv_imported"
-
-
-def test_owners_csv_reimport_is_idempotent_no_duplicate_rows(client, engine):
-    _make_admin(engine)
-    from sqlalchemy.orm import sessionmaker
-
-    Session = sessionmaker(bind=engine, future=True)
-    with Session() as session:
-        session.add(Repository(github_repo_id=51, full_name="acme/dup-check", owner="acme", name="dup-check", default_branch="main", visibility="private"))
-        session.commit()
-
-    _login(client, "admin", ADMIN_PASSWORD)
-    csrf = _csrf_token(client)
-    csv_content = b"acme/dup-check,team-platform\n"
-
-    client.post("/owners/import", files={"file": ("owners.csv", csv_content, "text/csv")}, data={"csrf_token": csrf})
-    resp2 = client.post("/owners/import", files={"file": ("owners.csv", csv_content, "text/csv")}, data={"csrf_token": csrf})
-    assert "zaten vardı: 1" in resp2.text
-
-    with engine.begin() as conn:
-        count = conn.execute(text("SELECT count(*) FROM repo_owners WHERE repo_id=51")).scalar_one()
-    assert count == 1
-
-
-def test_coverage_shows_unowned_repo_until_owner_imported(client, engine):
-    """NOT: repo icin basarili bir extraction ScanRun'i de eklenir --
-    aksi halde repo ayrica 'hic taranmamis' bolumunde de gorunur ve test
-    sadece 'sahipsiz' sinyalini izole edemez."""
-    _make_admin(engine)
-    from sqlalchemy.orm import sessionmaker
-
-    Session = sessionmaker(bind=engine, future=True)
-    with Session() as session:
-        session.add(Repository(github_repo_id=52, full_name="acme/needs-owner", owner="acme", name="needs-owner", default_branch="main", visibility="private"))
-        session.add(ScanRun(
-            run_type="extraction", repo_id=52, status="success",
-            details={"files": [{"path": "package-lock.json", "status": "parsed"}]},
-        ))
-        session.commit()
-
-    _login(client, "admin", ADMIN_PASSWORD)
-    csrf = _csrf_token(client)
-
-    resp = client.get("/coverage")
-    assert "acme/needs-owner" in resp.text
-
-    client.post(
-        "/owners/import", files={"file": ("owners.csv", b"acme/needs-owner,team-platform\n", "text/csv")},
-        data={"csrf_token": csrf},
-    )
-    resp2 = client.get("/coverage")
-    assert "acme/needs-owner" not in resp2.text
-
-
-def test_blast_radius_shows_owner_column(client, engine):
-    _make_admin(engine)
-    from sqlalchemy.orm import sessionmaker
-
-    Session = sessionmaker(bind=engine, future=True)
-    with Session() as session:
-        session.add(Repository(github_repo_id=53, full_name="acme/owner-blast", owner="acme", name="owner-blast", default_branch="main", visibility="private"))
-        session.add(Finding(
-            repo_id=53, lockfile_path="package-lock.json", ecosystem="npm", package_name="left-pad-owner-test",
-            version="1.0.0", canonical_vulnerability_id="GHSA-owner-1", verification_status="VERIFIED",
-            lifecycle_status="OPEN",
-        ))
-        session.commit()
-
-    _login(client, "admin", ADMIN_PASSWORD)
-    csrf = _csrf_token(client)
-    client.post(
-        "/owners/import", files={"file": ("owners.csv", b"acme/owner-blast,team-platform\n", "text/csv")},
-        data={"csrf_token": csrf},
-    )
-
-    resp = client.get("/blast-radius", params={"q": "left-pad-owner-test"})
-    assert resp.status_code == 200
-    assert "team-platform" in resp.text
 
 
 # --- Stage 4 part 5: A6 "Bugun" ekrani -------------------------------------
@@ -909,7 +800,7 @@ def test_dashboard_first_visit_shows_no_new_badge_and_sets_last_visit(client, en
         session.add(Finding(
             repo_id=60, lockfile_path="package-lock.json", ecosystem="npm", package_name="lodash",
             version="4.17.15", canonical_vulnerability_id="GHSA-today-1", verification_status="VERIFIED",
-            lifecycle_status="OPEN", kev=True,
+            lifecycle_status="OPEN", kev=True, severity_cvss_score=9.8, fix_status="PATCH_AVAILABLE",
         ))
         session.commit()
 
@@ -942,43 +833,13 @@ def test_dashboard_shows_new_badge_for_finding_created_after_last_visit(client, 
         session.add(Finding(
             repo_id=61, lockfile_path="package-lock.json", ecosystem="npm", package_name="lodash",
             version="4.17.15", canonical_vulnerability_id="GHSA-today-2", verification_status="VERIFIED",
-            lifecycle_status="OPEN", kev=True,
+            lifecycle_status="OPEN", kev=True, severity_cvss_score=9.8, fix_status="PATCH_AVAILABLE",
         ))
         session.commit()
 
     resp2 = client.get("/analytics/repos")
     assert "GHSA-today-2" in resp2.text
     assert "YENİ" in resp2.text
-
-
-def test_dashboard_owner_filter_shows_only_owned_repo_findings(client, engine):
-    _make_admin(engine)
-    from sqlalchemy.orm import sessionmaker
-
-    Session = sessionmaker(bind=engine, future=True)
-    with Session() as session:
-        session.add_all([
-            Repository(github_repo_id=62, full_name="acme/team-a-repo", owner="acme", name="team-a-repo", default_branch="main", visibility="private"),
-            Repository(github_repo_id=63, full_name="acme/team-b-repo", owner="acme", name="team-b-repo", default_branch="main", visibility="private"),
-        ])
-        session.add_all([
-            Finding(repo_id=62, lockfile_path="x", ecosystem="npm", package_name="pkg-a", version="1.0.0",
-                    canonical_vulnerability_id="GHSA-team-a", verification_status="VERIFIED", lifecycle_status="OPEN"),
-            Finding(repo_id=63, lockfile_path="x", ecosystem="npm", package_name="pkg-b", version="1.0.0",
-                    canonical_vulnerability_id="GHSA-team-b", verification_status="VERIFIED", lifecycle_status="OPEN"),
-        ])
-        session.commit()
-
-    _login(client, "admin", ADMIN_PASSWORD)
-    csrf = _csrf_token(client)
-    client.post(
-        "/owners/import", files={"file": ("owners.csv", b"acme/team-a-repo,team-a\nacme/team-b-repo,team-b\n", "text/csv")},
-        data={"csrf_token": csrf},
-    )
-
-    resp = client.get("/analytics/repos", params={"owner": "team-a"})
-    assert "GHSA-team-a" in resp.text
-    assert "GHSA-team-b" not in resp.text
 
 
 # --- Faz 1 (2026-11-10): panelden GitHub token ile repo ekleme (hibrit model) ---

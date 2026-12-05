@@ -563,15 +563,15 @@ def test_pages_separate_exact_and_approximate_sources_and_list_not_assessed(engi
     finding_id = session.execute(select(ImageFinding.id)).scalar_one()
     client = _client(engine)
     pages = {p: client.get(p) for p in (
-        "/infra", "/infra/images", f"/infra/images/{OLD}", "/infra/findings", f"/infra/findings/{finding_id}",
+        "/infra", "/infra/images", f"/infra/images/{OLD}", "/infra/findings?view=all", f"/infra/findings/{finding_id}",
         f"/infra/servers/{h.id}", "/coverage", "/blast-radius?q=CVE-2099-1000")}
     for path, r in pages.items():
         assert r.status_code == 200, path
         assert evil not in r.text and "<img src=x" not in r.text, path
     assert "kaynak: kesin" in pages[f"/infra/images/{OLD}"].text and "kaynak: repo / yaklaşık" in pages[f"/infra/images/{OLD}"].text
-    for path in ("/infra/images", "/infra/findings"):
+    for path in ("/infra/images", "/infra/findings?view=all"):
         assert "Sunucuda çalışan (kesin)" in pages[path].text and "Repo (yaklaşık)" in pages[path].text
-    assert "web-prod-1" in pages["/infra/findings"].text and "web-prod-1" in pages[f"/infra/findings/{finding_id}"].text
+    assert "web-prod-1" in pages["/infra/findings?view=all"].text and "web-prod-1" in pages[f"/infra/findings/{finding_id}"].text
     assert "web-prod-1" in pages["/blast-radius?q=CVE-2099-1000"].text
     assert "1</strong> sunucu etkilenen imajları" in pages["/blast-radius?q=CVE-2099-1000"].text
     assert "LOCAL_BUILD" in pages["/coverage"].text and "1 / 2" in pages["/coverage"].text

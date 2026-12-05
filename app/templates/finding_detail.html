@@ -1,60 +1,60 @@
 {% extends "base.html" %}
-{% block title %}Bulgu #{{ finding.id }}{% endblock %}
+{% block title %}{{ _("Bulgu #") }}{{ finding.id }}{% endblock %}
 {% block content %}
-<a class="back-link" href="/findings">&larr; Bulgu listesi</a>
+<a class="back-link" href="/findings">{{ _("&larr; Bulgu listesi") }}</a>
 <div class="card">
   <h2>{{ finding.package_name }} {{ finding.version }} &mdash; {{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h2>
   <p>{{ finding.lifecycle_status | status_badge }}
      {% if finding.kev %}{{ kev_badge() }}{% endif %}
-     {% if finding.verification_status == "NEEDS_REVIEW" %}<span class="badge badge-NEEDS_REVIEW" title="NEEDS_REVIEW">İnceleme gerekli</span>{% endif %}</p>
+     {% if finding.verification_status == "NEEDS_REVIEW" %}<span class="badge badge-NEEDS_REVIEW" title="NEEDS_REVIEW">{{ _("İnceleme gerekli") }}</span>{% endif %}</p>
   <table>
-    <tr><th>Repo</th><td>{{ repo_name }}</td></tr>
-    <tr><th>Dal / etiket</th><td>{% if finding.ref == '@default' %}varsayılan dal{% else %}{{ finding.ref }}{% endif %}</td></tr>
-    <tr><th>Lockfile</th><td>{{ finding.lockfile_path }}</td></tr>
-    <tr><th>Ekosistem</th><td>{{ finding.ecosystem }}</td></tr>
-    <tr><th>Purl</th><td>{{ finding.purl or "-" }}</td></tr>
-    <tr><th>Scope/Relation</th><td>{{ finding.scope }} / {{ finding.relation }}</td></tr>
-    <tr><th>CVSS</th><td>{{ finding.severity_cvss_score | severity_badge }} ({{ finding.severity_cvss_vector or "-" }}, kaynak: {{ finding.severity_source or "-" }})</td></tr>
-    <tr><th>EPSS</th><td>{{ finding.epss_score if finding.epss_score is not none else "-" }} (percentile {{ finding.epss_percentile if finding.epss_percentile is not none else "-" }})</td></tr>
-    <tr><th>Yama</th><td>{{ finding.fix_status | fix_status_label(finding.fix_version) }}</td></tr>
+    <tr><th>{{ _("Repo") }}</th><td>{{ repo_name }}</td></tr>
+    <tr><th>{{ _("Dal / etiket") }}</th><td>{% if finding.ref == '@default' %}{{ _("varsayılan dal") }}{% else %}{{ finding.ref }}{% endif %}</td></tr>
+    <tr><th>{{ _("Lockfile") }}</th><td>{{ finding.lockfile_path }}</td></tr>
+    <tr><th>{{ _("Ekosistem") }}</th><td>{{ finding.ecosystem }}</td></tr>
+    <tr><th>{{ _("Purl") }}</th><td>{{ finding.purl or "-" }}</td></tr>
+    <tr><th>{{ _("Scope/Relation") }}</th><td>{{ finding.scope }} / {{ finding.relation }}</td></tr>
+    <tr><th>{{ _("CVSS") }}</th><td>{{ finding.severity_cvss_score | severity_badge }} ({{ finding.severity_cvss_vector or "-" }}{{ _(", kaynak:") }} {{ finding.severity_source or "-" }})</td></tr>
+    <tr><th>{{ _("EPSS") }}</th><td>{{ finding.epss_score if finding.epss_score is not none else "-" }} {{ _("(percentile") }} {{ finding.epss_percentile if finding.epss_percentile is not none else "-" }})</td></tr>
+    <tr><th>{{ _("Yama") }}</th><td>{{ finding.fix_status | fix_status_label(finding.fix_version) }}</td></tr>
     {% if sla %}
-    <tr><th>SLA</th><td>
-      {% if sla.overdue %}<span class="badge badge-danger">{{ -sla.days_remaining }} gün gecikmiş</span> (hedef: {{ sla.due_date }})
-      {% else %}{{ sla.days_remaining }} gün kaldı (hedef: {{ sla.due_date }}){% endif %}
+    <tr><th>{{ _("SLA") }}</th><td>
+      {% if sla.overdue %}<span class="badge badge-danger">{{ -sla.days_remaining }} {{ _("gün gecikmiş") }}</span> {{ _("(hedef:") }} {{ sla.due_date }})
+      {% else %}{{ sla.days_remaining }} {{ _("gün kaldı (hedef:") }} {{ sla.due_date }}){% endif %}
     </td></tr>
     {% endif %}
-    <tr><th>Tüm kimlikler</th><td>{{ ([finding.canonical_vulnerability_id] + finding.aliases) | join(", ") }}</td></tr>
-    <tr><th>İlk görülme</th><td>{{ finding.first_seen_at | ts }}</td></tr>
-    <tr><th>Son görülme</th><td>{{ finding.last_seen_at | ts }}</td></tr>
-    <tr><th>Çözülme</th><td>{{ finding.resolved_at | ts }}</td></tr>
-    {% if finding.needs_review_reason %}<tr><th>Review nedeni</th><td>{{ finding.needs_review_reason }}</td></tr>{% endif %}
+    <tr><th>{{ _("Tüm kimlikler") }}</th><td>{{ ([finding.canonical_vulnerability_id] + finding.aliases) | join(", ") }}</td></tr>
+    <tr><th>{{ _("İlk görülme") }}</th><td>{{ finding.first_seen_at | ts }}</td></tr>
+    <tr><th>{{ _("Son görülme") }}</th><td>{{ finding.last_seen_at | ts }}</td></tr>
+    <tr><th>{{ _("Çözülme") }}</th><td>{{ finding.resolved_at | ts }}</td></tr>
+    {% if finding.needs_review_reason %}<tr><th>{{ _("Review nedeni") }}</th><td>{{ finding.needs_review_reason }}</td></tr>{% endif %}
   </table>
 </div>
 
 {% if user.role == "admin" %}
 <div class="card">
-  <h3>Durumu değiştir</h3>
+  <h3>{{ _("Durumu değiştir") }}</h3>
   <form method="post" action="/findings/{{ finding.id }}/status">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="new_status">Yeni durum</label>
+    <label for="new_status">{{ _("Yeni durum") }}</label>
     <select name="new_status" id="new_status">
       {% for s in manual_statuses %}
       <option value="{{ s }}" {% if s == finding.lifecycle_status %}selected{% endif %}>{{ s | status_label }}</option>
       {% endfor %}
     </select>
-    <label for="reason">Gerekçe (denetim kaydına yazılır)</label>
-    <input type="text" id="reason" name="reason" placeholder="örn. false positive, test kodu">
-    <p><button class="btn btn-primary" type="submit">Kaydet</button></p>
+    <label for="reason">{{ _("Gerekçe (denetim kaydına yazılır)") }}</label>
+    <input type="text" id="reason" name="reason" placeholder="{{ _('örn. false positive, test kodu') }}">
+    <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
   </form>
-  <p class="hint">"Çözüldü" (RESOLVED) durumu panelden elle ayarlanamaz: yalnız eşleştirme motoru, taze advisory verisiyle kapatabilir.</p>
+  <p class="hint">{{ _("\"Çözüldü\" (RESOLVED) durumu panelden elle ayarlanamaz: yalnız eşleştirme motoru, taze advisory verisiyle kapatabilir.") }}</p>
 </div>
 {% endif %}
 
 <div class="card">
-  <h3>Kanıt: hangi taramadan geldi</h3>
+  <h3>{{ _("Kanıt: hangi taramadan geldi") }}</h3>
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Tarama türü</th><th>Commit</th><th>Scanner</th><th>Advisory DB tarihi</th><th>Zaman</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Tarama türü") }}</th><th>{{ _("Commit") }}</th><th>{{ _("Scanner") }}</th><th>{{ _("Advisory DB tarihi") }}</th><th>{{ _("Zaman") }}</th></tr></thead>
     <tbody>
       {% for run in source_runs %}
       <tr>
@@ -66,7 +66,7 @@
         <td>{{ run.started_at | ts }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="6">Kanıt kaydı yok.</td></tr>
+      <tr><td colspan="6">{{ _("Kanıt kaydı yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -74,10 +74,10 @@
 </div>
 
 <div class="card">
-  <h3>Olay geçmişi</h3>
+  <h3>{{ _("Olay geçmişi") }}</h3>
   <div class="table-wrap">
   <table>
-    <thead><tr><th class="col-num">#</th><th>Zaman</th><th>Olay</th><th>Durum</th><th>Aktör</th><th>Gerekçe</th></tr></thead>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Olay") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Aktör") }}</th><th>{{ _("Gerekçe") }}</th></tr></thead>
     <tbody>
       {% for e in events %}
       <tr>
@@ -89,7 +89,7 @@
         <td>{{ e.reason or "-" }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="6">Henüz olay yok.</td></tr>
+      <tr><td colspan="6">{{ _("Henüz olay yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

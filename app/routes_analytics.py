@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import RedirectResponse
@@ -17,6 +16,7 @@ from sqlalchemy import func, not_, or_, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
+from app.i18n import N_
 from app.category_stats import (
     OPEN_STATUSES, bars, donut, engine_split, fix_donut, open_series, priority_findings, severity_donut, sla_rows,
     top_values, totals, trend_chart,
@@ -26,7 +26,7 @@ from app.infra_queries import container_assessments, referenced_by_digest, runni
 from core.config import load_settings
 from core.eol import eol_status
 from core.image_usage import digests_in_use
-from core.models import Finding, Host, HostFinding, Image, ImageFinding, RepoOwner, SecretFinding, User
+from core.models import Finding, Host, HostFinding, Image, ImageFinding, SecretFinding, User
 from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.sla import merged_sla_days
 
@@ -42,19 +42,14 @@ def _sla_days(db: DbSession) -> dict:
 
 
 @router.get("/analytics")
-def analytics_index(owner: str = "", user: User = Depends(require_user)):
-    suffix = f"?{urlencode({'owner': owner})}" if owner else ""
-    return RedirectResponse(f"/analytics/repos{suffix}", status_code=303)
+def analytics_index(user: User = Depends(require_user)):
+    return RedirectResponse("/analytics/repos", status_code=303)
 
 
 @router.get("/analytics/repos")
-def repo_analytics(request: Request, owner: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+def repo_analytics(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     where: tuple = ()
     secret_where: tuple = ()
-    if owner:
-        repo_ids = db.execute(select(RepoOwner.repo_id).where(RepoOwner.owner_identifier == owner)).scalars().all()
-        where = (Finding.repo_id.in_(repo_ids),)
-        secret_where = (SecretFinding.repo_id.in_(repo_ids),)
     data = totals(db, Finding, _sla_days(db), *where)
     open_secrets = db.execute(
         select(func.count()).select_from(SecretFinding).where(SecretFinding.lifecycle_status == "OPEN", *secret_where)
@@ -64,9 +59,9 @@ def repo_analytics(request: Request, owner: str = "", db: DbSession = Depends(ge
             Finding.verification_status == "NEEDS_REVIEW", Finding.lifecycle_status.in_(OPEN_STATUSES), *where)
     ).scalar_one()
     trend = trend_chart([
-        {"label": "SCA bulguları", "css": "trend-sca", "color": "var(--chart-sca)",
+        {"label": N_("SCA bulguları"), "css": "trend-sca", "color": "var(--chart-sca)",
          "data": open_series(db, Finding, Finding.resolved_at, *where)},
-        {"label": "Secret bulguları", "css": "trend-secret", "color": "var(--chart-secret)",
+        {"label": N_("Secret bulguları"), "css": "trend-secret", "color": "var(--chart-secret)",
          "data": open_series(db, SecretFinding, SecretFinding.rotated_at, *secret_where)},
     ])
 
@@ -82,13 +77,12 @@ def repo_analytics(request: Request, owner: str = "", db: DbSession = Depends(ge
         .group_by(SecretFinding.rule_id).order_by(func.count().desc()).limit(8)
     ).all()
 
-    # Oncelikli bulgular (eski "Bugun" listesi): sahip filtresi + son ziyaretten beri yeni rozeti.
+    # Aksiyon alinabilir bulgular (eski "Bugun" listesi) + son ziyaretten beri yeni rozeti.
     previous_visit = user.last_dashboard_visit_at  # GUNCELLEMEDEN ONCE yakala
     priority = priority_findings(db, Finding, _PRIORITY_LIMIT, *where)
     new_ids = {f.id for f in priority if previous_visit is not None and f.first_seen_at > previous_visit}
     user.last_dashboard_visit_at = dt.datetime.now(dt.timezone.utc)
 
-    owners = db.execute(select(RepoOwner.owner_identifier).distinct().order_by(RepoOwner.owner_identifier)).scalars().all()
     return render_page(
         request, "analytics_repos.html",
         {"data": data, "open_secrets": open_secrets, "needs_review": needs_review,
@@ -96,7 +90,7 @@ def repo_analytics(request: Request, owner: str = "", db: DbSession = Depends(ge
          "top_repos": top_repos, "ecosystems": top_values(db, Finding, Finding.ecosystem, 8, *where),
          "secret_rules": bars([{"label": rule, "count": count} for rule, count in rules]),
          "priority": priority, "priority_repo_names": get_repo_names(db, [f.repo_id for f in priority]),
-         "new_ids": new_ids, "all_owners": owners, "owner_filter": owner},
+         "new_ids": new_ids},
         user=user,
     )
 
@@ -124,7 +118,7 @@ def image_analytics(request: Request, db: DbSession = Depends(get_db), user: Use
     images = db.execute(select(Image).where(Image.digest.in_(in_use))).scalars().all() if in_use else []
     containers = container_assessments(db, _settings.host_image_scan_enabled)
     not_assessed = [c for c in containers if c["reason"]]
-    trend = trend_chart([{"label": "İmaj bulguları", "css": "trend-sca", "color": "var(--chart-sca)",
+    trend = trend_chart([{"label": N_("İmaj bulguları"), "css": "trend-sca", "color": "var(--chart-sca)",
                           "data": open_series(db, ImageFinding, ImageFinding.resolved_at)}])
     risky = db.execute(
         select(
@@ -191,8 +185,8 @@ def server_analytics(request: Request, db: DbSession = Depends(get_db), user: Us
         .select_from(HostFinding).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES))
     ).one()
     os_counts = Counter(
-        (f"{h.os_id} {h.os_version_id or ''}".strip() if h.os_id else "bilinmiyor") for h in hosts)
-    trend = trend_chart([{"label": "Sunucu bulguları", "css": "trend-sca", "color": "var(--chart-sca)",
+        (f"{h.os_id} {h.os_version_id or ''}".strip() if h.os_id else N_("bilinmiyor")) for h in hosts)
+    trend = trend_chart([{"label": N_("Sunucu bulguları"), "css": "trend-sca", "color": "var(--chart-sca)",
                           "data": open_series(db, HostFinding, HostFinding.resolved_at)}])
     priority = priority_findings(db, HostFinding, _PRIORITY_LIMIT)
     return render_page(
@@ -204,7 +198,7 @@ def server_analytics(request: Request, db: DbSession = Depends(get_db), user: Us
          "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
          "kernel_donut": donut({"kernel": kernel[0], "other": kernel[1]},
                                {"kernel": "var(--chart-secret)", "other": "var(--chart-sca)"},
-                               {"kernel": "Çekirdek (linux*) paketleri", "other": "Diğer paketler"}),
+                               {"kernel": N_("Çekirdek (linux*) paketleri"), "other": N_("Diğer paketler")}),
          "top_hosts": top_hosts, "host_rows": host_rows,
          "packages": top_values(db, HostFinding, HostFinding.source_package, _TOP),
          "os_dist": bars([{"label": k, "count": v} for k, v in os_counts.most_common(_TOP)]),

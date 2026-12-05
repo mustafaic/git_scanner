@@ -26,6 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
+from app.i18n import N_, gettext as _
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
@@ -137,12 +138,12 @@ def add_repository(
     token = token.strip()
     error: Optional[str] = None
     if parsed is None:
-        error = "Repo 'owner/repo' biçiminde olmalı (ör. octocat/hello-world) veya tam bir GitHub URL'si olmalı."
+        error = _("Repo 'owner/repo' biçiminde olmalı (ör. octocat/hello-world) veya tam bir GitHub URL'si olmalı.")
     elif not token:
         error = "GitHub token zorunlu."
     key = _repo_token_fernet_key()
     if error is None and key is None:
-        error = "Sunucuda REPO_TOKEN_ENCRYPTION_KEY_PATH yapılandırılmamış -- deploy/secrets/README.md'ye bakın."
+        error = _("Sunucuda REPO_TOKEN_ENCRYPTION_KEY_PATH yapılandırılmamış -- deploy/secrets/README.md'ye bakın.")
     if error:
         return render_page(
             request, "repositories.html", {**_repositories_context(db, user), "error": error}, user=user, status_code=400,
@@ -195,7 +196,7 @@ def remove_repository_credential(
         db.delete(cred)
     if repo.discovered_via == "manual_pat" and not repo.scan_excluded:
         repo.scan_excluded = True
-        repo.scan_exclude_reason = "Manuel eklenen token kaldırıldı -- bu repo artık taranamıyor."
+        repo.scan_exclude_reason = _("Manuel eklenen token kaldırıldı -- bu repo artık taranamıyor.")
     record_audit(db, user, "repo_credential_removed", "repository", str(repo_id))
     return RedirectResponse("/repositories", status_code=303)
 

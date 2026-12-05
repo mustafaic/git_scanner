@@ -39,7 +39,7 @@ def engine():
 def _clean(engine):
     with engine.begin() as conn:
         for table in ("finding_events", "finding_sources", "findings", "api_tokens", "audit_log", "sessions", "users",
-                      "repositories", "scan_triggers", "scan_runs", "advisory_mirror_syncs", "repo_owners"):
+                      "repositories", "scan_triggers", "scan_runs", "advisory_mirror_syncs"):
             conn.execute(text(f"DELETE FROM {table}"))
     yield
 
@@ -72,10 +72,15 @@ def test_default_findings_view_hides_low_severity_but_shows_count_and_one_click_
         s.commit()
     client = _login_client(engine)
 
-    page = client.get("/findings").text
+    # Varsayilan gorunum "aksiyon alinabilir" (CVSS >= 7 VE yama var): bu tohumda yamali bulgu yok.
+    default = client.get("/findings").text
+    assert all(v not in default for v in ("GHSA-high", "GHSA-low1", "GHSA-kevlow", "GHSA-noscore"))
+    assert 'id="hidden-findings-note"' in default and "<strong>5</strong>" in default and "view=all" in default
+    # R6 "yuksek risk" gorunumu (CVSS >= 7 | KEV | skorsuz): dusuk skorlu ikisi gizli, sayisi ekranda.
+    page = client.get("/findings?view=risk").text
     assert "GHSA-high" in page and "GHSA-kevlow" in page and "GHSA-noscore" in page
     assert "GHSA-low1" not in page and "GHSA-low2" not in page
-    assert 'id="hidden-findings-note"' in page and "<strong>2</strong>" in page and "show=all" in page
+    assert 'id="hidden-findings-note"' in page and "<strong>2</strong>" in page and "view=all" in page
 
     page_all = client.get("/findings?show=all").text
     assert "GHSA-low1" in page_all and "GHSA-low2" in page_all and "hidden-findings-note" not in page_all
@@ -135,3 +140,41 @@ def test_scan_history_lists_runs_by_category_and_detail_shows_change_counts(engi
     assert client.get("/scan-history/999999").status_code == 404
     home = client.get("/").text
     assert "Son taramalar" in home and "acme/sh" in home
+
+
+def test_actionable_default_view_and_column_filters(engine):
+    """Varsayilan bulgu gorunumu 'aksiyon alinabilir' (CVSS >= 7 VE yama var); rozet/sutun
+    filtreleri (fix, sev=ge7, kev) acik filtre olarak gorunumu genisletir."""
+    Session = sessionmaker(bind=engine, future=True)
+    with Session() as s:
+        s.add(Repository(github_repo_id=1, full_name="acme/r", owner="acme", name="r", default_branch="main", visibility="private"))
+        patched = _finding(1, "GHSA-patched", 9.1)
+        patched.fix_status, patched.fix_version = "PATCH_AVAILABLE", "2.0.0"
+        lowfix = _finding(1, "GHSA-lowfix", 5.0)
+        lowfix.fix_status = "PATCH_AVAILABLE"
+        s.add_all([patched, lowfix, _finding(1, "GHSA-nofix", 9.8, kev=True)])
+        s.commit()
+    client = _login_client(engine)
+    page = client.get("/findings").text
+    assert "GHSA-patched" in page and "GHSA-lowfix" not in page and "GHSA-nofix" not in page
+    assert 'class="view-tab active"' in page and "fix=PATCH_AVAILABLE" in page  # hucredeki rozet filtre linki
+    fixed = client.get("/findings?fix=PATCH_AVAILABLE").text  # acik filtre -> tum siddetler
+    assert "GHSA-patched" in fixed and "GHSA-lowfix" in fixed and "GHSA-nofix" not in fixed
+    assert "GHSA-nofix" in client.get("/findings?kev=1").text
+    ge7 = client.get("/findings?sev=ge7").text
+    assert "GHSA-patched" in ge7 and "GHSA-nofix" in ge7 and "GHSA-lowfix" not in ge7
+
+
+def test_language_switch_renders_english_and_turkish_stays_default(engine):
+    client = _login_client(engine)
+    assert "Bulgular" in client.get("/findings").text
+    token = client.cookies.get(CSRF_COOKIE_NAME)
+    resp = client.post("/lang", data={"lang": "en", "next": "/findings?view=all", "csrf_token": token}, follow_redirects=False)
+    assert resp.status_code == 303 and resp.headers["location"] == "/findings?view=all"
+    assert client.cookies.get("lang") == "en"
+    page = client.get("/findings").text
+    assert '<html lang="en">' in page and "Findings" in page and "Actionable" in page
+    # Acik yonlendirme yok: harici adres uygulama kokune duser.
+    evil = client.post("/lang", data={"lang": "tr", "next": "https://evil.example/", "csrf_token": token}, follow_redirects=False)
+    assert evil.headers["location"] == "/"
+    assert '<html lang="tr">' in client.get("/findings").text

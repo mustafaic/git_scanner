@@ -12,15 +12,18 @@ from sqlalchemy import Date, and_, case, cast, func, not_, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.chart_helpers import bar_percentages, daily_open_counts, donut_segments, trend_polyline_points
+from app.i18n import N_
+from core.view_policy import actionable_clause
 from core.sla import DEFAULT_SLA_DAYS
 
 OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
 TREND_DAYS = 90
 EPSS_HIGH = 0.10  # app/deps.py epss_badge ile ayni esik
 SEVERITIES = ("critical", "high", "medium", "low", "none")
-SEVERITY_LABELS = {"critical": "Kritik", "high": "Yüksek", "medium": "Orta", "low": "Düşük", "none": "Skor yok"}
+# Etiketler Turkce kaynak metindir; sablonlar `tr()` ile arayuz diline cevirir.
+SEVERITY_LABELS = {"critical": N_("Kritik"), "high": N_("Yüksek"), "medium": N_("Orta"), "low": N_("Düşük"), "none": N_("Skor yok")}
 SEVERITY_COLORS = {key: f"var(--sev-{key})" for key in SEVERITIES}
-FIX_LABELS = {"patch_available": "Yama mevcut", "no_fix_yet": "Henüz yama yok", "unknown": "Durum bilinmiyor", "other": "Diğer"}
+FIX_LABELS = {"patch_available": N_("Yama mevcut"), "no_fix_yet": N_("Henüz yama yok"), "unknown": N_("Durum bilinmiyor"), "other": N_("Diğer")}
 FIX_COLORS = {
     "patch_available": "var(--success-text)", "no_fix_yet": "var(--chart-bar)",
     "unknown": "var(--neutral-text)", "other": "var(--sev-none)",
@@ -66,20 +69,21 @@ def totals(db: DbSession, model: Any, sla_days: Mapping[str, int], *where: Any, 
     severity = severity_expr(model).label("severity")
     rows = db.execute(
         select(severity, func.count(), func.count().filter(overdue), func.count().filter(model.kev.is_(True)),
-               func.count().filter(model.epss_score >= EPSS_HIGH))
+               func.count().filter(model.epss_score >= EPSS_HIGH), func.count().filter(actionable_clause(model)))
         .select_from(model).where(*_open(model, where)).group_by(severity)
     ).all()
     out: Dict[str, Any] = {
         "severity": {key: 0 for key in SEVERITIES}, "overdue_by_severity": {key: 0 for key in SEVERITIES},
-        "open": 0, "overdue": 0, "kev": 0, "epss_high": 0, "fix": {key: 0 for key in FIX_LABELS},
+        "open": 0, "overdue": 0, "kev": 0, "epss_high": 0, "actionable": 0, "fix": {key: 0 for key in FIX_LABELS},
     }
-    for key, count, late, kev, epss in rows:
+    for key, count, late, kev, epss, actionable in rows:
         out["severity"][key] = count
         out["overdue_by_severity"][key] = late
         out["open"] += count
         out["overdue"] += late
         out["kev"] += kev
         out["epss_high"] += epss
+        out["actionable"] += actionable
     for status, count in db.execute(
         select(model.fix_status, func.count()).select_from(model).where(*_open(model, where)).group_by(model.fix_status)
     ).all():
@@ -179,21 +183,23 @@ def engine_split(db: DbSession, model: Any) -> List[Dict[str, Any]]:
     for engines, count in rows:
         names = set(engines or ["trivy"])
         if "osv-go" in names:
-            label = "Üst sürüm eşlemesi (runtime)"
+            label = N_("Üst sürüm eşlemesi (runtime)")
         elif {"trivy", "grype"} <= names:
-            label = "Trivy + Grype"
+            label = N_("Trivy + Grype")
         elif "grype" in names:
-            label = "Yalnız Grype"
+            label = N_("Yalnız Grype")
         else:
-            label = "Yalnız Trivy"
+            label = N_("Yalnız Trivy")
         counts[label] = counts.get(label, 0) + count
     return bars([{"label": k, "count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])])
 
 
 def priority_findings(db: DbSession, model: Any, limit: int, *where: Any) -> List[Any]:
-    """KEV > CVSS > yenilik (repo aksiyon listesiyle ayni siralama)."""
+    """Analiz sayfalarinin "Aksiyon alinabilir bulgular" tablosu: yalniz CVSS >= 7 VE yamasi
+    olan acik bulgular (core.view_policy.actionable_clause); sira KEV > CVSS > EPSS > yenilik."""
     return list(db.execute(
-        select(model).where(*_open(model, where)).order_by(
-            model.kev.desc(), model.severity_cvss_score.desc().nullslast(), model.first_seen_at.desc(), model.id,
+        select(model).where(*_open(model, where), actionable_clause(model)).order_by(
+            model.kev.desc(), model.severity_cvss_score.desc().nullslast(), model.epss_score.desc().nullslast(),
+            model.first_seen_at.desc(), model.id,
         ).limit(limit)
     ).scalars().all())

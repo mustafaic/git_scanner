@@ -10,14 +10,14 @@
          id="revoke-token-" ~ t.id,
          action="/tokens/" ~ t.id ~ "/revoke",
          csrf_token=csrf_token,
-         trigger_label="İptal et",
-         title="Token iptal edilsin mi?",
+         trigger_label=_("İptal et"),
+         title=_("Token iptal edilsin mi?"),
          body="Bu token'ı kullanan entegrasyonlar hemen çalışmayı bırakır. Bu işlem geri alınamaz.",
          confirm_label="Token'ı iptal et") }}
 
   Kullanim (ek form alani ile -- {% call %} govdesi formun icine girer):
     {% call confirm_action(id=..., action=..., csrf_token=csrf_token, ...) %}
-      <label for="reason">Gerekçe</label>
+      <label for="reason">{{ _("Gerekçe") }}</label>
       <input type="text" id="reason" name="reason" required>
     {% endcall %}
 
@@ -48,7 +48,7 @@
     <p class="modal-body">{{ body }}</p>
     {% if caller is defined %}{{ caller() }}{% endif %}
     <div class="modal-actions">
-      <button type="button" class="btn" data-modal-close="{{ id }}">Vazgeç</button>
+      <button type="button" class="btn" data-modal-close="{{ id }}">{{ _("Vazgeç") }}</button>
       <button type="submit" class="btn {% if danger %}btn-danger{% else %}btn-primary{% endif %}">{{ confirm_label }}</button>
     </div>
   </form>
@@ -61,23 +61,23 @@
 {% macro engine_badges(f) -%}
 {% set e = f.engines or ['trivy'] %}
 {%- if 'osv-go' in e -%}
-<span class="badge badge-warning" title="Üçüncü parti runtime paketi: üst (upstream) sürüm Go modülü advisory'leriyle eşleştirildi. Kesinlik ölçülmedi.">üst sürüm eşlemesi</span>
+<span class="badge badge-warning" title="{{ _('Üçüncü parti runtime paketi: üst (upstream) sürüm Go modülü advisory\'leriyle eşleştirildi. Kesinlik ölçülmedi.') }}">{{ _("üst sürüm eşlemesi") }}</span>
 {%- elif 'trivy' in e and 'grype' in e -%}
-<span class="badge badge-success" title="İki motor da bildirdi">Trivy + Grype</span>
+<span class="badge badge-success" title="{{ _('İki motor da bildirdi') }}">{{ _("Trivy + Grype") }}</span>
 {%- elif 'grype' in e -%}
-<span class="badge badge-neutral" title="Yalnız ikinci motor bildirdi; doğruluk oranı ölçülmedi">yalnız Grype</span>
+<span class="badge badge-neutral" title="{{ _('Yalnız ikinci motor bildirdi; doğruluk oranı ölçülmedi') }}">{{ _("yalnız Grype") }}</span>
 {%- else -%}
-<span class="badge badge-neutral">yalnız Trivy</span>
+<span class="badge badge-neutral">{{ _("yalnız Trivy") }}</span>
 {%- endif -%}
-{%- if f.engine_conflict %} <span class="badge badge-warning" title="Gösterilen değer birincil motorun. İkinci motor: {{ f.engine_conflict }}">motorlar farklı</span>{% endif -%}
-{%- if f.fix_note == 'transition_package' %} <span class="badge badge-warning" title="Ubuntu coreutils geçiş paketi: asıl sürüm gnu-coreutils paketindedir. Elle doğrulayın.">geçiş paketi: yanlış alarm olabilir</span>{% endif -%}
-{%- if f.fix_note == 'range_unbounded' %} <span class="badge badge-warning" title="Advisory kaydında üst sürüm sınırı yok: düzeltilmiş sürümlerde de eşleşebilir. Elle doğrulayın.">üst sınır yok: doğrulayın</span>{% endif -%}
+{%- if f.engine_conflict %} <span class="badge badge-warning" title="{{ _('Gösterilen değer birincil motorun. İkinci motor:') }} {{ f.engine_conflict }}">{{ _("motorlar farklı") }}</span>{% endif -%}
+{%- if f.fix_note == 'transition_package' %} <span class="badge badge-warning" title="{{ _('Ubuntu coreutils geçiş paketi: asıl sürüm gnu-coreutils paketindedir. Elle doğrulayın.') }}">{{ _("geçiş paketi: yanlış alarm olabilir") }}</span>{% endif -%}
+{%- if f.fix_note == 'range_unbounded' %} <span class="badge badge-warning" title="{{ _('Advisory kaydında üst sürüm sınırı yok: düzeltilmiş sürümlerde de eşleşebilir. Elle doğrulayın.') }}">{{ _("üst sınır yok: doğrulayın") }}</span>{% endif -%}
 {%- endmacro %}
 
 {# Sidebar'da tek "Varliklar" ogesi: taranan her sey (repo, sunucu, imaj) sekme olarak. `current` = etkin sayfanin yolu. #}
 {% macro assets_nav(current) -%}
-<nav class="subnav" aria-label="Varlık türleri">
-  {% for href, label in [("/repositories", "Repolar"), ("/infra/servers", "Sunucular"), ("/infra/images", "İmajlar")] %}
+<nav class="subnav" aria-label="{{ _('Varlık türleri') }}">
+  {% for href, label in [("/repositories", _("Repolar")), ("/infra/servers", _("Sunucular")), ("/infra/images", _("İmajlar"))] %}
   <a href="{{ href }}" {% if current == href %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
@@ -85,8 +85,8 @@
 
 {# Sidebar'da tek "Bulgular" ogesi: kaynak turune gore sekmeler + kaynaklar arasi tek dosya disa aktarimi. #}
 {% macro findings_nav(current) -%}
-<nav class="subnav" aria-label="Bulgu türleri">
-  {% for href, label in [("/findings", "SCA (repo)"), ("/secrets", "Secret"), ("/infra/host-findings", "Sunucu"), ("/infra/findings", "İmaj")] %}
+<nav class="subnav" aria-label="{{ _('Bulgu türleri') }}">
+  {% for href, label in [("/findings", _("SCA (repo)")), ("/secrets", _("Secret")), ("/infra/host-findings", _("Sunucu")), ("/infra/findings", _("İmaj"))] %}
   <a href="{{ href }}" {% if current == href %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
@@ -97,15 +97,15 @@
    link yerine tek, etiketli bir menu (daha az gorsel gurultu). #}
 {% macro export_menu(csv_href, json_href, all_sources=true) -%}
 <details class="popover export-menu">
-  <summary class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Dışa aktar</summary>
+  <summary class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>{{ _("Dışa aktar") }}</summary>
   <div class="popover-panel menu-panel">
-    <p class="menu-heading">Bu liste</p>
-    <a class="menu-option" href="{{ csv_href }}">CSV olarak indir</a>
-    <a class="menu-option" href="{{ json_href }}">JSON olarak indir</a>
+    <p class="menu-heading">{{ _("Bu liste") }}</p>
+    <a class="menu-option" href="{{ csv_href }}">{{ _("CSV olarak indir") }}</a>
+    <a class="menu-option" href="{{ json_href }}">{{ _("JSON olarak indir") }}</a>
     {% if all_sources %}
-    <p class="menu-heading">Tüm kaynaklar (repo, imaj, sunucu)</p>
-    <a class="menu-option" href="/infra/all-findings/export.csv">CSV olarak indir</a>
-    <a class="menu-option" href="/infra/all-findings/export.json">JSON olarak indir</a>
+    <p class="menu-heading">{{ _("Tüm kaynaklar (repo, imaj, sunucu)") }}</p>
+    <a class="menu-option" href="/infra/all-findings/export.csv">{{ _("CSV olarak indir") }}</a>
+    <a class="menu-option" href="/infra/all-findings/export.json">{{ _("JSON olarak indir") }}</a>
     {% endif %}
   </div>
 </details>
@@ -114,63 +114,166 @@
 {# A4: bulgu durumunu elle degistirme (yalniz admin). RESOLVED secenek degildir. #}
 {% macro status_form(action, statuses, current, csrf_token) -%}
 <div class="card" id="status-change">
-  <h3>Durumu değiştir</h3>
+  <h3>{{ _("Durumu değiştir") }}</h3>
   <form method="post" action="{{ action }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="new_status">Yeni durum</label>
+    <label for="new_status">{{ _("Yeni durum") }}</label>
     <select name="new_status" id="new_status">
       {% for s in statuses %}<option value="{{ s }}" {% if s == current %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
     </select>
-    <label for="reason">Gerekçe (denetim kaydına yazılır; "Yanlış alarm", "Etkilenmiyor" ve "Risk kabul edildi" için zorunlu)</label>
-    <input type="text" id="reason" name="reason" maxlength="500" placeholder="örn. bileşen kullanılmıyor, vendor değerlendirmesi">
-    <p><button class="btn btn-primary" type="submit">Kaydet</button></p>
+    <label for="reason">{{ _("Gerekçe (denetim kaydına yazılır; \"Yanlış alarm\", \"Etkilenmiyor\" ve \"Risk kabul edildi\" için zorunlu)") }}</label>
+    <input type="text" id="reason" name="reason" maxlength="500" placeholder="{{ _('örn. bileşen kullanılmıyor, vendor değerlendirmesi') }}">
+    <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
   </form>
-  <p class="hint">"Çözüldü" (RESOLVED) panelden ayarlanamaz: yalnız eşleştirme motorları, taze veritabanıyla kapatır.</p>
+  <p class="hint">{{ _("\"Çözüldü\" (RESOLVED) panelden ayarlanamaz: yalnız eşleştirme motorları, taze veritabanıyla kapatır.") }}</p>
 </div>
 {%- endmacro %}
 
 
-{# Uzun sonuc listeleri icin sayfalama + "X-Y / toplam Z" ozeti (bkz.
-   scanner-design-system: "devasa, sayfalanmamis liste" bulgusu -- bulgu
-   sayfalari 500-1000 satiri TEK sayfada, sayfalamasiz gosteriyordu).
-   `extra_qs`: mevcut filtre/arama parametreleri, "status=OPEN&q=jq" gibi
-   (page HARIC, page kendisi eklenir) -- boylece sayfa degisince digerleri
-   kaybolmaz. #}
+{# Uzun sonuc listeleri icin sayfalama + "X-Y / toplam Z" ozeti. Linkler `url_with`
+   (app/deps.py) ile kurulur: mevcut filtre/siralama parametreleri korunur, yalniz `page`
+   degisir. `path`/`extra_qs` geriye uyum icin duruyor, kullanilmiyor. #}
 {% macro result_pagination(path, page, page_size, total, extra_qs="") -%}
 {% if total %}
 {% set start = (page - 1) * page_size + 1 %}
 {% set end = [page * page_size, total] | min %}
 {% set total_pages = ((total - 1) // page_size) + 1 %}
-{% set qs = (extra_qs ~ "&") if extra_qs else "" %}
-<nav class="pagination-nav" aria-label="Sayfalama">
+<nav class="pagination-nav" aria-label="{{ _('Sayfalama') }}">
   <p class="hint pagination">
-    <strong>{{ total | num }}</strong> sonuçtan {{ start | num }}-{{ end | num }} arası gösteriliyor{% if total_pages > 1 %} (sayfa {{ page }} / {{ total_pages }}){% endif %}.
+    <strong>{{ total | num }}</strong> {{ _("sonuçtan") }} {{ start | num }}-{{ end | num }} {{ _("arası gösteriliyor") }}{% if total_pages > 1 %} {{ _("(sayfa") }} {{ page }} / {{ total_pages }}){% endif %}.
   </p>
   {% if total_pages > 1 %}
   <div class="page-btns">
-    <a class="page-btn {% if page <= 1 %}is-disabled{% endif %}" {% if page > 1 %}href="{{ path }}?{{ qs }}page=1"{% endif %} aria-label="İlk sayfa">&laquo;</a>
-    <a class="page-btn {% if page <= 1 %}is-disabled{% endif %}" {% if page > 1 %}href="{{ path }}?{{ qs }}page={{ page - 1 }}"{% endif %} aria-label="Önceki sayfa">&lsaquo;</a>
+    <a class="page-btn {% if page <= 1 %}is-disabled{% endif %}" {% if page > 1 %}href="{{ url_with(page=1) }}"{% endif %} aria-label="{{ _('İlk sayfa') }}">&laquo;</a>
+    <a class="page-btn {% if page <= 1 %}is-disabled{% endif %}" {% if page > 1 %}href="{{ url_with(page=page - 1) }}"{% endif %} aria-label="{{ _('Önceki sayfa') }}">&lsaquo;</a>
     {% for p in range([page - 2, 1] | max, ([page + 2, total_pages] | min) + 1) %}
     {% if p == page %}<span class="page-btn active" aria-current="page">{{ p }}</span>
-    {% else %}<a class="page-btn" href="{{ path }}?{{ qs }}page={{ p }}">{{ p }}</a>{% endif %}
+    {% else %}<a class="page-btn" href="{{ url_with(page=p) }}">{{ p }}</a>{% endif %}
     {% endfor %}
-    <a class="page-btn {% if page >= total_pages %}is-disabled{% endif %}" {% if page < total_pages %}href="{{ path }}?{{ qs }}page={{ page + 1 }}"{% endif %} aria-label="Sonraki sayfa">&rsaquo;</a>
-    <a class="page-btn {% if page >= total_pages %}is-disabled{% endif %}" {% if page < total_pages %}href="{{ path }}?{{ qs }}page={{ total_pages }}"{% endif %} aria-label="Son sayfa">&raquo;</a>
+    <a class="page-btn {% if page >= total_pages %}is-disabled{% endif %}" {% if page < total_pages %}href="{{ url_with(page=page + 1) }}"{% endif %} aria-label="{{ _('Sonraki sayfa') }}">&rsaquo;</a>
+    <a class="page-btn {% if page >= total_pages %}is-disabled{% endif %}" {% if page < total_pages %}href="{{ url_with(page=total_pages) }}"{% endif %} aria-label="{{ _('Son sayfa') }}">&raquo;</a>
   </div>
   {% endif %}
 </nav>
 {% endif %}
 {%- endmacro %}
 
-{# Siralanabilir tablo basligi: tiklaninca ?sort=<field>&dir=asc|desc uretir, aktif
-   sutunda yon okunu gosterir. `default_dir`: bu sutuna ILK tiklandiginda hangi yonden
-   baslansin (metin alanlari icin "asc" dogal, CVSS/skor gibi sayisal alanlar icin
-   "desc" -- en yuksek once -- dogal). #}
-{% macro sort_th(label, field, path, current_sort, current_dir, extra_qs="", default_dir="asc") -%}
+{# Siralanabilir tablo basligi: tiklaninca ?sort=<field>&dir=asc|desc uretir (diger filtreler
+   korunur), aktif sutunda yon okunu gosterir. `default_dir`: ILK tiklamada yon (metin "asc",
+   CVSS gibi sayisal "desc"). `path`/`extra_qs` geriye uyum icin duruyor, kullanilmiyor. #}
+{% macro sort_link(label, field, current_sort, current_dir, default_dir="asc") -%}
 {% set active = current_sort == field %}
 {% set next_dir = ("asc" if current_dir == "desc" else "desc") if active else default_dir %}
-{% set qs = (extra_qs ~ "&") if extra_qs else "" %}
-<th><a class="sortable-th" href="{{ path }}?{{ qs }}sort={{ field }}&dir={{ next_dir }}">{{ label }}{% if active %}<span class="sort-ind">{{ "▲" if current_dir == "asc" else "▼" }}</span>{% endif %}</a></th>
+<a class="sortable-th" href="{{ url_with(sort=field, dir=next_dir) }}">{{ label }}{% if active %}<span class="sort-ind">{{ "▲" if current_dir == "asc" else "▼" }}</span>{% endif %}</a>
+{%- endmacro %}
+
+{% macro sort_th(label, field, path, current_sort, current_dir, extra_qs="", default_dir="asc") -%}
+<th>{{ sort_link(label, field, current_sort, current_dir, default_dir) }}</th>
+{%- endmacro %}
+
+{# ---- Bulgu listesi filtreleri (bkz. app/list_filters.py) ----
+   Ayni URL parametrelerini uc yoldan degistirir: gorunum sekmeleri, basliktaki filtre
+   menusu (huni) ve hucredeki rozete tiklama. Hepsi `url_with` ile mevcut sorguyu korur. #}
+
+{# Gorunum sekmeleri: Aksiyon alinabilir (varsayilan) / Yuksek risk / Tumu, sayilariyla. #}
+{% macro view_tabs(filters) -%}
+<nav class="view-tabs" aria-label="{{ _('Görünüm') }}">
+  {% for key in ("actionable", "risk", "all") %}
+  <a class="view-tab{% if filters.view == key %} active{% endif %}" href="{{ url_with(view=key) }}" title="{{ tr(VIEW_HINTS[key]) }}"{% if filters.view == key %} aria-current="true"{% endif %}>
+    {% if key == "actionable" %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>{% endif %}
+    {{ tr(VIEW_LABELS[key]) }}<span class="count">{{ filters.counts.get(key, 0) | num }}</span>
+  </a>
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{# Gorunum aciklamasi + aktif filtre cipleri (tiklayinca o filtre kalkar). #}
+{% macro active_filters(filters) -%}
+<div class="filter-summary">
+  <p class="hint">{{ tr(VIEW_HINTS[filters.view]) }} {{ _("Bir rozete ya da sütun başlığındaki") }} <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="{{ _('filtre simgesi') }}"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/></svg> {{ _("simgesine tıklayarak listeyi daraltabilirsiniz.") }}</p>
+  {% set hidden = filters.counts.get("all", 0) - filters.counts.get(filters.view, 0) %}
+  {% if filters.view != "all" and hidden > 0 %}
+  <p class="hint" id="hidden-findings-note"><strong>{{ hidden | num }}</strong> {{ _("bulgu bu görünümde gizli; silinmedi, saklanıyor.") }} <a href="{{ url_with(view='all') }}">{{ _("Tümünü göster") }}</a></p>
+  {% endif %}
+  {% if filters.chips %}
+  <div class="chips" aria-label="{{ _('Aktif filtreler') }}">
+    {% for chip in filters.chips %}
+    <a class="chip" href="{{ url_with(**{chip.param: none}) }}" title="{{ _('Bu filtreyi kaldır') }}">{{ tr(chip.name) }}: <strong>{{ tr(chip.value) if chip.translate else chip.value }}</strong><span aria-hidden="true">&times;</span></a>
+    {% endfor %}
+    <a class="chip chip-clear" href="{{ url_with(sev=none, fix=none, kev=none, q=none) }}">{{ _("Filtreleri temizle") }}</a>
+  </div>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{# Filtrelenebilir sutun basligi: baslik metni (varsa) siralar, huni dugmesi deger menusunu
+   acar. Menu `details.row-menu` oldugu icin app/static/menus.js ile position:fixed konumlanir
+   (.table-wrap'in overflow'u kirpmasin). `options`: [(deger, etiket)]. #}
+{% macro filter_th(label, param, options, current, sort_field=none, current_sort="", current_dir="desc", default_dir="asc") -%}
+<th class="th-filter{% if current %} is-filtered{% endif %}">
+  <div class="th-inner">
+    {% if sort_field %}{{ sort_link(label, sort_field, current_sort, current_dir, default_dir) }}{% else %}<span>{{ label }}</span>{% endif %}
+    <details class="popover row-menu col-filter">
+      <summary class="col-filter-btn" title="{{ _('%(label)s: filtrele', label=label) }}" aria-label="{{ _('%(label)s sütununu filtrele', label=label) }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/></svg></summary>
+      <div class="popover-panel menu-panel">
+        <p class="menu-heading">{{ label }}</p>
+        <a class="menu-option{% if not current %} is-selected{% endif %}" href="{{ url_with(**{param: none}) }}">{{ _("Tümü") }}</a>
+        {% for value, text in options %}
+        <a class="menu-option{% if current == value %} is-selected{% endif %}" href="{{ url_with(**{param: value, 'view': none}) }}">{{ tr(text) }}</a>
+        {% endfor %}
+      </div>
+    </details>
+  </div>
+</th>
+{%- endmacro %}
+
+{# Hucre rozetleri: rozete tiklamak o degere gore filtreler (satirin geri kalani detaya gider;
+   app/static/rows.js hucre icindeki <a> tiklamalarini satir navigasyonundan haric tutar). #}
+{% macro cvss_cell(score) -%}
+{% set bucket = score | sev_bucket %}
+{% if bucket %}<a class="filter-link" href="{{ url_with(sev=bucket, view=none) }}">{{ score | severity_badge }}</a>{% else %}{{ score | severity_badge }}{% endif %}
+{%- endmacro %}
+
+{% macro fix_cell(f) -%}
+{% if f.fix_status %}<a class="filter-link" href="{{ url_with(fix=f.fix_status, view=none) }}">{{ f.fix_status | fix_status_label(f.fix_version) }}</a>{% else %}{{ f.fix_status | fix_status_label(f.fix_version) }}{% endif %}
+{%- endmacro %}
+
+{% macro kev_cell(f) -%}
+{% if f.kev %}<a class="filter-link" href="{{ url_with(kev=1, view=none) }}">{{ kev_badge() }}</a>{% endif %}
+{%- endmacro %}
+
+{% macro status_cell(status) -%}
+<a class="filter-link" href="{{ url_with(status=status) }}">{{ status | status_badge }}</a>
+{%- endmacro %}
+
+{# Bulgu listelerinin filtre cubugu: durum (varsa), arama, onem, yama. Gorunum ve siralama
+   gizli alan olarak korunur. `statuses`: None ise durum secimi yok (detay sayfalari). #}
+{% macro finding_filter_bar(filters, action, statuses=none, status_filter="", sort="", dir="desc", status_default=_("Açık/Aktif (varsayılan)")) -%}
+<form method="get" action="{{ action }}" class="filter-bar">
+  {% if statuses is not none %}
+  <label for="status">{{ _("Durum") }}</label>
+  <select name="status" id="status" class="auto-submit">
+    <option value="" {% if not status_filter %}selected{% endif %}>{{ status_default }}</option>
+    {% for s in statuses %}<option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <label for="q">{{ _("Paket adı veya CVE") }}</label>
+  <input type="text" name="q" id="q" value="{{ filters.q }}" placeholder="{{ _('ör. openssl, CVE-2026-...') }}">
+  <button class="btn" type="submit">{{ _("Ara") }}</button>
+  <label for="sev">{{ _("Önem") }}</label>
+  <select name="sev" id="sev" class="auto-submit">
+    <option value="" {% if not filters.sev %}selected{% endif %}>{{ _("Tümü") }}</option>
+    {% for value, text in filters.sev_options %}<option value="{{ value }}" {% if filters.sev == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
+  </select>
+  <label for="fix">{{ _("Yama") }}</label>
+  <select name="fix" id="fix" class="auto-submit">
+    <option value="" {% if not filters.fix %}selected{% endif %}>{{ _("Tümü") }}</option>
+    {% for value, text in filters.fix_options %}<option value="{{ value }}" {% if filters.fix == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
+  </select>
+  {% if filters.kev %}<input type="hidden" name="kev" value="1">{% endif %}
+  {% if filters.view_explicit %}<input type="hidden" name="view" value="{{ filters.view }}">{% endif %}
+  {% if sort %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">{% endif %}
+</form>
 {%- endmacro %}
 
 {# Sistem sagligi ve Kapsam sayfalari ayni soruyu (veriye guvenebilir miyim?)
@@ -179,9 +282,9 @@
    birkac menu). Artik tek giris noktasi (sidebar'da sadece "Sistem sagligi"),
    sekmeler halinde; eski Altyapi "Genel bakis" (imaj/sunucu tarama sagligi) da burada. #}
 {% macro health_nav(active) -%}
-<nav class="subnav" aria-label="Sistem sağlığı sayfaları">
-  <a href="/health" {% if active == "/health" %}class="active" aria-current="page"{% endif %}>Sistem sağlığı</a>
-  <a href="/coverage" {% if active == "/coverage" %}class="active" aria-current="page"{% endif %}>Kapsam (taranamayanlar)</a>
-  <a href="/infra" {% if active == "/infra" %}class="active" aria-current="page"{% endif %}>Altyapı taraması</a>
+<nav class="subnav" aria-label="{{ _('Sistem sağlığı sayfaları') }}">
+  <a href="/health" {% if active == "/health" %}class="active" aria-current="page"{% endif %}>{{ _("Sistem sağlığı") }}</a>
+  <a href="/coverage" {% if active == "/coverage" %}class="active" aria-current="page"{% endif %}>{{ _("Kapsam (taranamayanlar)") }}</a>
+  <a href="/infra" {% if active == "/infra" %}class="active" aria-current="page"{% endif %}>{{ _("Altyapı taraması") }}</a>
 </nav>
 {%- endmacro %}

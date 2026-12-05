@@ -9,16 +9,17 @@ import datetime as dt
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
+from app.list_filters import SCA_FIX_VALUES, apply_filters, parse_filters
+from app.list_sort import resolve_sort
 from core.finding_actions import MANUAL_ALLOWED_STATUSES
 from core.models import Finding, FindingEvent, FindingSource, ScanRun, User
-from core.view_policy import default_view_clause
 from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.sla import compute_due_date, days_remaining, is_overdue, merged_sla_days
 
@@ -37,26 +38,36 @@ def _sla_info(finding: Finding, sla_days: dict) -> dict:
 _MANUAL_ALLOWED_STATUSES = set(MANUAL_ALLOWED_STATUSES)
 
 
+FINDINGS_PAGE_SIZE = 100
+_LIST_SORT_COLUMNS = {
+    "package": Finding.package_name, "cve": Finding.canonical_vulnerability_id,
+    "severity": Finding.severity_cvss_score, "status": Finding.lifecycle_status,
+}
+
+
 @router.get("/findings")
 def list_findings(
-    request: Request, status: str = "", show: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
+    request: Request, status: str = "", view: str = "", show: str = "", q: str = "", page: int = 1,
+    sev: str = "", fix: str = "", kev: str = "", sort: str = "", dir: str = "desc",
+    db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
+    page = max(page, 1)
     query = select(Finding)
     if status:
         query = query.where(Finding.lifecycle_status == status)
     else:
         # Varsayilan gorunum: sadece acik/aktif olanlar.
         query = query.where(Finding.lifecycle_status.in_(["OPEN", "IN_PROGRESS", "REOPENED"]))
-    # R6: varsayilan gorunum CVSS>=7 / KEV / skorsuz; gizlenenin SAYISI gosterilir, tek tikla acilir.
-    show_all = show == "all"
-    hidden_count = 0
-    if not show_all:
-        hidden_count = db.execute(
-            select(func.count()).select_from(query.where(~default_view_clause()).subquery())
-        ).scalar_one()
-        query = query.where(default_view_clause())
-    query = query.order_by(Finding.kev.desc(), Finding.severity_cvss_score.desc().nullslast(), Finding.first_seen_at.desc())
-    findings = db.execute(query.limit(500)).scalars().all()
+    # Gorunum (varsayilan: aksiyon alinabilir) + sutun filtreleri: bkz. app/list_filters.py.
+    filters = parse_filters(view, show, sev, fix, kev, q, SCA_FIX_VALUES)
+    query = apply_filters(db, query, Finding, filters)
+    total = filters.counts[filters.view]
+    sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)
+    order_by = (order_expr, Finding.id) if order_expr is not None else (
+        Finding.kev.desc(), Finding.severity_cvss_score.desc().nullslast(), Finding.first_seen_at.desc())
+    findings = db.execute(
+        query.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
+    ).scalars().all()
     repo_names = get_repo_names(db, [f.repo_id for f in findings])
     sla_days = merged_sla_days(get_setting(db, SLA_DAYS_KEY))
     sla_by_id = {
@@ -66,7 +77,7 @@ def list_findings(
         request, "findings.html",
         {"findings": findings, "repo_names": repo_names, "status_filter": status,
          "allowed_statuses": sorted(_MANUAL_ALLOWED_STATUSES | {"RESOLVED"}), "sla_by_id": sla_by_id,
-         "show_all": show_all, "hidden_count": hidden_count},
+         "filters": filters, "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir},
         user=user,
     )
 

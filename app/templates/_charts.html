@@ -2,29 +2,28 @@
    sunucuda uretilen sayilar girer. #}
 
 {% macro stat(value, label, tone="plain", href=none, title=none) -%}
-{# tone: plain | primary | alert (deger > 0 ise kirmizi sayi + uyari ikonu, 0 ise sakin).
-   href verilirse kutunun TAMAMI tiklanir (gercek <a> etiketin icinde kalir). #}
+{# tone: plain | primary | action (aksiyon alinabilir: yesil onay ikonu) | alert (deger > {{ _("0 ise kirmizi sayi + uyari ikonu, 0 ise sakin). href verilirse kutunun TAMAMI tiklanir (gercek") }} <a> etiketin icinde kalir). #}
 {% set is_alert = tone == 'alert' and value %}
-<div class="stat {% if tone == 'primary' %}stat-primary{% elif tone == 'alert' %}{% if value %}stat-alert{% else %}stat-zero{% endif %}{% endif %}"{% if title %} title="{{ title }}"{% endif %}>
+<div class="stat {% if tone == 'primary' %}stat-primary{% elif tone == 'action' %}stat-action{% if not value %} stat-zero{% endif %}{% elif tone == 'alert' %}{% if value %}stat-alert{% else %}stat-zero{% endif %}{% endif %}"{% if title %} title="{{ title }}"{% endif %}>
   <div class="n">{{ value | num }}</div>
-  <div class="l">{% if is_alert %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endif %}{% if href %}<a href="{{ href }}">{{ label }}</a><svg class="icon icon-sm go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>{% else %}{{ label }}{% endif %}</div>
+  <div class="l">{% if tone == 'action' %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>{% endif %}{% if is_alert %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endif %}{% if href %}<a href="{{ href }}">{{ label }}</a><svg class="icon icon-sm go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>{% else %}{{ label }}{% endif %}</div>
 </div>
 {%- endmacro %}
 
 {% macro severity_bar(data) -%}
 {% if data.open %}
-<div class="sev-bar" role="img" aria-label="Açık bulguların şiddet dağılımı">
+<div class="sev-bar" role="img" aria-label="{{ _('Açık bulguların şiddet dağılımı') }}">
   {% for key in ("critical", "high", "medium", "low", "none") %}{% if data.severity[key] %}<span class="seg-{{ key }}" style="width:{{ data.severity_pct[key] }}%"></span>{% endif %}{% endfor %}
 </div>
 <div class="sev-legend">
-  <span><span class="dot" style="background:var(--sev-critical)"></span>Kritik {{ data.severity.critical | num }}</span>
-  <span><span class="dot" style="background:var(--sev-high)"></span>Yüksek {{ data.severity.high | num }}</span>
-  <span><span class="dot" style="background:var(--sev-medium)"></span>Orta {{ data.severity.medium | num }}</span>
-  <span><span class="dot" style="background:var(--sev-low)"></span>Düşük {{ data.severity.low | num }}</span>
-  {% if data.severity.none %}<span><span class="dot" style="background:var(--sev-none)"></span>Skor yok {{ data.severity.none | num }}</span>{% endif %}
+  <span><span class="dot" style="background:var(--sev-critical)"></span>{{ _("Kritik") }} {{ data.severity.critical | num }}</span>
+  <span><span class="dot" style="background:var(--sev-high)"></span>{{ _("Yüksek") }} {{ data.severity.high | num }}</span>
+  <span><span class="dot" style="background:var(--sev-medium)"></span>{{ _("Orta") }} {{ data.severity.medium | num }}</span>
+  <span><span class="dot" style="background:var(--sev-low)"></span>{{ _("Düşük") }} {{ data.severity.low | num }}</span>
+  {% if data.severity.none %}<span><span class="dot" style="background:var(--sev-none)"></span>{{ _("Skor yok") }} {{ data.severity.none | num }}</span>{% endif %}
 </div>
 {% else %}
-<p class="donut-empty">Açık bulgu yok.</p>
+<p class="donut-empty">{{ _("Açık bulgu yok.") }}</p>
 {% endif %}
 {%- endmacro %}
 
@@ -41,7 +40,7 @@
                 style="stroke: {{ seg.color }}"
                 stroke-dasharray="{{ seg.dash_array }}" stroke-dashoffset="{{ seg.dash_offset }}"
                 transform="rotate(-90 50 50)"
-                data-label="{{ seg.label }}" data-value="{{ seg.value }}" data-pct="{{ seg.pct }}"></circle>
+                data-label="{{ tr(seg.label) }}" data-value="{{ seg.value }}" data-pct="{{ seg.pct }}"></circle>
         {% endfor %}
         {# Halkanin ic/dis kenar cizgileri: acik renkli (ör. sari) bir dilim
            acik zemine komsu oldugunda sinirin kaybolmasini onler. #}
@@ -56,8 +55,8 @@
     <div class="donut-legend">
       {% for seg in chart.rows %}
       <div class="row">
-        <span class="label" title="{{ seg.label }}"><span class="dot" style="background:{{ seg.color }}"></span>{{ seg.label }}</span>
-        <span class="value">{{ seg.value | num }} <span class="muted">(%{{ seg.pct }})</span></span>
+        <span class="label" title="{{ tr(seg.label) }}"><span class="dot" style="background:{{ seg.color }}"></span>{{ tr(seg.label) }}</span>
+        <span class="value">{{ seg.value | num }} <span class="muted">({{ seg.pct | pct }})</span></span>
       </div>
       {% endfor %}
     </div>
@@ -76,7 +75,7 @@
   <div class="hbar-list">
     {% for row in rows %}
     <div class="hbar-row">
-      <span class="hbar-label" title="{{ row.label }}">{% if row.href %}<a href="{{ row.href }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</span>
+      <span class="hbar-label" title="{{ tr(row.label) }}">{% if row.href %}<a href="{{ row.href }}">{{ tr(row.label) }}</a>{% else %}{{ tr(row.label) }}{% endif %}</span>
       <div class="hbar-track"><div class="hbar-fill" style="width:{{ row.width_pct }}%"></div></div>
       <span class="hbar-count">{{ row.count | num }}</span>
     </div>
@@ -92,20 +91,20 @@
 <div class="card">
   <h3>{{ title }}</h3>
   {% if trend.has_data %}
-  <p class="trend-scale">Dikey eksen: 0 – {{ trend.peak | num }} açık bulgu</p>
+  <p class="trend-scale">{{ _("Dikey eksen: 0 –") }} {{ trend.peak | num }} {{ _("açık bulgu") }}</p>
   <div class="trend-wrap" data-days="{{ trend.days | join(',') }}">
     <svg viewBox="0 0 600 160" preserveAspectRatio="none" class="trend-chart" role="img" aria-label="{{ title }}">
       <line class="trend-base" x1="8" y1="152" x2="592" y2="152"></line>
       <line class="trend-cursor" x1="0" y1="8" x2="0" y2="152"></line>
-      {% for line in trend.lines %}{% if line.points %}<polyline points="{{ line.points }}" class="trend-line {{ line.css }}" data-label="{{ line.label }}" data-values="{{ line.series | join(',') }}"></polyline>{% endif %}{% endfor %}
+      {% for line in trend.lines %}{% if line.points %}<polyline points="{{ line.points }}" class="trend-line {{ line.css }}" data-label="{{ tr(line.label) }}" data-values="{{ line.series | join(',') }}"></polyline>{% endif %}{% endfor %}
     </svg>
     <p class="trend-readout" aria-live="polite"></p>
   </div>
   <div class="trend-axis"><span>{{ trend.start_label }}</span><span>{{ trend.mid_label }}</span><span>{{ trend.end_label }}</span></div>
   <div class="trend-legend">
-    {% for line in trend.lines %}<span><span class="dot" style="background:{{ line.color }}"></span>{{ line.label }} ({{ line.latest | num }} şu an açık)</span>{% endfor %}
+    {% for line in trend.lines %}<span><span class="dot" style="background:{{ line.color }}"></span>{{ tr(line.label) }} ({{ line.latest | num }} {{ _("şu an açık)") }}</span>{% endfor %}
   </div>
-  <p class="hint">Elle "false positive / kabul edilen risk" kapatılanlar seriye dahil edilmez.</p>
+  <p class="hint">{{ _("Elle \"false positive / kabul edilen risk\" kapatılanlar seriye dahil edilmez.") }}</p>
   {% else %}
   <p class="donut-empty">{{ empty_text }}</p>
   {% endif %}
@@ -114,14 +113,14 @@
 
 {% macro sla_card(rows) %}
 <div class="card">
-  <h3>SLA performansı (önem derecesine göre)</h3>
+  <h3>{{ _("SLA performansı (önem derecesine göre)") }}</h3>
   {% if rows %}
   <div class="hbar-list">
     {% for row in rows %}
     <div>
       <div class="sla-row-header">
-        <span>{{ row.label }}</span>
-        <span class="muted">{{ row.on_time | num }} zamanında, {{ row.overdue | num }} gecikmiş</span>
+        <span>{{ tr(row.label) }}</span>
+        <span class="muted">{{ row.on_time | num }} {{ _("zamanında,") }} {{ row.overdue | num }} {{ _("gecikmiş") }}</span>
       </div>
       <div class="sev-bar">
         <span class="seg-ontime" style="width:{{ row.on_time_pct }}%"></span>
@@ -131,14 +130,14 @@
     {% endfor %}
   </div>
   {% else %}
-  <p class="donut-empty">Açık bulgu yok.</p>
+  <p class="donut-empty">{{ _("Açık bulgu yok.") }}</p>
   {% endif %}
 </div>
 {% endmacro %}
 
 {% macro analytics_nav(active) %}
-<nav class="subnav" aria-label="Analiz kategorileri">
-  {% for path, label in (("/analytics/repos", "Repolar"), ("/analytics/images", "Docker imajları"), ("/analytics/servers", "Sunucular")) %}
+<nav class="subnav" aria-label="{{ _('Analiz kategorileri') }}">
+  {% for path, label in (("/analytics/repos", _("Repolar")), ("/analytics/images", _("Docker imajları")), ("/analytics/servers", _("Sunucular"))) %}
   <a href="{{ path }}" {% if path == active %}class="active"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>

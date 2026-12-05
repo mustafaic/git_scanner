@@ -17,6 +17,7 @@ from starlette.requests import Request
 
 from sqlalchemy import select
 
+from app.i18n import N_, gettext as _
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin
@@ -237,8 +238,8 @@ def update_notifications(
         if rejected:
             return render_page(
                 request, "settings.html",
-                {**_settings_context(db), "error": "İzinli alan adı dışında ya da geçersiz alıcı: "
-                 f"{', '.join(rejected[:5])}. İzinli: {', '.join(domains)}"},
+                {**_settings_context(db), "error": _("İzinli alan adı dışında ya da geçersiz alıcı: {rejected}. İzinli: {allowed}").format(
+                    rejected=", ".join(rejected[:5]), allowed=", ".join(domains))},
                 user=user, status_code=400,
             )
     value = {"email_enabled": email_enabled, "recipients": recipient_list}
@@ -271,7 +272,7 @@ def update_viewer_trigger(
     record_audit(db, user, "settings_viewer_trigger_updated", "settings", VIEWER_TRIGGER_KEY, value)
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "viewer_trigger": value, "flash_ok": "Viewer tetikleme ayarı kaydedildi."},
+        {**_settings_context(db), "viewer_trigger": value, "flash_ok": _("Viewer tetikleme ayarı kaydedildi.")},
         user=user,
     )
 
@@ -319,7 +320,7 @@ def update_teams(
     )
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "flash_ok": "Teams ayarları kaydedildi."},
+        {**_settings_context(db), "flash_ok": _("Teams ayarları kaydedildi.")},
         user=user,
     )
 
@@ -341,20 +342,20 @@ def test_teams(
         )
     try:
         send_teams_message(
-            webhook_url, "Scanner Panel bağlantı testi",
-            "Bu mesajı görüyorsanız Teams entegrasyonu doğru çalışıyor.",
+            webhook_url, _("Scanner Panel bağlantı testi"),
+            _("Bu mesajı görüyorsanız Teams entegrasyonu doğru çalışıyor."),
         )
     except httpx.HTTPError:
         LOG.exception("Teams test mesaji gonderilemedi")
         return render_page(
             request, "settings.html",
-            {**_settings_context(db), "error": "Teams'e test mesajı gönderilemedi (sunucu loglarına bakın)."},
+            {**_settings_context(db), "error": _("Teams'e test mesajı gönderilemedi (sunucu loglarına bakın).")},
             user=user, status_code=502,
         )
     record_audit(db, user, "settings_teams_test_sent", "settings", TEAMS_KEY, {})
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "flash_ok": "Test mesajı Teams'e gönderildi."},
+        {**_settings_context(db), "flash_ok": _("Test mesajı Teams'e gönderildi.")},
         user=user,
     )
 
@@ -379,13 +380,13 @@ def update_host_schedule(
         if value_hours is None or not (1 <= value_hours <= 336):
             return render_page(
                 request, "settings.html",
-                {**_settings_context(db), "error": "Toplama sıklığı 1-336 saat arasında olmalı (boş = varsayılanı kullan)."},
+                {**_settings_context(db), "error": _("Toplama sıklığı 1-336 saat arasında olmalı (boş = varsayılanı kullan).")},
                 user=user, status_code=400,
             )
     if default_window and parse_window(default_window) is None:
         return render_page(
             request, "settings.html",
-            {**_settings_context(db), "error": "Varsayılan bakım penceresi 'SS:DD-SS:DD' (UTC) biçiminde olmalı, örn. 22:00-04:00."},
+            {**_settings_context(db), "error": _("Varsayılan bakım penceresi 'SS:DD-SS:DD' (UTC) biçiminde olmalı, örn. 22:00-04:00.")},
             user=user, status_code=400,
         )
     value = {"min_interval_hours": value_hours, "default_window": default_window}
@@ -393,7 +394,7 @@ def update_host_schedule(
     record_audit(db, user, "settings_host_schedule_updated", "settings", HOST_SCHEDULE_KEY, value)
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "flash_ok": "Tarama zamanlaması kaydedildi."},
+        {**_settings_context(db), "flash_ok": _("Tarama zamanlaması kaydedildi.")},
         user=user,
     )
 
@@ -416,14 +417,14 @@ def update_netbox(
         if parts.scheme not in ("http", "https") or not parts.hostname:
             return render_page(
                 request, "settings.html",
-                {**_settings_context(db), "error": "NetBox adresi geçerli bir URL olmalı (http(s)://...)."},
+                {**_settings_context(db), "error": _("NetBox adresi geçerli bir URL olmalı (http(s)://...).")},
                 user=user, status_code=400,
             )
     if api_key:
         if _settings.netbox_encryption_key_path is None:
             return render_page(
                 request, "settings.html",
-                {**_settings_context(db), "error": "Sunucuda NETBOX_ENCRYPTION_KEY_PATH yapılandırılmamış -- RUNBOOK.md'ye bakın."},
+                {**_settings_context(db), "error": _("Sunucuda NETBOX_ENCRYPTION_KEY_PATH yapılandırılmamış -- RUNBOOK.md'ye bakın.")},
                 user=user, status_code=400,
             )
         api_key_encrypted = _encrypt_netbox_key(api_key)
@@ -432,7 +433,7 @@ def update_netbox(
     record_audit(db, user, "settings_netbox_updated", "settings", NETBOX_KEY, {"base_url": base_url, "configured": bool(api_key_encrypted)})
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "flash_ok": "NetBox ayarları kaydedildi."},
+        {**_settings_context(db), "flash_ok": _("NetBox ayarları kaydedildi.")},
         user=user,
     )
 
@@ -446,22 +447,22 @@ def test_netbox(
     if not netbox.get("base_url") or not api_key:
         return render_page(
             request, "settings.html",
-            {**_settings_context(db), "error": "Önce NetBox adresini ve API key'ini kaydedin."},
+            {**_settings_context(db), "error": _("Önce NetBox adresini ve API key'ini kaydedin.")},
             user=user, status_code=400,
         )
     try:
         check_connection(netbox["base_url"], api_key)
     except NetboxError:
-        LOG.exception("NetBox bağlantı testi başarısız")
+        LOG.exception(_("NetBox bağlantı testi başarısız"))
         return render_page(
             request, "settings.html",
-            {**_settings_context(db), "error": "NetBox'a bağlanılamadı (sunucu loglarına bakın)."},
+            {**_settings_context(db), "error": _("NetBox'a bağlanılamadı (sunucu loglarına bakın).")},
             user=user, status_code=502,
         )
     record_audit(db, user, "settings_netbox_test_ok", "settings", NETBOX_KEY, {})
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "flash_ok": "NetBox bağlantısı doğrulandı."},
+        {**_settings_context(db), "flash_ok": _("NetBox bağlantısı doğrulandı.")},
         user=user,
     )
 
@@ -481,7 +482,7 @@ def update_github(
         if parts.scheme not in ("http", "https") or not parts.hostname:
             return render_page(
                 request, "settings.html",
-                {**_settings_context(db), "error": "GitHub API adresi geçerli bir URL olmalı (https://host/api/v3 gibi)."},
+                {**_settings_context(db), "error": _("GitHub API adresi geçerli bir URL olmalı (https://host/api/v3 gibi).")},
                 user=user, status_code=400,
             )
     value = {"api_base_url": api_base_url}
@@ -517,14 +518,14 @@ def update_scan_schedule(
     if not image_ok:
         return render_page(
             request, "settings.html",
-            {**_settings_context(db), "error": "İmaj tarama periyodu 1-336 saat arasında olmalı (boş = varsayılanı kullan)."},
+            {**_settings_context(db), "error": _("İmaj tarama periyodu 1-336 saat arasında olmalı (boş = varsayılanı kullan).")},
             user=user, status_code=400,
         )
     advisory_hours, advisory_ok = _parse_optional_hours(advisory_db_sync_interval_hours)
     if not advisory_ok:
         return render_page(
             request, "settings.html",
-            {**_settings_context(db), "error": "CVE veritabanı senkron periyodu 1-336 saat arasında olmalı (boş = varsayılanı kullan)."},
+            {**_settings_context(db), "error": _("CVE veritabanı senkron periyodu 1-336 saat arasında olmalı (boş = varsayılanı kullan).")},
             user=user, status_code=400,
         )
     value = {"image_cycle_interval_hours": image_hours, "advisory_db_sync_interval_hours": advisory_hours}
@@ -532,7 +533,7 @@ def update_scan_schedule(
     record_audit(db, user, "settings_scan_schedule_updated", "settings", SCAN_SCHEDULE_KEY, value)
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "flash_ok": "Tarama periyotları kaydedildi."},
+        {**_settings_context(db), "flash_ok": _("Tarama periyotları kaydedildi.")},
         user=user,
     )
 
@@ -546,7 +547,7 @@ def update_digest_schedule(
     if not hours_ok:
         return render_page(
             request, "settings.html",
-            {**_settings_context(db), "error": "Özet periyodu 1-168 saat arasında olmalı (boş = varsayılanı kullan)."},
+            {**_settings_context(db), "error": _("Özet periyodu 1-168 saat arasında olmalı (boş = varsayılanı kullan).")},
             user=user, status_code=400,
         )
     send_hour_utc = send_hour_utc.strip()
@@ -559,7 +560,7 @@ def update_digest_schedule(
         if not (0 <= hour_value <= 23):
             return render_page(
                 request, "settings.html",
-                {**_settings_context(db), "error": "Gönderim saati 0-23 arasında olmalı (UTC, boş = eşik dolar dolmaz gönder)."},
+                {**_settings_context(db), "error": _("Gönderim saati 0-23 arasında olmalı (UTC, boş = eşik dolar dolmaz gönder).")},
                 user=user, status_code=400,
             )
     value = {"interval_hours": hours, "send_hour_utc": hour_value}
@@ -567,12 +568,12 @@ def update_digest_schedule(
     record_audit(db, user, "settings_digest_schedule_updated", "settings", DIGEST_SCHEDULE_KEY, value)
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "flash_ok": "Günlük özet zamanlaması kaydedildi."},
+        {**_settings_context(db), "flash_ok": _("Günlük özet zamanlaması kaydedildi.")},
         user=user,
     )
     record_audit(db, user, "settings_netbox_test", "settings", NETBOX_KEY, {})
     return render_page(
         request, "settings.html",
-        {**_settings_context(db), "flash_ok": "NetBox bağlantısı başarılı."},
+        {**_settings_context(db), "flash_ok": _("NetBox bağlantısı başarılı.")},
         user=user,
     )

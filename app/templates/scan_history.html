@@ -1,35 +1,35 @@
 {% extends "base.html" %}
 {% from "_macros.html" import result_pagination %}
-{% block title %}Tarama geçmişi{% endblock %}
+{% block title %}{{ _("Tarama geçmişi") }}{% endblock %}
 {% block content %}
-<div class="page-header"><h2>Tarama geçmişi</h2></div>
-<p class="hint">Hangi tarihte/saatte hangi kategori tarandı ve ne değişti. Her satıra tıklayınca o taramanın ayrıntıları görünür.</p>
-<nav class="subnav" aria-label="Tarama kategorileri">
-  <a href="/scan-history" {% if not category %}class="active" aria-current="page"{% endif %}>Tümü</a>
+<div class="page-header"><h2>{{ _("Tarama geçmişi") }}</h2></div>
+<p class="hint">{{ _("Hangi tarihte/saatte hangi kategori tarandı ve ne değişti. Her satıra tıklayınca o taramanın ayrıntıları görünür.") }}</p>
+<nav class="subnav" aria-label="{{ _('Tarama kategorileri') }}">
+  <a href="/scan-history" {% if not category %}class="active" aria-current="page"{% endif %}>{{ _("Tümü") }}</a>
   {% for key, label in categories.items() %}
-  <a href="/scan-history?category={{ key }}" {% if category == key %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
+  <a href="/scan-history?category={{ key }}" {% if category == key %}class="active" aria-current="page"{% endif %}>{{ tr(label) }}</a>
   {% endfor %}
 </nav>
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>Zaman</th><th>Kategori</th><th>Hedef</th><th>Durum</th><th>Değişim</th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Kategori") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Değişim") }}</th></tr></thead>
   <tbody>
     {% for row in rows %}
     {% set r = row.run %}
     <tr class="row-link" data-href="/scan-history/{{ r.id }}">
       <td class="col-num">{{ loop.index }}</td>
       <td><a class="row-link-target" href="/scan-history/{{ r.id }}">{{ r.started_at | ts }}</a></td>
-      <td><span class="badge badge-neutral">{{ categories.get(row.category, row.category) }}</span></td>
+      <td><span class="badge badge-neutral">{{ tr(categories.get(row.category, row.category)) }}</span></td>
       <td>{{ row.target }}</td>
       <td>{{ r.status | run_status_badge }}</td>
       <td>
         {% if row.created is not none or row.resolved is not none %}
-        <span class="muted">{{ row.created | num if row.created is not none else 0 }} yeni · {{ row.resolved | num if row.resolved is not none else 0 }} kapandı{% if row.reopened %} · {{ row.reopened | num }} yeniden açıldı{% endif %}</span>
+        <span class="muted">{{ row.created | num if row.created is not none else 0 }} {{ _("yeni ·") }} {{ row.resolved | num if row.resolved is not none else 0 }} {{ _("kapandı") }}{% if row.reopened %} · {{ row.reopened | num }} {{ _("yeniden açıldı") }}{% endif %}</span>
         {% else %}<span class="muted">-</span>{% endif %}
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="6">Henüz tarama kaydı yok.</td></tr>
+    <tr><td colspan="6">{{ _("Henüz tarama kaydı yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

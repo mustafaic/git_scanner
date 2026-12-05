@@ -16,11 +16,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
+from app.i18n import N_
 from app.deps import get_db, get_repo_names, render_page, require_user
 from app.infra_queries import host_coverage, image_coverage
 from core.config import load_settings
 from core.models import DEFAULT_REF, Repository, ScanRun, ScanTrigger, User
-from core.owners import list_unowned_repo_ids
 
 router = APIRouter()
 _settings = load_settings()
@@ -30,14 +30,14 @@ STALE_TRIGGER_MINUTES = 30
 UNMATCHED_LOOKBACK_DAYS = 7
 
 BLIND_SPOT_LABELS = {
-    "vendored": "Vendored/commit'lenmiş kütüphane dizinleri (taranmaz)",
-    "minified": "Minified JS/CSS (gömülü kütüphane olabilir, taranmaz)",
-    "submodule": "Git submodule'ler (içeriği bu repoda taranmaz)",
-    "unrecognized_manifest": "Tanınmayan manifest/lockfile türleri",
-    "manifest_without_lockfile": "Lockfile'ı olmayan manifest'ler",
-    "git_url_dependency": "Git/URL/yerel bağımlılıklar (advisory eşleşmesi yapılamaz)",
-    "unpinned_requirement": "requirements.txt'te sürümü sabitlenmemiş satırlar",
-    "manifest_spec_unparsed": "package.json'da sürüm aralığı olmayan şartnameler (dist-tag/git/URL/workspace) — aralık eşleşmesi yapılamaz",
+    "vendored": N_("Vendored/commit'lenmiş kütüphane dizinleri (taranmaz)"),
+    "minified": N_("Minified JS/CSS (gömülü kütüphane olabilir, taranmaz)"),
+    "submodule": N_("Git submodule'ler (içeriği bu repoda taranmaz)"),
+    "unrecognized_manifest": N_("Tanınmayan manifest/lockfile türleri"),
+    "manifest_without_lockfile": N_("Lockfile'ı olmayan manifest'ler"),
+    "git_url_dependency": N_("Git/URL/yerel bağımlılıklar (advisory eşleşmesi yapılamaz)"),
+    "unpinned_requirement": N_("requirements.txt'te sürümü sabitlenmemiş satırlar"),
+    "manifest_spec_unparsed": N_("package.json'da sürüm aralığı olmayan şartnameler (dist-tag/git/URL/workspace) — aralık eşleşmesi yapılamaz"),
 }
 
 
@@ -84,14 +84,8 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
 
     archived_or_fork = [r for r in repos if r.archived or r.fork]
 
-    # A5 "sahipsiz" listesi (master_prompt.md 6) -- is_active repolarla sinirli,
-    # arsiv/fork repolar icin sahip beklenmez (coverage gurultusu olmasin).
-    unowned_ids = set(list_unowned_repo_ids(db))
-    unowned_active = [r for r in repos if r.is_active and not r.archived and not r.fork and r.github_repo_id in unowned_ids]
-
     repo_ids = {run.repo_id for run in (lockfile_less + partial_or_failed)} | {r.github_repo_id for r in never_scanned}
     repo_ids |= {t.repo_id for t in lagging_triggers} | {r.github_repo_id for r in archived_or_fork}
-    repo_ids |= {r.github_repo_id for r in unowned_active}
     # R5 kor nokta envanteri (son extraction'lardan): kategori -> toplam + repo bazli.
     blind_spots = {}
     for run in latest_runs:
@@ -124,7 +118,7 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
         {
             "lockfile_less": lockfile_less, "partial_or_failed": partial_or_failed,
             "stale": stale, "never_scanned": never_scanned, "lagging_triggers": lagging_triggers,
-            "archived_or_fork": archived_or_fork, "unowned_active": unowned_active, "repo_names": repo_names,
+            "archived_or_fork": archived_or_fork, "repo_names": repo_names,
             "stale_days_threshold": STALE_DAYS_THRESHOLD, "stale_trigger_minutes": STALE_TRIGGER_MINUTES,
             "blind_spots": blind_spots, "blind_spot_labels": BLIND_SPOT_LABELS, "unmatched_runs": unmatched_runs,
             "img": image_coverage(db, _settings.host_image_scan_enabled), "hcov": host_coverage(db, _settings.rhel_validated),

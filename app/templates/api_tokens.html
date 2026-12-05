@@ -1,32 +1,32 @@
 {% extends "base.html" %}
 {% from "_macros.html" import confirm_action %}
-{% block title %}API Token'larım{% endblock %}
+{% block title %}{{ _("API Token'larım") }}{% endblock %}
 {% block content %}
-<div class="page-header"><h2>API token'larım</h2></div>
-<p class="hint">Read-only API için (<code>GET /api/findings</code>, <code>GET /api/secret-findings</code>) <code>Authorization: Bearer &lt;token&gt;</code> header'ı ile kullanılır.</p>
+<div class="page-header"><h2>{{ _("API token'larım") }}</h2></div>
+<p class="hint">{{ _("Read-only API için (") }}<code>GET /api/findings</code>, <code>GET /api/secret-findings</code>) <code>Authorization: Bearer &lt;token&gt;</code> {{ _("header'ı ile kullanılır.") }}</p>
 
 {% if new_raw_token %}
 <div class="flash flash-ok">
-  Yeni token (SADECE ŞİMDİ gösteriliyor, bir daha gösterilmeyecek):<br>
+  {{ _("Yeni token (SADECE ŞİMDİ gösteriliyor, bir daha gösterilmeyecek):") }}<br>
   <code class="secret">{{ new_raw_token }}</code>
 </div>
 {% endif %}
 
 <details class="card disclosure"{% if not tokens %} open{% endif %}>
-  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Yeni token oluştur</summary>
+  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("Yeni token oluştur") }}</summary>
   <form method="post" action="/tokens">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="name">İsim</label>
-    <input type="text" id="name" name="name" placeholder="örn. CI entegrasyonu" required>
-    <label for="expires_in_days">Geçerlilik (gün, boş = süresiz)</label>
+    <label for="name">{{ _("İsim") }}</label>
+    <input type="text" id="name" name="name" placeholder="{{ _('örn. CI entegrasyonu') }}" required>
+    <label for="expires_in_days">{{ _("Geçerlilik (gün, boş = süresiz)") }}</label>
     <input type="text" id="expires_in_days" name="expires_in_days" placeholder="90">
-    <p><button class="btn btn-primary" type="submit">Oluştur</button></p>
+    <p><button class="btn btn-primary" type="submit">{{ _("Oluştur") }}</button></p>
   </form>
 </details>
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>İsim</th><th>Kapsam</th><th>Oluşturuldu</th><th>Son kullanım</th><th>Süre sonu</th><th>Durum</th><th></th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>{{ _("İsim") }}</th><th>{{ _("Yetki kapsamı") }}</th><th>{{ _("Oluşturuldu") }}</th><th>{{ _("Son kullanım") }}</th><th>{{ _("Süre sonu") }}</th><th>{{ _("Durum") }}</th><th></th></tr></thead>
   <tbody>
     {% for t in tokens %}
     <tr>
@@ -37,8 +37,8 @@
       <td>{{ t.last_used_at | ts }}</td>
       <td>{{ t.expires_at | ts }}</td>
       <td>
-        {% if t.revoked_at %}<span class="badge badge-neutral">İptal edildi</span>
-        {% else %}<span class="badge badge-success">Aktif</span>{% endif %}
+        {% if t.revoked_at %}<span class="badge badge-neutral">{{ _("İptal edildi") }}</span>
+        {% else %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% endif %}
       </td>
       <td class="cell-actions">
         {% if not t.revoked_at %}
@@ -46,15 +46,15 @@
              id="revoke-token-" ~ t.id,
              action="/tokens/" ~ t.id ~ "/revoke",
              csrf_token=csrf_token,
-             trigger_label="İptal et",
-             title="Token iptal edilsin mi?",
-             body="\"" ~ t.name ~ "\" token'ı hemen geçersiz olur ve onu kullanan entegrasyonlar çalışmayı bırakır. Bu işlem geri alınamaz -- yeni bir token oluşturmanız gerekir.",
-             confirm_label="Token'ı iptal et") }}
+             trigger_label=_("İptal et"),
+             title=_("Token iptal edilsin mi?"),
+             body=_("\"%(name)s\" token'ı hemen geçersiz olur ve onu kullanan entegrasyonlar çalışmayı bırakır. Bu işlem geri alınamaz -- yeni bir token oluşturmanız gerekir.", name=t.name),
+             confirm_label=_("Token'ı iptal et")) }}
         {% endif %}
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="8">Henüz token oluşturmadınız.</td></tr>
+    <tr><td colspan="8">{{ _("Henüz token oluşturmadınız.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

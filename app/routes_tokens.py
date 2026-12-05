@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
+from app.i18n import N_, gettext as _
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_user
@@ -48,7 +49,7 @@ def create_token(
         ).scalars().all()
         return render_page(
             request, "api_tokens.html",
-            {"tokens": tokens, "new_raw_token": None, "flash_error": "Token adı zorunlu (en çok 200 karakter)."},
+            {"tokens": tokens, "new_raw_token": None, "flash_error": _("Token adı zorunlu (en çok 200 karakter).")},
             user=user, status_code=400)
     expires_at = None
     if expires_in_days.strip():

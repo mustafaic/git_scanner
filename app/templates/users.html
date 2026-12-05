@@ -1,38 +1,38 @@
 {% extends "base.html" %}
 {% from "_macros.html" import confirm_action %}
-{% block title %}Kullanıcılar{% endblock %}
+{% block title %}{{ _("Kullanıcılar") }}{% endblock %}
 {% block content %}
-<div class="page-header"><h2>Kullanıcılar</h2></div>
-{% if error %}<div class="flash flash-error">{{ error }}</div>{% endif %}
+<div class="page-header"><h2>{{ _("Kullanıcılar") }}</h2></div>
+{% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
 
 <details class="card disclosure"{% if error %} open{% endif %}>
-  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Yeni kullanıcı oluştur</summary>
+  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("Yeni kullanıcı oluştur") }}</summary>
   <form method="post" action="/users">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="username">Kullanıcı adı</label>
+    <label for="username">{{ _("Kullanıcı adı") }}</label>
     <input type="text" id="username" name="username" required>
-    <label for="password">Parola (en az 12 karakter, 3 karakter sınıfı)</label>
+    <label for="password">{{ _("Parola (en az 12 karakter, 3 karakter sınıfı)") }}</label>
     <input type="password" id="password" name="password" required>
-    <label for="role">Rol</label>
+    <label for="role">{{ _("Rol") }}</label>
     <select id="role" name="role">
-      <option value="viewer" selected>Görüntüleyici (salt okunur)</option>
-      <option value="admin">Yönetici</option>
+      <option value="viewer" selected>{{ _("Görüntüleyici (salt okunur)") }}</option>
+      <option value="admin">{{ _("Yönetici") }}</option>
     </select>
-    <p><button class="btn btn-primary" type="submit">Oluştur</button></p>
+    <p><button class="btn btn-primary" type="submit">{{ _("Oluştur") }}</button></p>
   </form>
 </details>
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>Kullanıcı adı</th><th>Rol</th><th>Durum</th><th>Kilit</th><th></th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı adı") }}</th><th>{{ _("Rol") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Kilit") }}</th><th></th></tr></thead>
   <tbody>
     {% for u in users %}
     <tr>
       <td class="col-num">{{ loop.index }}</td>
       <td>{{ u.username }}</td>
-      <td>{% if u.role == "admin" %}Yönetici{% elif u.role == "viewer" %}Görüntüleyici{% else %}{{ u.role }}{% endif %}</td>
-      <td>{% if u.is_active %}<span class="badge badge-success">Aktif</span>{% else %}<span class="badge badge-neutral">Devre dışı</span>{% endif %}</td>
-      <td>{% if u.locked_until %}<span class="badge badge-warning">Kilitli</span> <span class="muted">{{ u.locked_until | ts }} tarihine kadar</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+      <td>{% if u.role == "admin" %}{{ _("Yönetici") }}{% elif u.role == "viewer" %}{{ _("Görüntüleyici") }}{% else %}{{ u.role }}{% endif %}</td>
+      <td>{% if u.is_active %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}</td>
+      <td>{% if u.locked_until %}<span class="badge badge-warning">{{ _("Kilitli") }}</span> <span class="muted">{{ u.locked_until | ts }} {{ _("tarihine kadar") }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
       <td class="cell-actions">
         <div class="row-actions">
           {% if u.username != user.username %}
@@ -41,19 +41,19 @@
                  id="deactivate-user-" ~ u.id,
                  action="/users/" ~ u.id ~ "/toggle-active",
                  csrf_token=csrf_token,
-                 trigger_label="Devre dışı bırak",
-                 title=u.username ~ " devre dışı bırakılsın mı?",
-                 body="Bu kullanıcı artık panele giriş yapamaz ve açık oturumları geçersiz olur. İstediğiniz zaman yeniden aktif edebilirsiniz.",
-                 confirm_label="Devre dışı bırak") }}
+                 trigger_label=_("Devre dışı bırak"),
+                 title=_("%(user)s devre dışı bırakılsın mı?", user=u.username),
+                 body=_("Bu kullanıcı artık panele giriş yapamaz ve açık oturumları geçersiz olur. İstediğiniz zaman yeniden aktif edebilirsiniz."),
+                 confirm_label=_("Devre dışı bırak")) }}
             {% else %}
             {{ confirm_action(
                  id="activate-user-" ~ u.id,
                  action="/users/" ~ u.id ~ "/toggle-active",
                  csrf_token=csrf_token,
-                 trigger_label="Aktif et",
-                 title=u.username ~ " yeniden aktif edilsin mi?",
-                 body="Bu kullanıcı yeniden panele giriş yapabilir hale gelir.",
-                 confirm_label="Aktif et",
+                 trigger_label=_("Aktif et"),
+                 title=_("%(user)s yeniden aktif edilsin mi?", user=u.username),
+                 body=_("Bu kullanıcı yeniden panele giriş yapabilir hale gelir."),
+                 confirm_label=_("Aktif et"),
                  danger=false) }}
             {% endif %}
           {% endif %}
@@ -61,18 +61,18 @@
                id="reset-pw-" ~ u.id,
                action="/users/" ~ u.id ~ "/reset-password",
                csrf_token=csrf_token,
-               trigger_label="Parola sıfırla",
-               title=u.username ~ " için parola sıfırlanacak",
-               body="Kullanıcının mevcut parolası geçersiz olur. Yeni parolayı kendisine güvenli bir kanaldan iletin -- panel bunu bir daha göstermez.",
-               confirm_label="Parolayı sıfırla") %}
-            <label for="new-pw-{{ u.id }}">Yeni parola (en az 12 karakter, 3 karakter sınıfı)</label>
+               trigger_label=_("Parola sıfırla"),
+               title=_("%(user)s için parola sıfırlanacak", user=u.username),
+               body=_("Kullanıcının mevcut parolası geçersiz olur. Yeni parolayı kendisine güvenli bir kanaldan iletin -- panel bunu bir daha göstermez."),
+               confirm_label=_("Parolayı sıfırla")) %}
+            <label for="new-pw-{{ u.id }}">{{ _("Yeni parola (en az 12 karakter, 3 karakter sınıfı)") }}</label>
             <input type="password" id="new-pw-{{ u.id }}" name="new_password" autocomplete="new-password" required>
           {% endcall %}
         </div>
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="6">Henüz kullanıcı yok.</td></tr>
+    <tr><td colspan="6">{{ _("Henüz kullanıcı yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

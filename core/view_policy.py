@@ -7,9 +7,9 @@ gerekir, asla gizlenmez)."""
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 
 from core.models import Finding, HostFinding, ImageFinding
 
@@ -43,4 +43,25 @@ def default_view_clause():
         Finding.kev.is_(True),
         Finding.severity_cvss_score.is_(None),
         Finding.severity_cvss_score >= DEFAULT_VIEW_MIN_CVSS,
+    )
+
+
+def risk_view_clause(model: Any):
+    """Herhangi bir bulgu modeli (Finding / ImageFinding / HostFinding) icin
+    "yuksek risk" gorunumu: CVSS >= 7 | KEV | skorsuz (yukaridaki uc fonksiyonla ayni kural)."""
+    return or_(
+        model.kev.is_(True),
+        model.severity_cvss_score.is_(None),
+        model.severity_cvss_score >= DEFAULT_VIEW_MIN_CVSS,
+    )
+
+
+def actionable_clause(model: Any):
+    """"Aksiyon alinabilir" bulgu (2026-12-06 kullanici karari): CVSS >= 7 VE yayinlanmis bir
+    yama var (fix_status = PATCH_AVAILABLE). Bulgu listelerinin VARSAYILAN gorunumu budur;
+    yamasiz KEV'ler bu gorunume girmez ama Ozet'te ayri bir KPI olarak gosterilir."""
+    return and_(
+        model.severity_cvss_score.is_not(None),
+        model.severity_cvss_score >= DEFAULT_VIEW_MIN_CVSS,
+        model.fix_status == "PATCH_AVAILABLE",
     )

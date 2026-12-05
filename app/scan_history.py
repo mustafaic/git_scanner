@@ -13,6 +13,7 @@ from typing import Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
+from app.i18n import N_
 from core.models import Host, Repository, ScanRun
 
 CATEGORY_RUN_TYPES: dict[str, tuple[str, ...]] = {
@@ -21,7 +22,7 @@ CATEGORY_RUN_TYPES: dict[str, tuple[str, ...]] = {
     "host": ("host_scan",),
 }
 _RUN_TYPE_CATEGORY = {rt: cat for cat, types in CATEGORY_RUN_TYPES.items() for rt in types}
-CATEGORY_LABELS: dict[str, str] = {"repo": "Repo", "image": "İmaj", "host": "Sunucu"}
+CATEGORY_LABELS: dict[str, str] = {"repo": N_("Repo"), "image": N_("İmaj"), "host": N_("Sunucu")}
 
 
 def run_category(run_type: str) -> str:

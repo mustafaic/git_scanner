@@ -11,15 +11,28 @@ from sqlalchemy.orm import Session as DbSession
 from app.auth_service import SESSION_TTL_SECONDS, authenticate, create_session, record_audit, revoke_session
 from app.csrf import require_csrf
 from app.deps import SESSION_COOKIE_NAME, get_current_user, get_db, render_page
+from app.i18n import LANG_COOKIE, N_, gettext as _, normalize, safe_next
 from core.config import load_settings
 
 router = APIRouter()
 _settings = load_settings()
 
 _ERROR_MESSAGES = {
-    "invalid_credentials": "Kullanıcı adı veya parola hatalı.",
-    "account_locked": "Hesap çok sayıda hatalı girişten dolayı geçici olarak kilitli, lütfen sonra tekrar deneyin.",
+    "invalid_credentials": N_("Kullanıcı adı veya parola hatalı."),
+    "account_locked": N_("Hesap çok sayıda hatalı girişten dolayı geçici olarak kilitli, lütfen sonra tekrar deneyin."),
 }
+
+
+@router.post("/lang")
+def set_language(lang: str = Form(""), next: str = Form("/"), _csrf: None = Depends(require_csrf)):
+    """Arayuz dilini (tr/en) cerezde saklar ve kullaniciyi bulundugu sayfaya geri gonderir.
+    Oturum gerektirmez (giris sayfasinda da secilebilir); `next` yalniz goreli yol olabilir."""
+    response = RedirectResponse(safe_next(next), status_code=303)
+    response.set_cookie(
+        LANG_COOKIE, normalize(lang), max_age=365 * 24 * 3600, httponly=True,
+        secure=_settings.session_cookie_secure, samesite="lax", path="/",
+    )
+    return response
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -42,7 +55,7 @@ async def login_submit(
         return render_page(
             request,
             "login.html",
-            {"error": _ERROR_MESSAGES.get(error, "Giriş başarısız."), "username": username},
+            {"error": _ERROR_MESSAGES.get(error, _("Giriş başarısız.")), "username": username},
             status_code=401,
         )
 

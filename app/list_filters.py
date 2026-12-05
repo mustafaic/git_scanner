@@ -1,0 +1,182 @@
+"""Bulgu listelerinin ortak filtre katmani (SCA, imaj, sunucu bulgulari; sunucu ve imaj
+detayindaki bulgu tablolari). Her liste ayni URL parametrelerini konusur, boylece sutun
+basligindaki filtre menusu, hucredeki rozete tiklama ve filtre cubugu ayni seyi yapar.
+
+Parametreler:
+  view : actionable (CVSS >= 7 VE yama var) | risk (CVSS >= 7 / KEV / skorsuz) | all
+  sev  : ge7 | critical | high | medium | low   (rozet esikleri app/deps.py severity_badge ile ayni)
+  fix  : PATCH_AVAILABLE | NO_FIX_YET | FIX_UNKNOWN | WONT_FIX (| CONSTRAINT_BLOCKED | WORKAROUND, SCA)
+  kev  : 1
+  q    : paket adi / CVE / takma ad serbest metni
+
+Gorunum kurali: URL'de `view` YOKSA ve hicbir acik filtre (sev/fix/kev/q) yoksa gorunum
+"actionable" (varsayilan, 2026-12-06 kullanici karari). Acik bir filtre girilmisse ve `view`
+verilmemisse gorunum "all" olur -- kullanici zaten belirli bir sey ariyor; varsayilan daraltma
+onu sessizce "sonuc yok"a dusurmemeli (eski "aramada varsayilan filtreyi atla" kuralinin
+genellemesi). Eski `?show=all` linkleri `view=all` sayilir."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import String, cast, func, select
+from sqlalchemy.orm import Session as DbSession
+
+from app.i18n import N_
+from core.view_policy import actionable_clause, risk_view_clause
+
+VIEWS = ("actionable", "risk", "all")
+DEFAULT_VIEW = "actionable"
+
+# (alt sinir dahil, ust sinir haric) -- severity_badge (app/deps.py) ile AYNI esikler.
+SEV_RANGES: Dict[str, Tuple[Optional[float], Optional[float]]] = {
+    "ge7": (7.0, None), "critical": (9.0, None), "high": (7.0, 9.0), "medium": (4.0, 7.0), "low": (None, 4.0),
+}
+SEV_LABELS = {"ge7": N_("7 ve üzeri"), "critical": N_("Kritik"), "high": N_("Yüksek"), "medium": N_("Orta"), "low": N_("Düşük")}
+
+FIX_LABELS = {
+    "PATCH_AVAILABLE": N_("Yama var"), "NO_FIX_YET": N_("Henüz yama yok"), "FIX_UNKNOWN": N_("Bilinmiyor"),
+    "WONT_FIX": N_("Düzeltilmeyecek"), "CONSTRAINT_BLOCKED": N_("Sürüm kısıtı"), "WORKAROUND": N_("Geçici çözüm var"),
+}
+INFRA_FIX_VALUES = ("PATCH_AVAILABLE", "NO_FIX_YET", "FIX_UNKNOWN", "WONT_FIX")
+SCA_FIX_VALUES = tuple(FIX_LABELS)
+
+# Etiketler Turkce kaynak metindir; sablonlar `tr()` ile arayuz diline cevirir.
+VIEW_LABELS = {"actionable": N_("Aksiyon alınabilir"), "risk": N_("Yüksek risk"), "all": N_("Tümü")}
+VIEW_HINTS = {
+    "actionable": N_("CVSS 7 ve üzeri, yayınlanmış yaması olan bulgular: hemen aksiyon alınabilir."),
+    "risk": N_("CVSS 7 ve üzeri, KEV listesindeki veya skoru olmayan bulgular."),
+    "all": N_("Önem derecesi ve yama durumundan bağımsız tüm bulgular."),
+}
+
+
+def sev_bucket(score: Any) -> str:
+    """CVSS skorunu rozet kovasina cevirir (hucredeki CVSS rozetinden filtre linki icin)."""
+    if score is None or score == "":
+        return ""
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        return ""
+    if value >= 9.0:
+        return "critical"
+    if value >= 7.0:
+        return "high"
+    if value >= 4.0:
+        return "medium"
+    return "low"
+
+
+def sev_clause(model: Any, sev: str):
+    lo, hi = SEV_RANGES[sev]
+    clause = model.severity_cvss_score.is_not(None)
+    if lo is not None:
+        clause = clause & (model.severity_cvss_score >= lo)
+    if hi is not None:
+        clause = clause & (model.severity_cvss_score < hi)
+    return clause
+
+
+def search_clause(model: Any, term: str):
+    """Paket adi / CVE kimligi / takma ad uzerinde serbest metin arama (ILIKE)."""
+    like = f"%{term}%"
+    return model.package_name.ilike(like) | model.canonical_vulnerability_id.ilike(like) | cast(model.aliases, String).ilike(like)
+
+
+def view_clause(model: Any, view: str):
+    if view == "actionable":
+        return actionable_clause(model)
+    if view == "risk":
+        return risk_view_clause(model)
+    return None
+
+
+@dataclass
+class Chip:
+    """Aktif filtre cipi: `param` kaldirilinca filtre kalkar. `name` her zaman, `value` yalniz
+    `translate` ise ceviriden gecer (arama metni kullanicinin yazdigidir, cevrilmez)."""
+    param: str
+    name: str
+    value: str
+    translate: bool = True
+
+
+@dataclass
+class FilterState:
+    view: str
+    view_explicit: bool
+    sev: str = ""
+    fix: str = ""
+    kev: bool = False
+    q: str = ""
+    counts: Dict[str, int] = field(default_factory=dict)
+    fix_values: Tuple[str, ...] = INFRA_FIX_VALUES
+
+    @property
+    def has_explicit(self) -> bool:
+        return bool(self.sev or self.fix or self.kev or self.q)
+
+    @property
+    def chips(self) -> List[Chip]:
+        out: List[Chip] = []
+        if self.sev:
+            out.append(Chip("sev", N_("Önem"), SEV_LABELS[self.sev]))
+        if self.fix:
+            out.append(Chip("fix", N_("Yama"), FIX_LABELS.get(self.fix, self.fix)))
+        if self.kev:
+            out.append(Chip("kev", "KEV", N_("aktif sömürülen")))
+        if self.q:
+            out.append(Chip("q", N_("Arama"), self.q, translate=False))
+        return out
+
+    @property
+    def fix_options(self) -> List[Tuple[str, str]]:
+        return [(value, FIX_LABELS[value]) for value in self.fix_values]
+
+    @property
+    def sev_options(self) -> List[Tuple[str, str]]:
+        return list(SEV_LABELS.items())
+
+
+def parse_filters(view: str = "", show: str = "", sev: str = "", fix: str = "", kev: str = "", q: str = "",
+                  fix_values: Tuple[str, ...] = INFRA_FIX_VALUES) -> FilterState:
+    sev = sev if sev in SEV_RANGES else ""
+    fix = fix if fix in fix_values else ""
+    q = (q or "").strip()
+    state = FilterState(view="", view_explicit=False, sev=sev, fix=fix, kev=kev in ("1", "true", "on"), q=q,
+                        fix_values=fix_values)
+    if view in VIEWS:
+        state.view, state.view_explicit = view, True
+    elif show == "all":
+        state.view, state.view_explicit = "all", True
+    else:
+        state.view = "all" if state.has_explicit else DEFAULT_VIEW
+    return state
+
+
+def _explicit_where(model: Any, state: FilterState) -> list:
+    where = []
+    if state.sev:
+        where.append(sev_clause(model, state.sev))
+    if state.fix:
+        where.append(model.fix_status == state.fix)
+    if state.kev:
+        where.append(model.kev.is_(True))
+    if state.q:
+        where.append(search_clause(model, state.q))
+    return where
+
+
+def apply_filters(db: DbSession, query: Any, model: Any, state: FilterState) -> Any:
+    """`query` (durum/sunucu/imaj kapsami zaten uygulanmis) uzerine acik filtreleri ve
+    gorunumu uygular; her gorunum sekmesi icin (acik filtreler dahil) sayilari doldurur."""
+    query = query.where(*_explicit_where(model, state)) if state.has_explicit else query
+    counts: Dict[str, int] = {}
+    for view in VIEWS:
+        clause = view_clause(model, view)
+        scoped = query.where(clause) if clause is not None else query
+        counts[view] = db.execute(select(func.count()).select_from(scoped.subquery())).scalar_one()
+    state.counts = counts
+    clause = view_clause(model, state.view)
+    return query.where(clause) if clause is not None else query

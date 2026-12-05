@@ -1,69 +1,48 @@
 {% extends "base.html" %}
-{% from "_macros.html" import export_menu, findings_nav, result_pagination, sort_th %}
-{% block title %}İmaj Bulguları{% endblock %}
+{% from "_macros.html" import export_menu, findings_nav, finding_filter_bar, view_tabs, active_filters, sort_th, filter_th, cvss_cell, fix_cell, kev_cell, status_cell, result_pagination %}
+{% block title %}{{ _("İmaj Bulguları") }}{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>Bulgular</h2>
+  <h2>{{ _("Bulgular") }}</h2>
   <div class="page-actions">
     {{ export_menu("/infra/findings/export.csv?status=" ~ status_filter, "/infra/findings/export.json?status=" ~ status_filter) }}
   </div>
 </div>
 {{ findings_nav("/infra/findings") }}
-<form method="get" action="/infra/findings" class="filter-bar">
-  <label for="status">Durum</label>
-  <select name="status" id="status" class="auto-submit">
-    <option value="" {% if not status_filter %}selected{% endif %}>Açık/Aktif (varsayılan)</option>
-    {% for s in statuses %}<option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
-  </select>
-  <label for="q">Paket adı veya CVE</label>
-  <input type="text" name="q" id="q" value="{{ q }}" placeholder="ör. jq, CVE-2026-...">
-  <button class="btn" type="submit">Ara</button>
-  <label for="sev">Önem derecesi</label>
-  <select name="sev" id="sev" class="auto-submit">
-    <option value="" {% if not sev %}selected{% endif %}>Tümü</option>
-    <option value="critical" {% if sev == "critical" %}selected{% endif %}>Kritik</option>
-    <option value="high" {% if sev == "high" %}selected{% endif %}>Yüksek</option>
-    <option value="medium" {% if sev == "medium" %}selected{% endif %}>Orta</option>
-    <option value="low" {% if sev == "low" %}selected{% endif %}>Düşük</option>
-  </select>
-  {% if show_all %}<input type="hidden" name="show" value="all">{% endif %}
-  {% if sort %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">{% endif %}
-</form>
-{% if show_all %}
-<p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/infra/findings?status={{ status_filter }}">Varsayılan görünüme dön (CVSS ≥ 7, KEV veya skorsuz)</a></p>
-{% elif hidden_count %}
-<p class="hint"><strong>{{ hidden_count | num }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) varsayılan görünümde gizli — silinmedi. <a href="/infra/findings?status={{ status_filter }}&amp;show=all">Hepsini göster</a></p>
-{% endif %}
-<p class="hint">Aynı CVE farklı imajlarda ayrı bulgudur. Bir bulgu, o imajı çalıştıran tüm sunucuları (kesin) ve ona referans veren repoları (yaklaşık) etkiler.</p>
+{{ finding_filter_bar(filters, "/infra/findings", statuses, status_filter, sort, dir) }}
+{{ view_tabs(filters) }}
+{{ active_filters(filters) }}
+<p class="hint">{{ _("Aynı CVE farklı imajlarda ayrı bulgudur. Bir bulgu, o imajı çalıştıran tüm sunucuları (kesin) ve ona referans veren repoları (yaklaşık) etkiler.") }}</p>
 <div class="table-wrap">
 <table class="wrap-cells">
   <thead><tr>
-    <th class="col-num">#</th><th>İmaj</th><th>Sunucuda çalışan (kesin)</th><th>Repo (yaklaşık)</th>
-    {{ sort_th("Paket ve sürüm", "package", "/infra/findings", sort, dir, sort_qs) }}
-    {{ sort_th("Zafiyet", "cve", "/infra/findings", sort, dir, sort_qs) }}
-    {{ sort_th("CVSS", "severity", "/infra/findings", sort, dir, sort_qs, default_dir="desc") }}
-    <th title="KEV: aktif sömürülüyor. EPSS: 30 gün içinde istismar olasılığı.">Risk</th><th>Yama</th>
-    {{ sort_th("Durum", "status", "/infra/findings", sort, dir, sort_qs) }}
+    <th class="col-num">#</th><th>{{ _("İmaj") }}</th><th>{{ _("Sunucuda çalışan (kesin)") }}</th><th>{{ _("Repo (yaklaşık)") }}</th>
+    {{ sort_th(_("Paket ve sürüm"), "package", "", sort, dir) }}
+    {{ sort_th(_("Zafiyet"), "cve", "", sort, dir) }}
+    {{ filter_th("CVSS", "sev", filters.sev_options, filters.sev, "severity", sort, dir, "desc") }}
+    {{ filter_th(_("Risk"), "kev", [("1", _("Yalnız KEV (aktif sömürülen)"))], "1" if filters.kev else "") }}
+    {{ filter_th(_("Yama"), "fix", filters.fix_options, filters.fix) }}
+    {{ filter_th(_("Durum"), "status", statuses | status_options, status_filter, "status", sort, dir) }}
   </tr></thead>
   <tbody>
     {% for f in findings %}
     <tr class="row-link" data-href="/infra/findings/{{ f.id }}">
-      <td class="col-num">{{ loop.index }}</td>
+      <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
       <td class="nowrap"><a class="row-link-target" href="/infra/findings/{{ f.id }}"><code>{{ f.image_digest[7:19] }}</code></a></td>
-      <td>{% set rows = running.get(f.image_digest, []) %}{% if rows %}<div class="cell-stack" title="{% for c, h in rows %}{{ h.hostname }}/{{ c.container_name }}{% if not loop.last %}, {% endif %}{% endfor %}"><span>{{ rows[0][1].hostname }}</span><span class="muted">{{ rows | length }} container</span></div>{% else %}<span class="muted">-</span>{% endif %}</td>
+      <td>{% set rows = running.get(f.image_digest, []) %}{% if rows %}<div class="cell-stack" title="{% for c, h in rows %}{{ h.hostname }}/{{ c.container_name }}{% if not loop.last %}, {% endif %}{% endfor %}"><span>{{ rows[0][1].hostname }}</span><span class="muted">{{ rows | length }} {{ _("container") }}</span></div>{% else %}<span class="muted">-</span>{% endif %}</td>
       <td>{% for r in refs.get(f.image_digest, [])[:3] %}{{ repo_names.get(r.repo_id, r.repo_id) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">-</span>{% endfor %}</td>
       <td><div class="cell-stack"><span>{{ f.package_name }}</span><span class="muted">{{ f.version }}</span></div></td>
       <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
-      <td>{{ f.severity_cvss_score | severity_badge }}</td>
-      <td>{% if f.kev %}{{ kev_badge() }}{% endif %} {{ f.epss_score | epss_badge }}</td>
-      <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
-      <td>{{ f.lifecycle_status | status_badge }}</td>
+      <td>{{ cvss_cell(f.severity_cvss_score) }}</td>
+      <td><div class="cell-badges">{{ kev_cell(f) }}{{ f.epss_score | epss_badge }}</div></td>
+      <td>{{ fix_cell(f) }}</td>
+      <td>{{ status_cell(f.lifecycle_status) }}</td>
     </tr>
     {% else %}
-    <tr><td colspan="10">Bu filtreye uyan imaj bulgusu yok.</td></tr>
+    <tr><td colspan="10">{{ _("Bu filtreye uyan imaj bulgusu yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>
 </div>
-{{ result_pagination("/infra/findings", page, page_size, total, extra_qs) }}
+{{ result_pagination("/infra/findings", page, page_size, total) }}
 {% endblock %}

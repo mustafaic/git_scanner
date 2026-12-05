@@ -32,7 +32,6 @@ from app import (
     routes_health,
     routes_hosts,
     routes_infra,
-    routes_owners,
     routes_repos,
     routes_scan_history,
     routes_secrets,
@@ -40,6 +39,7 @@ from app import (
     routes_tokens,
     routes_users,
 )
+from app.i18n import LanguageMiddleware
 from app.security import SecurityHeadersMiddleware
 from core.config import load_settings
 from core.db import init_engine, session_scope
@@ -51,6 +51,8 @@ init_engine(settings.database_url)
 
 app = FastAPI()
 app.add_middleware(SecurityHeadersMiddleware)
+# En dista: dil contextvar'i tum alt katmanlara (route'lar, render) gecsin.
+app.add_middleware(LanguageMiddleware)
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
@@ -76,7 +78,6 @@ app.include_router(routes_blast_radius.router)
 app.include_router(routes_coverage.router)
 app.include_router(routes_users.router)
 app.include_router(routes_settings.router)
-app.include_router(routes_owners.router)
 app.include_router(api.router)
 
 

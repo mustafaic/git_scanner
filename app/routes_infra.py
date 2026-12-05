@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
@@ -27,44 +27,46 @@ from app.infra_queries import (
 from core.config import load_settings
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.models import Image, ImageFinding, ImageFindingEvent, User
+from app.i18n import N_, gettext as _
+from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters
 from core.view_policy import image_default_view_clause
 
 router = APIRouter()
 _settings = load_settings()
 
 _REASON_LABELS = {
-    "registry_not_allowed": "Registry izinli listede değil (ops IMAGE_REGISTRY_ALLOWLIST'e ekler)",
-    "not_found": "Registry'de bulunamadı",
-    "unauthorized": "Yetki yok (pull-only kimlik gerekli olabilir)",
-    "too_large": "Boyut limitini aşıyor",
-    "too_many_layers": "Katman sayısı limiti aşıyor",
-    "platform_not_found": "İstenen platform (linux/amd64) imajda yok",
-    "bad_manifest": "Manifest geçersiz",
-    "pull_failed": "Tekrarlanan çekim hatası",
-    "transient": "Geçici ağ hatası (tekrar denenecek)",
-    "insufficient_disk": "Depolama alanı yetersiz (yer açılınca denenecek)",
-    "sbom_failed": "Envanter çıkarılamadı",
-    "invalid_reference": "Geçersiz imaj referansı",
-    "empty_or_multiline_value": "Değer boş/çok satırlı",
-    "via_default_arg": "ARG varsayılanıyla çözüldü (build-arg gerçek değeri değiştirebilir)",
-    "local_build": "LOCAL_BUILD: compose servisi imajı kendisi üretiyor (build:), registry'ye sorulmaz",
-    "rate_limited": "Registry hız sınırı (sonraki turda denenecek)",
-    "LOCAL_BUILD": "LOCAL_BUILD: imaj sunucuda üretilmiş, registry'de karşılığı yok",
-    "REGISTRY_NOT_ALLOWED": "Registry izinli listede değil (hiç bağlanılmadı)",
-    "REGISTRY_NOT_FOUND": "Registry'de bulunamadı",
-    "REGISTRY_UNVERIFIED": "Registry manifesti çalışan imajla eşleşmedi / okunamadı",
-    "PENDING_VERIFICATION": "Registry doğrulaması bekliyor",
-    "NO_IMAGE_INFO": "Sunucuda imaj bilgisi okunamadı",
-    "PENDING_SCAN": "Tarama bekliyor",
-    "SCAN_FAILED": "Tarama başarısız (tekrar denenecek)",
-    "HOST_IMAGE_SCAN_DISABLED": "Çalışan imaj taraması kapalı (HOST_IMAGE_SCAN_ENABLED)",
-    "TOO_LARGE": "Boyut limitini aşıyor",
-    "TOO_MANY_LAYERS": "Katman sayısı limiti aşıyor",
-    "PULL_FAILED": "Tekrarlanan çekim hatası",
-    "UNAUTHORIZED": "Registry yetkisi yok",
-    "NOT_FOUND": "Registry'de bulunamadı",
-    "PLATFORM_NOT_FOUND": "İstenen platform imajda yok",
-    "BAD_MANIFEST": "Manifest geçersiz",
+    "registry_not_allowed": N_("Registry izinli listede değil (ops IMAGE_REGISTRY_ALLOWLIST'e ekler)"),
+    "not_found": N_("Registry'de bulunamadı"),
+    "unauthorized": N_("Yetki yok (pull-only kimlik gerekli olabilir)"),
+    "too_large": N_("Boyut limitini aşıyor"),
+    "too_many_layers": N_("Katman sayısı limiti aşıyor"),
+    "platform_not_found": N_("İstenen platform (linux/amd64) imajda yok"),
+    "bad_manifest": N_("Manifest geçersiz"),
+    "pull_failed": N_("Tekrarlanan çekim hatası"),
+    "transient": N_("Geçici ağ hatası (tekrar denenecek)"),
+    "insufficient_disk": N_("Depolama alanı yetersiz (yer açılınca denenecek)"),
+    "sbom_failed": N_("Envanter çıkarılamadı"),
+    "invalid_reference": N_("Geçersiz imaj referansı"),
+    "empty_or_multiline_value": N_("Değer boş/çok satırlı"),
+    "via_default_arg": N_("ARG varsayılanıyla çözüldü (build-arg gerçek değeri değiştirebilir)"),
+    "local_build": N_("LOCAL_BUILD: compose servisi imajı kendisi üretiyor (build:), registry'ye sorulmaz"),
+    "rate_limited": N_("Registry hız sınırı (sonraki turda denenecek)"),
+    "LOCAL_BUILD": N_("LOCAL_BUILD: imaj sunucuda üretilmiş, registry'de karşılığı yok"),
+    "REGISTRY_NOT_ALLOWED": N_("Registry izinli listede değil (hiç bağlanılmadı)"),
+    "REGISTRY_NOT_FOUND": N_("Registry'de bulunamadı"),
+    "REGISTRY_UNVERIFIED": N_("Registry manifesti çalışan imajla eşleşmedi / okunamadı"),
+    "PENDING_VERIFICATION": N_("Registry doğrulaması bekliyor"),
+    "NO_IMAGE_INFO": N_("Sunucuda imaj bilgisi okunamadı"),
+    "PENDING_SCAN": N_("Tarama bekliyor"),
+    "SCAN_FAILED": N_("Tarama başarısız (tekrar denenecek)"),
+    "HOST_IMAGE_SCAN_DISABLED": N_("Çalışan imaj taraması kapalı (HOST_IMAGE_SCAN_ENABLED)"),
+    "TOO_LARGE": N_("Boyut limitini aşıyor"),
+    "TOO_MANY_LAYERS": N_("Katman sayısı limiti aşıyor"),
+    "PULL_FAILED": N_("Tekrarlanan çekim hatası"),
+    "UNAUTHORIZED": N_("Registry yetkisi yok"),
+    "NOT_FOUND": N_("Registry'de bulunamadı"),
+    "PLATFORM_NOT_FOUND": N_("İstenen platform imajda yok"),
+    "BAD_MANIFEST": N_("Manifest geçersiz"),
 }
 
 
@@ -72,36 +74,15 @@ def image_reason(code: object) -> str:
     """Neden kodunu okunur metne cevirir (bilinmeyen kod ham gosterilir -- autoescape'li)."""
     text = str(code or "")
     if text.startswith("unset_variable:"):
-        return f"Değişken/ARG çözülemedi: {text.split(':', 1)[1]}"
+        return _("Değişken/ARG çözülemedi: {name}").format(name=text.split(':', 1)[1])
     head = text.split(":", 1)[0]
-    return _REASON_LABELS.get(head, text)
+    return _(_REASON_LABELS[head]) if head in _REASON_LABELS else text
 
 
 templates.env.filters["image_reason"] = image_reason
 
 _FINDING_STATUSES = ["OPEN", "IN_PROGRESS", "REOPENED", "RESOLVED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK"]
 FINDINGS_PAGE_SIZE = 100
-
-
-def _search_clause(term: str):
-    """Paket adi / CVE kimligi / takma ad uzerinde serbest metin arama (bkz.
-    app/routes_blast_radius.py ile ayni ILIKE deseni)."""
-    like = f"%{term}%"
-    return ImageFinding.package_name.ilike(like) | ImageFinding.canonical_vulnerability_id.ilike(like) | cast(ImageFinding.aliases, String).ilike(like)
-
-
-# severity_badge (app/deps.py) ile AYNI esikler -- filtre secenekleri rozetlerle tutarli olsun.
-_SEV_RANGES = {"critical": (9.0, None), "high": (7.0, 9.0), "medium": (4.0, 7.0), "low": (None, 4.0)}
-
-
-def _sev_clause(sev: str):
-    lo, hi = _SEV_RANGES[sev]
-    clause = ImageFinding.severity_cvss_score.is_not(None)
-    if lo is not None:
-        clause = clause & (ImageFinding.severity_cvss_score >= lo)
-    if hi is not None:
-        clause = clause & (ImageFinding.severity_cvss_score < hi)
-    return clause
 
 
 _DETAIL_SORT_COLUMNS = {
@@ -146,8 +127,8 @@ def infra_images(request: Request, db: DbSession = Depends(get_db), user: User =
 
 @router.get("/infra/images/{digest}")
 def infra_image_detail(
-    request: Request, digest: str, show: str = "", q: str = "", page: int = 1,
-    sev: str = "", sort: str = "", dir: str = "desc",
+    request: Request, digest: str, view: str = "", show: str = "", q: str = "", page: int = 1,
+    sev: str = "", fix: str = "", kev: str = "", sort: str = "", dir: str = "desc",
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
@@ -158,18 +139,9 @@ def infra_image_detail(
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
     refs = referenced_by_digest(db, [digest]).get(digest, [])
     base = select(ImageFinding).where(ImageFinding.image_digest == digest, ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
-    q = q.strip()
-    show_all = show == "all"
-    sev = sev if sev in _SEV_RANGES else ""
-    hidden = 0
-    if not show_all and not q and not sev:
-        hidden = db.execute(select(func.count()).select_from(base.where(~image_default_view_clause()).subquery())).scalar_one()
-        base = base.where(image_default_view_clause())
-    if q:
-        base = base.where(_search_clause(q))
-    if sev:
-        base = base.where(_sev_clause(sev))
-    total = db.execute(select(func.count()).select_from(base.subquery())).scalar_one()
+    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES)
+    base = apply_filters(db, base, ImageFinding, filters)
+    total = filters.counts[filters.view]
     sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
     order_by = (order_expr, ImageFinding.id) if order_expr is not None else (
         ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.canonical_vulnerability_id)
@@ -177,15 +149,12 @@ def infra_image_detail(
         base.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
     cov = image_coverage(db)
-    sort_qs = "&".join(p for p in (f"q={q}" if q else "", "show=all" if show_all else "", f"sev={sev}" if sev else "") if p)
-    extra_qs = sort_qs + (("&" if sort_qs else "") + f"sort={sort}&dir={dir}" if sort else "")
     return render_page(
         request, "infra_image_detail.html",
-        {"image": image, "refs": refs, "findings": findings, "repo_names": cov["repo_names"], "show_all": show_all,
-         "running": running_by_digest(db, [digest]).get(digest, []),
-         "q": q, "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "extra_qs": extra_qs, "sort_qs": sort_qs,
-         "sev": sev, "sort": sort, "dir": dir,
-         "hidden_count": hidden, "counts": open_counts_by_digest(db).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0})},
+        {"image": image, "refs": refs, "findings": findings, "repo_names": cov["repo_names"],
+         "running": running_by_digest(db, [digest]).get(digest, []), "filters": filters,
+         "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir,
+         "counts": open_counts_by_digest(db).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0, "actionable": 0})},
         user=user,
     )
 
@@ -225,8 +194,8 @@ def unexclude_image(
 
 @router.get("/infra/findings")
 def infra_findings(
-    request: Request, status: str = "", show: str = "", q: str = "", page: int = 1,
-    sev: str = "", sort: str = "", dir: str = "desc",
+    request: Request, status: str = "", view: str = "", show: str = "", q: str = "", page: int = 1,
+    sev: str = "", fix: str = "", kev: str = "", sort: str = "", dir: str = "desc",
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
@@ -236,18 +205,9 @@ def infra_findings(
     else:
         status = ""
         query = query.where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
-    q = q.strip()
-    show_all = show == "all"
-    sev = sev if sev in _SEV_RANGES else ""
-    hidden = 0
-    if not show_all and not q and not sev:
-        hidden = db.execute(select(func.count()).select_from(query.where(~image_default_view_clause()).subquery())).scalar_one()
-        query = query.where(image_default_view_clause())
-    if q:
-        query = query.where(_search_clause(q))
-    if sev:
-        query = query.where(_sev_clause(sev))
-    total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES)
+    query = apply_filters(db, query, ImageFinding, filters)
+    total = filters.counts[filters.view]
     sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)
     order_by = (order_expr, ImageFinding.id) if order_expr is not None else (
         ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.first_seen_at.desc())
@@ -257,16 +217,11 @@ def infra_findings(
     digests = list({f.image_digest for f in findings})
     refs = referenced_by_digest(db, digests)
     cov = image_coverage(db)
-    sort_qs = "&".join(p for p in (
-        f"status={status}" if status else "", f"q={q}" if q else "", "show=all" if show_all else "", f"sev={sev}" if sev else "") if p)
-    extra_qs = sort_qs + (("&" if sort_qs else "") + f"sort={sort}&dir={dir}" if sort else "")
     return render_page(
         request, "infra_findings.html",
         {"findings": findings, "refs": refs, "repo_names": cov["repo_names"], "status_filter": status,
-         "running": running_by_digest(db, digests),
-         "statuses": _FINDING_STATUSES, "show_all": show_all, "hidden_count": hidden,
-         "q": q, "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "extra_qs": extra_qs, "sort_qs": sort_qs,
-         "sev": sev, "sort": sort, "dir": dir},
+         "running": running_by_digest(db, digests), "statuses": _FINDING_STATUSES, "filters": filters,
+         "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir},
         user=user,
     )
 

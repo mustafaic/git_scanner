@@ -1,28 +1,28 @@
 {% extends "base.html" %}
-{% from "_macros.html" import result_pagination, sort_th, confirm_action %}
-{% block title %}İmaj {{ image.digest[:19] }}{% endblock %}
+{% from "_macros.html" import result_pagination, sort_th, confirm_action, finding_filter_bar, view_tabs, active_filters, filter_th, cvss_cell, fix_cell, kev_cell %}
+{% block title %}{{ _("İmaj") }} {{ image.digest[:19] }}{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>İmaj <code>{{ image.digest[:19] }}</code></h2>
+  <h2>{{ _("İmaj") }} <code>{{ image.digest[:19] }}</code></h2>
   <div class="page-actions">
-    <a class="btn" href="/infra/images">Tüm imajlar</a>
+    <a class="btn" href="/infra/images">{{ _("Tüm imajlar") }}</a>
     {% if user.role == "admin" %}
     {% if image.scan_excluded %}
     <form method="post" action="/infra/images/{{ image.digest }}/unexclude" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="btn" type="submit">Taramaya dahil et</button>
+      <button class="btn" type="submit">{{ _("Taramaya dahil et") }}</button>
     </form>
     {% else %}
     {% call confirm_action(
          id="exclude-image",
          action="/infra/images/" ~ image.digest ~ "/exclude",
          csrf_token=csrf_token,
-         trigger_label="Taramadan hariç tut",
-         title="Bu imaj taramadan hariç tutulsun mu?",
-         body="İmaj bundan sonra çekilmez/eşleştirilmez; mevcut bulguları listede kalır ama güncellenmez. Gerekçe denetim kaydına yazılır.",
-         confirm_label="Hariç tut") %}
-      <label for="exclude-image-reason">Gerekçe (zorunlu)</label>
-      <input type="text" id="exclude-image-reason" name="reason" placeholder="örn. kaldırılacak eski sürüm" required>
+         trigger_label=_("Taramadan hariç tut"),
+         title=_("Bu imaj taramadan hariç tutulsun mu?"),
+         body=_("İmaj bundan sonra çekilmez/eşleştirilmez; mevcut bulguları listede kalır ama güncellenmez. Gerekçe denetim kaydına yazılır."),
+         confirm_label=_("Hariç tut")) %}
+      <label for="exclude-image-reason">{{ _("Gerekçe (zorunlu)") }}</label>
+      <input type="text" id="exclude-image-reason" name="reason" placeholder="{{ _('örn. kaldırılacak eski sürüm') }}" required>
     {% endcall %}
     {% endif %}
     {% endif %}
@@ -33,33 +33,33 @@
   <div class="table-wrap">
   <table class="kv">
     <tbody>
-      <tr><td>Digest</td><td><code>{{ image.digest }}</code></td></tr>
-      <tr><td>Durum</td><td>{{ image.status }}{% if image.not_assessed_reason %}: {{ image.not_assessed_reason | image_reason }}{% endif %}</td></tr>
-      <tr><td>Tarama durumu</td><td>
-        {% if image.scan_excluded %}<span class="badge badge-ACCEPTED_RISK">hariç</span>{% if image.scan_exclude_reason %} <span class="hint">{{ image.scan_exclude_reason }}</span>{% endif %}
-        {% else %}<span class="badge badge-RESOLVED">dahil</span>{% endif %}
+      <tr><td>{{ _("Digest") }}</td><td><code>{{ image.digest }}</code></td></tr>
+      <tr><td>{{ _("Durum") }}</td><td>{{ image.status }}{% if image.not_assessed_reason %}: {{ image.not_assessed_reason | image_reason }}{% endif %}</td></tr>
+      <tr><td>{{ _("Tarama durumu") }}</td><td>
+        {% if image.scan_excluded %}<span class="badge badge-ACCEPTED_RISK">{{ _("hariç") }}</span>{% if image.scan_exclude_reason %} <span class="hint">{{ image.scan_exclude_reason }}</span>{% endif %}
+        {% else %}<span class="badge badge-RESOLVED">{{ _("dahil") }}</span>{% endif %}
       </td></tr>
-      <tr><td>İşletim sistemi</td><td>{% if image.os_family %}{{ image.os_family }} {{ image.os_name or '' }}{% if image.eosl %} <span class="badge badge-warning">EOL: sonuçlar eksik olabilir</span>{% endif %}{% else %}-{% endif %}</td></tr>
-      <tr><td>Paket sayısı (envanter)</td><td>{{ image.component_count if image.component_count is not none else '-' }}</td></tr>
-      <tr><td>Envanter kaynağı</td><td>{% if image.acquired_via == 'archive' %}elle içe aktarılan <code>docker save</code> arşivi{% else %}registry (digest ile){% endif %}</td></tr>
-      <tr><td>Sıkıştırılmış boyut</td><td>{% if image.size_bytes %}{{ (image.size_bytes / 1048576) | round(1) }} MB{% else %}-{% endif %}</td></tr>
-      <tr><td>Çekilme / son eşleştirme</td><td>{% if image.pulled_at %}{{ image.pulled_at | ts }}{% else %}-{% endif %} / {% if image.last_matched_at %}{{ image.last_matched_at | ts }} ({{ image.last_match_status }}){% else %}-{% endif %}</td></tr>
-      {% if image.last_error %}<tr><td>Son hata</td><td>{{ image.last_error }}</td></tr>{% endif %}
+      <tr><td>{{ _("İşletim sistemi") }}</td><td>{% if image.os_family %}{{ image.os_family }} {{ image.os_name or '' }}{% if image.eosl %} <span class="badge badge-warning">{{ _("EOL: sonuçlar eksik olabilir") }}</span>{% endif %}{% else %}-{% endif %}</td></tr>
+      <tr><td>{{ _("Paket sayısı (envanter)") }}</td><td>{{ image.component_count if image.component_count is not none else '-' }}</td></tr>
+      <tr><td>{{ _("Envanter kaynağı") }}</td><td>{% if image.acquired_via == 'archive' %}{{ _("elle içe aktarılan") }} <code>docker save</code> {{ _("arşivi") }}{% else %}{{ _("registry (digest ile)") }}{% endif %}</td></tr>
+      <tr><td>{{ _("Sıkıştırılmış boyut") }}</td><td>{% if image.size_bytes %}{{ (image.size_bytes / 1048576) | round(1) }} MB{% else %}-{% endif %}</td></tr>
+      <tr><td>{{ _("Çekilme / son eşleştirme") }}</td><td>{% if image.pulled_at %}{{ image.pulled_at | ts }}{% else %}-{% endif %} / {% if image.last_matched_at %}{{ image.last_matched_at | ts }} ({{ image.last_match_status }}){% else %}-{% endif %}</td></tr>
+      {% if image.last_error %}<tr><td>{{ _("Son hata") }}</td><td>{{ image.last_error }}</td></tr>{% endif %}
     </tbody>
   </table>
   </div>
 </div>
 
 <div class="card" id="running">
-  <h3>Sunucuda çalışan <span class="badge badge-success">kaynak: kesin</span></h3>
+  <h3>{{ _("Sunucuda çalışan") }} <span class="badge badge-success">{{ _("kaynak: kesin") }}</span></h3>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Sunucu</th><th>Ortam</th><th>Container</th><th>İmaj referansı</th><th>Son görülme</th></tr></thead>
+    <thead><tr><th>{{ _("Sunucu") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("Container") }}</th><th>{{ _("İmaj referansı") }}</th><th>{{ _("Son görülme") }}</th></tr></thead>
     <tbody>
       {% for c, h in running %}
       <tr><td><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td><td>{{ h.environment }}</td><td>{{ c.container_name }}</td><td><code>{{ c.image_ref }}</code></td><td><span class="ts">{{ c.last_seen_at | ts }}</span></td></tr>
       {% else %}
-      <tr><td colspan="5">Bu imajı çalıştıran (bilinen) container yok.</td></tr>
+      <tr><td colspan="5">{{ _("Bu imajı çalıştıran (bilinen) container yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -67,71 +67,55 @@
 </div>
 
 <div class="card">
-  <h3>Repo referansları <span class="badge badge-neutral">kaynak: repo / yaklaşık</span></h3>
+  <h3>{{ _("Repo referansları") }} <span class="badge badge-neutral">{{ _("kaynak: repo / yaklaşık") }}</span></h3>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Repo</th><th>Dosya</th><th>Referans</th><th>Not</th></tr></thead>
+    <thead><tr><th>{{ _("Repo") }}</th><th>{{ _("Dosya") }}</th><th>{{ _("Referans") }}</th><th>{{ _("Not") }}</th></tr></thead>
     <tbody>
       {% for r in refs %}
       <tr><td>{{ repo_names.get(r.repo_id, r.repo_id) }}</td><td>{{ r.path }}:{{ r.line_no }}</td><td><code>{{ r.image_name }}</code></td><td>{{ r.note | image_reason if r.note else '' }}</td></tr>
       {% else %}
-      <tr><td colspan="4">Bu imaja referans veren repo yok.</td></tr>
+      <tr><td colspan="4">{{ _("Bu imaja referans veren repo yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
 </div>
 
-<div class="card">
-  <h3>Bulgular</h3>
-  <p class="hint">Açık: {{ counts.open | num }} · yeniden build ile kapanabilir (taban imaj güncellenirse): {{ counts.patch | num }} · düzeltme yok: {{ counts.no_fix | num }}. Düzeltme yok olanlar saklanır (NO_FIX_YET) ve vendor yama yayınlayınca otomatik güncellenir. <strong>Java arşivleri (JAR/WAR/EAR/PAR) taranmaz:</strong> imajdaki Java kütüphaneleri değerlendirilmez; bulgu olmaması temiz demek değildir.</p>
-  <form method="get" action="/infra/images/{{ image.digest }}" class="filter-bar">
-    <label for="q">Paket adı veya CVE</label>
-    <input type="text" name="q" id="q" value="{{ q }}" placeholder="ör. jq, CVE-2026-...">
-    <button class="btn" type="submit">Ara</button>
-    <label for="sev">Önem derecesi</label>
-    <select name="sev" id="sev" class="auto-submit">
-      <option value="" {% if not sev %}selected{% endif %}>Tümü</option>
-      <option value="critical" {% if sev == "critical" %}selected{% endif %}>Kritik</option>
-      <option value="high" {% if sev == "high" %}selected{% endif %}>Yüksek</option>
-      <option value="medium" {% if sev == "medium" %}selected{% endif %}>Orta</option>
-      <option value="low" {% if sev == "low" %}selected{% endif %}>Düşük</option>
-    </select>
-    {% if show_all %}<input type="hidden" name="show" value="all">{% endif %}
-    {% if sort %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">{% endif %}
-  </form>
-  {% if show_all %}
-  <p class="hint">Tüm önem dereceleri gösteriliyor. <a href="/infra/images/{{ image.digest }}">Varsayılan görünüme dön</a></p>
-  {% elif hidden_count %}
-  <p class="hint"><strong>{{ hidden_count | num }}</strong> düşük önemli bulgu (CVSS &lt; 7, KEV değil) gizli — silinmedi. <a href="/infra/images/{{ image.digest }}?show=all">Hepsini göster</a></p>
-  {% endif %}
+<div class="card" id="findings">
+  <h3>{{ _("Bulgular") }}</h3>
+  <p class="hint">{{ _("Açık:") }} <strong>{{ counts.open | num }}</strong>{{ _(", aksiyon alınabilir (CVSS ≥ 7 ve yama var):") }} <strong>{{ counts.actionable | num }}</strong>{{ _(", yeniden build ile kapanabilir:") }} {{ counts.patch | num }}{{ _(", düzeltme yok:") }} {{ counts.no_fix | num }}{{ _(". Düzeltmesi olmayanlar saklanır ve vendor yama yayınlayınca otomatik güncellenir.") }} <strong>{{ _("Java arşivleri (JAR/WAR/EAR/PAR) taranmaz:") }}</strong> {{ _("bulgu olmaması temiz demek değildir.") }}</p>
+  {{ finding_filter_bar(filters, "/infra/images/" ~ image.digest, none, "", sort, dir) }}
+  {{ view_tabs(filters) }}
+  {{ active_filters(filters) }}
   <div class="table-wrap">
   <table>
     <thead><tr>
       <th class="col-num">#</th>
-      {{ sort_th("Paket", "package", "/infra/images/" ~ image.digest, sort, dir, sort_qs) }}
-      <th>Sürüm</th>
-      {{ sort_th("Zafiyet", "cve", "/infra/images/" ~ image.digest, sort, dir, sort_qs) }}
-      {{ sort_th("CVSS", "severity", "/infra/images/" ~ image.digest, sort, dir, sort_qs, default_dir="desc") }}
-      <th>Risk</th><th>Yama</th>
+      {{ sort_th(_("Paket"), "package", "", sort, dir) }}
+      <th>{{ _("Sürüm") }}</th>
+      {{ sort_th(_("Zafiyet"), "cve", "", sort, dir) }}
+      {{ filter_th("CVSS", "sev", filters.sev_options, filters.sev, "severity", sort, dir, "desc") }}
+      {{ filter_th(_("Risk"), "kev", [("1", _("Yalnız KEV (aktif sömürülen)"))], "1" if filters.kev else "") }}
+      {{ filter_th(_("Yama"), "fix", filters.fix_options, filters.fix) }}
     </tr></thead>
     <tbody>
       {% for f in findings %}
       <tr class="row-link" data-href="/infra/findings/{{ f.id }}">
-        <td class="col-num">{{ loop.index }}</td>
+        <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
         <td><a class="row-link-target" href="/infra/findings/{{ f.id }}">{{ f.package_name }}</a></td>
         <td>{{ f.version }}</td>
-        <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
-        <td>{{ f.severity_cvss_score | severity_badge }}</td>
-        <td>{% if f.kev %}{{ kev_badge() }}{% endif %} {{ f.epss_score | epss_badge }}</td>
-        <td>{{ f.fix_status | fix_status_label(f.fix_version) }}</td>
+        <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
+        <td>{{ cvss_cell(f.severity_cvss_score) }}</td>
+        <td><div class="cell-badges">{{ kev_cell(f) }}{{ f.epss_score | epss_badge }}</div></td>
+        <td>{{ fix_cell(f) }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="7">Bu görünümde bulgu yok.</td></tr>
+      <tr><td colspan="7">{{ _("Bu görünümde bulgu yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
-  {{ result_pagination("/infra/images/" ~ image.digest, page, page_size, total, extra_qs) }}
+  {{ result_pagination("", page, page_size, total) }}
 </div>
 {% endblock %}

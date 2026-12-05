@@ -41,7 +41,7 @@ def engine():
 def _clean(engine):
     with engine.begin() as conn:
         for t in ("image_finding_events", "image_findings", "images", "repo_image_refs", "system_heartbeats", "findings",
-                  "api_tokens", "audit_log", "sessions", "users", "repositories", "scan_runs", "advisory_mirror_syncs", "repo_owners"):
+                  "api_tokens", "audit_log", "sessions", "users", "repositories", "scan_runs", "advisory_mirror_syncs"):
             conn.execute(text(f"DELETE FROM {t}"))
     yield
 
@@ -121,9 +121,9 @@ def test_image_detail_default_view_hides_low_but_counts_and_show_all_opens(engin
     c = _client(engine)
     r = c.get(f"/infra/images/{D1}")
     assert r.status_code == 200 and "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text
-    assert "1</strong> düşük önemli bulgu" in r.text
+    assert "1</strong> bulgu bu görünümde gizli" in r.text
     r = c.get(f"/infra/images/{D1}?show=all")
-    assert "CVE-2099-0002" in r.text and "Hepsini göster" not in r.text
+    assert "CVE-2099-0002" in r.text and "Tümünü göster" not in r.text
     assert "svc/Dockerfile" not in r.text  # unresolved ref'in digest'i yok -> bu imajin kullanicisi degil
 
 
@@ -152,7 +152,7 @@ def test_findings_list_filter_and_default_view(engine):
     _seed(engine)
     c = _client(engine)
     r = c.get("/infra/findings")
-    assert "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text and "varsayılan görünümde gizli" in r.text
+    assert "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text and "bulgu bu görünümde gizli" in r.text
     assert "CVE-2099-0002" in c.get("/infra/findings?show=all").text
     assert "Bu filtreye uyan imaj bulgusu yok" in c.get("/infra/findings?status=RESOLVED").text
     assert c.get("/infra/findings?status=BOGUS").status_code == 200  # gecersiz filtre sessizce varsayilana doner

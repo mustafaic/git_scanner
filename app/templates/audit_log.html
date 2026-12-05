@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Denetim kaydı{% endblock %}
+{% block title %}{{ _("Denetim kaydı") }}{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h2>Denetim kaydı</h2>
+  <h2>{{ _("Denetim kaydı") }}</h2>
   <div class="page-actions">
-    <a class="btn" href="/audit-log/export.csv">CSV indir</a>
+    <a class="btn" href="/audit-log/export.csv">{{ _("CSV indir") }}</a>
   </div>
 </div>
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>Zaman</th><th>Aktör</th><th>Eylem</th><th>Hedef</th><th>Detay</th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Aktör") }}</th><th>{{ _("Eylem") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Detay") }}</th></tr></thead>
   <tbody>
     {% for e in entries %}
     <tr>
@@ -21,13 +21,13 @@
       <td>{{ e.detail or "-" }}</td>
     </tr>
     {% else %}
-    <tr><td colspan="6">Henüz denetim kaydı yok.</td></tr>
+    <tr><td colspan="6">{{ _("Henüz denetim kaydı yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>
 </div>
 <p>
-  {% if page > 1 %}<a href="/audit-log?page={{ page - 1 }}">&larr; Önceki</a>{% endif %}
-  {% if has_more %} | <a href="/audit-log?page={{ page + 1 }}">Sonraki &rarr;</a>{% endif %}
+  {% if page > 1 %}<a href="/audit-log?page={{ page - 1 }}">{{ _("&larr; Önceki") }}</a>{% endif %}
+  {% if has_more %} | <a href="/audit-log?page={{ page + 1 }}">{{ _("Sonraki &rarr;") }}</a>{% endif %}
 </p>
 {% endblock %}

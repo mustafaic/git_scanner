@@ -536,9 +536,16 @@ def test_netbox_settings_encrypt_key_and_never_render_it_back(session, monkeypat
 
 def test_category_analytics_pages_show_their_own_findings_and_escape_names(session):
     _seed_all(session)
+    # Analiz tablolari "aksiyon alinabilir" bulgulari gosterir (CVSS >= 7 VE yama var).
+    sca = session.execute(select(Finding).where(Finding.canonical_vulnerability_id == "GHSA-aaaa-bbbb-cccc")).scalar_one()
+    sca.severity_cvss_score, sca.fix_status, sca.fix_version = 9.8, "PATCH_AVAILABLE", "4.17.21"
+    for row in [*session.execute(select(ImageFinding)).scalars(), *session.execute(select(HostFinding)).scalars()]:
+        row.severity_cvss_score, row.fix_status, row.fix_version = 9.8, "PATCH_AVAILABLE", "9.9.9"
+    session.commit()
     client = _client(session, "viewer")
+    # "Sahipler" (owner filtresi) 2026-12-06'da kaldirildi: eski parametre yok sayilir.
     redirect = client.get("/analytics?owner=a&b", follow_redirects=False)
-    assert redirect.status_code == 303 and redirect.headers["location"] == "/analytics/repos?owner=a"
+    assert redirect.status_code == 303 and redirect.headers["location"] == "/analytics/repos"
     repos = client.get("/analytics/repos").text
     images = client.get("/analytics/images").text
     servers = client.get("/analytics/servers").text

@@ -15,6 +15,7 @@ from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.image_usage import digests_in_use, repo_digest_expr
 from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import Host, HostFinding, HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, SystemHeartbeat
+from core.view_policy import actionable_clause
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
@@ -104,15 +105,16 @@ def container_assessments(
 
 
 def open_counts_by_digest(db: DbSession) -> Dict[str, Dict[str, int]]:
-    """digest -> {open, patch, no_fix, kev}: 'yama var' = imaji guncel tabanla yeniden insa ederek kapanabilecek bulgu sayisi."""
+    """digest -> {open, patch, no_fix, kev, actionable}: 'yama var' = imaji guncel tabanla yeniden insa
+    ederek kapanabilecek bulgu sayisi; 'actionable' = bunlarin CVSS >= 7 olanlari (core.view_policy)."""
     rows = db.execute(
         select(
             ImageFinding.image_digest, func.count(), func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
             func.count().filter(ImageFinding.fix_status.in_(["NO_FIX_YET", "WONT_FIX", "FIX_UNKNOWN"])),
-            func.count().filter(ImageFinding.kev.is_(True)),
+            func.count().filter(ImageFinding.kev.is_(True)), func.count().filter(actionable_clause(ImageFinding)),
         ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES)).group_by(ImageFinding.image_digest)
     ).all()
-    return {d: {"open": o, "patch": p, "no_fix": n, "kev": k} for d, o, p, n, k in rows}
+    return {d: {"open": o, "patch": p, "no_fix": n, "kev": k, "actionable": a} for d, o, p, n, k, a in rows}
 
 
 def image_coverage(db: DbSession, host_scan_enabled: bool = False) -> Dict[str, Any]:

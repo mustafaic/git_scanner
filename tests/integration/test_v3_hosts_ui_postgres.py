@@ -53,7 +53,7 @@ def _clean(engine):
     with engine.begin() as conn:
         for t in ("host_finding_events", "host_findings", "host_scans", "raw_collections", "collection_jobs", "image_instances",
                   "hosts", "findings", "image_findings", "api_tokens", "audit_log",
-                  "sessions", "users", "repositories", "scan_runs", "advisory_mirror_syncs", "repo_owners", "system_heartbeats", "settings"):
+                  "sessions", "users", "repositories", "scan_runs", "advisory_mirror_syncs", "system_heartbeats", "settings"):
             conn.execute(text(f"DELETE FROM {t}"))
     yield
 
@@ -176,8 +176,10 @@ def test_detail_shows_pinned_fingerprint_eol_third_party_and_hides_low_severity(
     r = c.get(f"/infra/servers/{hid}")
     assert r.status_code == 200
     assert parse_host_key(_key())[2] in r.text and "EOL" in r.text and "docker-ce" in r.text
-    assert "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text and "düşük önemli bulgu" in r.text
+    # Varsayilan gorunum "aksiyon alinabilir" (CVSS >= 7 VE yama var); gizlenen sayi ekranda.
+    assert "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text and "bulgu bu görünümde gizli" in r.text
     assert "CVE-2099-0002" in c.get(f"/infra/servers/{hid}?show=all").text
+    assert "CVE-2099-0002" in c.get(f"/infra/servers/{hid}?view=all").text
     assert "ESM gerekli" in c.get(f"/infra/servers/{hid}?show=all").text
 
 
@@ -346,7 +348,9 @@ def test_host_findings_list_default_view_and_filters(engine):
     _seed_host(engine)
     c = _client(engine, "viewer")
     r = c.get("/infra/host-findings")
-    assert "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text and "varsayılan görünümde gizli" in r.text
+    assert "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text and "bulgu bu görünümde gizli" in r.text
+    assert "CVE-2099-0002" not in c.get("/infra/host-findings?view=risk").text  # CVSS 3.0, KEV degil
+    assert "CVE-2099-0002" in c.get("/infra/host-findings?fix=NO_FIX_YET").text  # acik filtre -> tum siddetler
     assert "CVE-2099-0002" in c.get("/infra/host-findings?show=all").text
     assert "uyan sunucu bulgusu yok" in c.get("/infra/host-findings?status=RESOLVED").text
     assert c.get("/infra/host-findings?status=BOGUS").status_code == 200

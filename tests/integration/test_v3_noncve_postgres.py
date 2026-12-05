@@ -142,7 +142,7 @@ def test_non_cve_findings_visible_in_default_view_listing_export_and_search(engi
     page_all = client.get("/findings?show=all").text
     for vid in EXPECTED:
         assert vid in page_all, f"{vid} /findings?show=all icinde yok"
-    page_default = client.get("/findings").text
+    page_default = client.get("/findings?view=risk").text  # R6 yuksek risk gorunumu
     for vid in EXPECTED:
         # R6: gizli olabilecek tek durum CVSS<7 skorlu kayit; skorsuz/NEEDS_REVIEW olanlar HER ZAMAN gorunur
         assert vid in page_default or vid in scored_low

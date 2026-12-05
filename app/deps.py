@@ -5,9 +5,11 @@ modulune import BAGIMLILIGI yoktur (sadece core.* ve kendi modelleri)."""
 
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
+from urllib.parse import urlencode
 
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi.templating import Jinja2Templates
@@ -21,16 +23,51 @@ from core.config import load_settings
 from core.db import session_scope
 from core.lockfile_parser import display_vulnerability_id
 from core.models import Repository, User
+from app import i18n, list_filters
+from app.i18n import N_, gettext as _
 
 SESSION_COOKIE_NAME = "session_id"
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+i18n.install(templates.env)
 templates.env.filters["cve_id"] = display_vulnerability_id
+
+# Render edilen istegin kendisi: `url_with` (asagida) mevcut query string'i buradan okur.
+# Starlette TemplateResponse sablonu kurucusunda (render_page icinde, senkron) cizer, bu
+# yuzden contextvar render boyunca gecerlidir -- ithal edilen makrolar da (baglamsiz
+# import) ayni degeri gorur.
+_current_request: contextvars.ContextVar[Optional[Request]] = contextvars.ContextVar("current_request", default=None)
+
+
+def url_with(**changes: Any) -> str:
+    """Mevcut sayfanin URL'si, query parametreleri `changes` ile degistirilmis olarak.
+    Degeri None/"" olan parametre kaldirilir; `page` acikca verilmedikce sifirlanir
+    (filtre/siralama degisince 1. sayfaya donulur). Liste filtreleri, siralama basliklari
+    ve sayfalama hep bunu kullanir -- elle "a=1&b=2" string'i kurulmaz."""
+    request = _current_request.get()
+    if request is None:
+        return "?" + urlencode({k: v for k, v in changes.items() if v not in (None, "")})
+    params = {k: v for k, v in request.query_params.items()}
+    if "page" not in changes:
+        params.pop("page", None)
+    for key, value in changes.items():
+        if value is None or value == "" or value is False:
+            params.pop(key, None)
+        else:
+            params[key] = "1" if value is True else str(value)
+    query = urlencode(params)
+    return request.url.path + ("?" + query if query else "")
+
+
+templates.env.globals["url_with"] = url_with
+templates.env.globals["VIEW_LABELS"] = list_filters.VIEW_LABELS
+templates.env.globals["VIEW_HINTS"] = list_filters.VIEW_HINTS
+templates.env.filters["sev_bucket"] = list_filters.sev_bucket
 
 
 def severity_badge(score: object) -> Markup:
-    """CVSS skorunu renkli bir rozete cevirir (Critical/High/Medium/Low) --
+    """CVSS skorunu renkli bir rozete cevirir (Kritik/Yuksek/Orta/Dusuk) --
     UI'da duz metin yerine tek bakista siddeti gosterir. Skor yoksa (None)
     notr bir "-" doner."""
     if score is None or score == "":
@@ -40,46 +77,46 @@ def severity_badge(score: object) -> Markup:
     except (TypeError, ValueError):
         return Markup(f'<span class="muted">{escape(score)}</span>')
     if numeric >= 9.0:
-        css_class, label = "sev-critical", "Kritik"
+        css_class, label = "sev-critical", N_("Kritik")
     elif numeric >= 7.0:
-        css_class, label = "sev-high", "Yüksek"
+        css_class, label = "sev-high", N_("Yüksek")
     elif numeric >= 4.0:
-        css_class, label = "sev-medium", "Orta"
+        css_class, label = "sev-medium", N_("Orta")
     else:
-        css_class, label = "sev-low", "Düşük"
+        css_class, label = "sev-low", N_("Düşük")
     formatted = f"{numeric:g}"
-    return Markup(
-        f'<span class="badge cvss {css_class}" title="CVSS {formatted}: {label} önem">{formatted}</span>'
-    )
+    title = _("CVSS {score}: {label} önem").format(score=formatted, label=_(label))
+    return Markup(f'<span class="badge cvss {css_class}" title="{escape(title)}">{formatted}</span>')
 
 
 templates.env.filters["severity_badge"] = severity_badge
 
-# Durum rozetleri: ham enum (OPEN, RESOLVED ...) yerine Turkce, sade etiket.
+# Durum rozetleri: ham enum (OPEN, RESOLVED ...) yerine okunur etiket (arayuz dilinde).
 # Ham kod `title`'da kalir (uzman kullanici / dokumantasyon eslemesi icin).
 # Renk ailesi tokens.css "RENK ANLAM SOZLUGU"nu izler: "Acik" bir alarm
 # DEGIL, bekleyen istir (info); kirmizi yalniz gercek problem icin.
 _LIFECYCLE_LABELS: dict[str, str] = {
-    "OPEN": "Açık",
-    "IN_PROGRESS": "Üzerinde çalışılıyor",
-    "RESOLVED": "Çözüldü",
-    "REOPENED": "Yeniden açıldı",
-    "FALSE_POSITIVE": "Yanlış alarm",
-    "NOT_AFFECTED": "Etkilenmiyor",
-    "ACCEPTED_RISK": "Risk kabul edildi",
-    "ROTATED": "Anahtar yenilendi",
-    "NEEDS_REVIEW": "İnceleme gerekli",
-    "VERIFIED": "Doğrulandı",
+    "OPEN": N_("Açık"),
+    "IN_PROGRESS": N_("Üzerinde çalışılıyor"),
+    "RESOLVED": N_("Çözüldü"),
+    "REOPENED": N_("Yeniden açıldı"),
+    "FALSE_POSITIVE": N_("Yanlış alarm"),
+    "NOT_AFFECTED": N_("Etkilenmiyor"),
+    "ACCEPTED_RISK": N_("Risk kabul edildi"),
+    "ROTATED": N_("Anahtar yenilendi"),
+    "NEEDS_REVIEW": N_("İnceleme gerekli"),
+    "VERIFIED": N_("Doğrulandı"),
 }
 
 
 def status_label(status: object) -> str:
-    """Bulgu yasam dongusu durumunun Turkce etiketi (select option'lari icin)."""
-    return _LIFECYCLE_LABELS.get(str(status), str(status))
+    """Bulgu yasam dongusu durumunun okunur etiketi (select option'lari icin)."""
+    key = str(status)
+    return _(_LIFECYCLE_LABELS[key]) if key in _LIFECYCLE_LABELS else key
 
 
 def status_badge(status: object) -> Markup:
-    """Bulgu durum rozeti: `badge-<KOD>` sinifi (renk) + Turkce etiket + title'da ham kod."""
+    """Bulgu durum rozeti: `badge-<KOD>` sinifi (renk) + okunur etiket + title'da ham kod."""
     if not status:
         return Markup('<span class="muted">-</span>')
     key = str(status)
@@ -89,19 +126,20 @@ def status_badge(status: object) -> Markup:
 
 
 templates.env.filters["status_label"] = status_label
+templates.env.filters["status_options"] = lambda statuses: [(s, status_label(s)) for s in statuses]
 templates.env.filters["status_badge"] = status_badge
 
 # Bulgu olay gecmisi (finding_events.event_type): ham kod yerine okunur etiket.
 _EVENT_LABELS: dict[str, str] = {
-    "CREATED": "Bulundu",
-    "RESOLVED": "Çözüldü",
-    "REOPENED": "Yeniden açıldı",
-    "KEV_ADDED": "KEV listesine eklendi",
-    "SUPPRESSED": "Bastırıldı",
-    "ROTATED": "Anahtar yenilendi",
-    "REMOVED_FROM_CODE": "Koddan silindi",
-    "REAPPEARED_IN_CODE": "Kodda yeniden görüldü",
-    "HOST_REMOVED": "Sunucu silindi",
+    "CREATED": N_("Bulundu"),
+    "RESOLVED": N_("Çözüldü"),
+    "REOPENED": N_("Yeniden açıldı"),
+    "KEV_ADDED": N_("KEV listesine eklendi"),
+    "SUPPRESSED": N_("Bastırıldı"),
+    "ROTATED": N_("Anahtar yenilendi"),
+    "REMOVED_FROM_CODE": N_("Koddan silindi"),
+    "REAPPEARED_IN_CODE": N_("Kodda yeniden görüldü"),
+    "HOST_REMOVED": N_("Sunucu silindi"),
 }
 
 
@@ -109,26 +147,26 @@ def event_label(code: object) -> Markup:
     if not code:
         return Markup('<span class="muted">-</span>')
     key = str(code)
-    label = _EVENT_LABELS.get(key) or _LIFECYCLE_LABELS.get(key) or key
-    return Markup(f'<span title="{escape(key)}">{escape(label)}</span>')
+    label = _EVENT_LABELS.get(key) or _LIFECYCLE_LABELS.get(key)
+    return Markup(f'<span title="{escape(key)}">{escape(_(label) if label else key)}</span>')
 
 
 templates.env.filters["event_label"] = event_label
 
 # Tarama kosusu / toplama durumlari (scan_runs, host_scans, jobs).
 _RUN_STATUS: dict[str, tuple[str, str]] = {
-    "success": ("badge-success", "Başarılı"),
-    "partial": ("badge-warning", "Kısmi"),
-    "failed": ("badge-danger", "Başarısız"),
-    "needs_review": ("badge-warning", "İnceleme gerekli"),
-    "collected": ("badge-success", "Toplandı"),
-    "collect_failed": ("badge-danger", "Toplanamadı"),
-    "inventory": ("badge-neutral", "Yalnız envanter"),
-    "pending": ("badge-neutral", "Bekliyor"),
-    "running": ("badge-info", "Sürüyor"),
-    "done": ("badge-success", "Tamamlandı"),
-    "cancelled": ("badge-neutral", "İptal edildi"),
-    "ok": ("badge-success", "Başarılı"),
+    "success": ("badge-success", N_("Başarılı")),
+    "partial": ("badge-warning", N_("Kısmi")),
+    "failed": ("badge-danger", N_("Başarısız")),
+    "needs_review": ("badge-warning", N_("İnceleme gerekli")),
+    "collected": ("badge-success", N_("Toplandı")),
+    "collect_failed": ("badge-danger", N_("Toplanamadı")),
+    "inventory": ("badge-neutral", N_("Yalnız envanter")),
+    "pending": ("badge-neutral", N_("Bekliyor")),
+    "running": ("badge-info", N_("Sürüyor")),
+    "done": ("badge-success", N_("Tamamlandı")),
+    "cancelled": ("badge-neutral", N_("İptal edildi")),
+    "ok": ("badge-success", N_("Başarılı")),
 }
 
 
@@ -136,8 +174,9 @@ def run_status_badge(status: object) -> Markup:
     if not status:
         return Markup('<span class="muted">-</span>')
     key = str(status)
-    css_class, label = _RUN_STATUS.get(key, ("badge-neutral", key))
-    return Markup(f'<span class="badge {css_class}" title="{escape(key)}">{escape(label)}</span>')
+    css_class, label = _RUN_STATUS.get(key, ("badge-neutral", ""))
+    text = _(label) if label else key
+    return Markup(f'<span class="badge {css_class}" title="{escape(key)}">{escape(text)}</span>')
 
 
 templates.env.filters["run_status_badge"] = run_status_badge
@@ -153,9 +192,8 @@ def kev_badge(count: object = None) -> Markup:
     """CISA KEV (aktif olarak somurulen) rozeti -- uygulamadaki tek "alarm"
     rozeti: dolu kritik renk + uyari ikonu (renk tek basina anlam tasimaz)."""
     suffix = f" {escape(count)}" if count not in (None, "") else ""
-    return Markup(
-        f'<span class="badge badge-kev" title="CISA KEV: aktif olarak sömürülüyor">{_ICON_ALERT}KEV{suffix}</span>'
-    )
+    title = escape(_("CISA KEV: aktif olarak sömürülüyor"))
+    return Markup(f'<span class="badge badge-kev" title="{title}">{_ICON_ALERT}KEV{suffix}</span>')
 
 
 templates.env.globals["kev_badge"] = kev_badge
@@ -167,20 +205,20 @@ templates.env.globals["kev_badge"] = kev_badge
 # Yalniz eyleme donuk durum (yama var) renk tasir; "yama yok" bir uyari
 # degil bir bilgidir (her satirda turuncu rozet alarm yorgunlugu yaratiyordu).
 _FIX_STATUS_STYLE: dict[str, tuple[str, str]] = {
-    "PATCH_AVAILABLE": ("badge-success", "Yama var"),
-    "NO_FIX_YET": ("badge-neutral", "Henüz yama yok"),
-    "FIX_UNKNOWN": ("badge-neutral", "Bilinmiyor"),
-    "WONT_FIX": ("badge-neutral", "Düzeltilmeyecek"),
-    "CONSTRAINT_BLOCKED": ("badge-warning", "Sürüm kısıtı"),
-    "WORKAROUND": ("badge-info", "Geçici çözüm var"),
+    "PATCH_AVAILABLE": ("badge-success", N_("Yama var")),
+    "NO_FIX_YET": ("badge-neutral", N_("Henüz yama yok")),
+    "FIX_UNKNOWN": ("badge-neutral", N_("Bilinmiyor")),
+    "WONT_FIX": ("badge-neutral", N_("Düzeltilmeyecek")),
+    "CONSTRAINT_BLOCKED": ("badge-warning", N_("Sürüm kısıtı")),
+    "WORKAROUND": ("badge-info", N_("Geçici çözüm var")),
 }
 _FIX_STATUS_TOOLTIP: dict[str, str] = {
-    "PATCH_AVAILABLE": "Bu bileşen için düzeltilmiş bir sürüm yayınlanmış.",
-    "NO_FIX_YET": "Yayıncı/topluluk henüz bir düzeltme yayınlamadı -- şu an güncellenecek bir sürüm yok. İzlemeye devam edin, varsa geçici bir önlem uygulayın.",
-    "FIX_UNKNOWN": "Düzeltme bilgisi güvenilir şekilde belirlenemedi (ekosistem veya sürüm formatı desteklenmiyor olabilir).",
-    "WONT_FIX": "Yayıncı bu zafiyeti düzeltmeyeceğini belirtmiş.",
-    "CONSTRAINT_BLOCKED": "Düzeltilmiş sürüm var ama mevcut sürüm kısıtlamaları (ör. major sürüm atlaması) nedeniyle otomatik önerilemiyor.",
-    "WORKAROUND": "Resmi bir yama yok ama bilinen bir geçici çözüm (workaround) var.",
+    "PATCH_AVAILABLE": N_("Bu bileşen için düzeltilmiş bir sürüm yayınlanmış."),
+    "NO_FIX_YET": N_("Yayıncı/topluluk henüz bir düzeltme yayınlamadı -- şu an güncellenecek bir sürüm yok. İzlemeye devam edin, varsa geçici bir önlem uygulayın."),
+    "FIX_UNKNOWN": N_("Düzeltme bilgisi güvenilir şekilde belirlenemedi (ekosistem veya sürüm formatı desteklenmiyor olabilir)."),
+    "WONT_FIX": N_("Yayıncı bu zafiyeti düzeltmeyeceğini belirtmiş."),
+    "CONSTRAINT_BLOCKED": N_("Düzeltilmiş sürüm var ama mevcut sürüm kısıtlamaları (ör. major sürüm atlaması) nedeniyle otomatik önerilemiyor."),
+    "WORKAROUND": N_("Resmi bir yama yok ama bilinen bir geçici çözüm (workaround) var."),
 }
 
 
@@ -192,23 +230,22 @@ def fix_status_label(status: object, fix_version: object = None) -> Markup:
     if not status:
         return Markup('<span class="muted">-</span>')
     key = str(status)
-    css_class, label = _FIX_STATUS_STYLE.get(key, ("badge-neutral", key))
-    tooltip = _FIX_STATUS_TOOLTIP.get(key, "")
+    css_class, label = _FIX_STATUS_STYLE.get(key, ("badge-neutral", ""))
+    label = _(label) if label else key
+    tooltip = _(_FIX_STATUS_TOOLTIP[key]) if key in _FIX_STATUS_TOOLTIP else ""
     text = escape(label)
     if key == "PATCH_AVAILABLE" and fix_version:
         text = Markup(f"{escape(label)}: {escape(fix_version)}")
-        tooltip = f"{tooltip} {fix_version} sürümüne güncelleyin."
+        tooltip = f"{tooltip} " + _("{version} sürümüne güncelleyin.").format(version=fix_version)
     return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">{text}</span>')
 
 
 templates.env.filters["fix_status_label"] = fix_status_label
 
 # EPSS (Exploit Prediction Scoring System): bir CVE'nin onumuzdeki 30 gunde
-# gercekten istismar edilme olasiligi tahmini. DB'de zaten toplanıyordu
-# (core.models.Finding.epss_score) ama panelde hic gosterilmiyordu --
-# KEV (zaten sömürülüyor) ile EPSS (sömürülme olasılığı) birlikte,
-# CVSS'in (teorik şiddet) yanına, "gerçekten önemli mi" sorusuna somut bir
-# sinyal daha ekliyor.
+# gercekten istismar edilme olasiligi tahmini. KEV (zaten somuruluyor) ile EPSS
+# (somurulme olasiligi) birlikte, CVSS'in (teorik siddet) yanina "gercekten onemli mi"
+# sorusuna somut bir sinyal daha ekliyor.
 def epss_badge(score: object) -> Markup:
     if score is None or score == "":
         return Markup("")
@@ -217,17 +254,18 @@ def epss_badge(score: object) -> Markup:
     except (TypeError, ValueError):
         return Markup("")
     if numeric >= 0.10:
-        css_class, label = "badge-danger", "Yüksek"
+        css_class, label = "badge-danger", _("Yüksek")
     elif numeric >= 0.01:
-        css_class, label = "badge-warning", "Orta"
+        css_class, label = "badge-warning", _("Orta")
     else:
-        css_class, label = "badge-neutral", "Düşük"
-    pct = f"{numeric * 100:.1f}".replace(".", ",")
-    tooltip = (
-        f"EPSS %{pct}: önümüzdeki 30 gün içinde gerçekten istismar edilme olasılığı tahmini "
-        f"(first.org). {label} olasılık."
-    )
-    return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">EPSS {label} %{pct}</span>')
+        css_class, label = "badge-neutral", _("Düşük")
+    if i18n.current_lang() == "en":
+        pct = f"{numeric * 100:.1f}%"
+    else:
+        pct = "%" + f"{numeric * 100:.1f}".replace(".", ",")
+    tooltip = _("EPSS {pct}: önümüzdeki 30 gün içinde gerçekten istismar edilme olasılığı tahmini (first.org). {label} olasılık.").format(
+        pct=pct, label=label)
+    return Markup(f'<span class="badge {css_class}" title="{escape(tooltip)}">EPSS {escape(label)} {pct}</span>')
 
 
 templates.env.filters["epss_badge"] = epss_badge
@@ -265,35 +303,43 @@ def age_label(seconds: object) -> str:
         return "-"
     value = max(int(float(seconds)), 0)  # type: ignore[arg-type]
     if value < 90:
-        return f"{value} sn"
+        return _("{n} sn").format(n=value)
     if value < 90 * 60:
-        return f"{round(value / 60)} dk"
+        return _("{n} dk").format(n=round(value / 60))
     if value < 48 * 3600:
-        return f"{round(value / 3600)} sa"
-    return f"{round(value / 86400)} gün"
+        return _("{n} sa").format(n=round(value / 3600))
+    return _("{n} gün").format(n=round(value / 86400))
 
 
 templates.env.filters["age"] = age_label
 
 
 def format_number(value: object) -> str:
-    """Buyuk tam sayilari TR okunurluguyle gosterir: 3886 -> "3.886". Sayi
-    degilse (ör. zaten "-" veya bos) oldugu gibi doner -- stat kutulari ve
-    donut merkezleri bazen sayi olmayan bir yer tutucu da alabiliyor."""
+    """Buyuk tam sayilari arayuz dilinin okunurluguyla gosterir: TR 3886 -> "3.886",
+    EN -> "3,886". Sayi degilse (ör. zaten "-" veya bos) oldugu gibi doner."""
     try:
-        return f"{int(value):,}".replace(",", ".")
+        formatted = f"{int(value):,}"
     except (TypeError, ValueError):
         return str(value)
+    return formatted if i18n.current_lang() == "en" else formatted.replace(",", ".")
 
 
 templates.env.filters["num"] = format_number
 
+
+def percent(value: object) -> str:
+    """Yuzde gosterimi arayuz diline gore: TR "%12.5", EN "12.5%"."""
+    return f"{value}%" if i18n.current_lang() == "en" else f"%{value}"
+
+
+templates.env.filters["pct"] = percent
+
 _RUNTIME_REASONS = {
-    "kubernetes_or_cri": "Kubernetes / CRI-O kurulu: bu container'lar listelenmez ve taranmaz",
-    "podman_rootless_invisible": "Podman: rootless container'lar görünmez",
-    "containerd_without_docker": "Docker olmadan containerd: container'lar listelenmez",
+    "kubernetes_or_cri": N_("Kubernetes / CRI-O kurulu: bu container'lar listelenmez ve taranmaz"),
+    "podman_rootless_invisible": N_("Podman: rootless container'lar görünmez"),
+    "containerd_without_docker": N_("Docker olmadan containerd: container'lar listelenmez"),
 }
-templates.env.filters["runtime_reason"] = lambda code: _RUNTIME_REASONS.get(str(code), str(code))
+templates.env.filters["runtime_reason"] = lambda code: _(_RUNTIME_REASONS[str(code)]) if str(code) in _RUNTIME_REASONS else str(code)
 
 _settings = load_settings()
 
@@ -342,7 +388,11 @@ def render_page(
     kullanir) ve `user`'i context'e ekler (nav/RBAC gorunurlugu icin)."""
     csrf_token, is_new = ensure_csrf_token(request)
     full_context = {"user": user, "csrf_token": csrf_token, **context}
-    response = templates.TemplateResponse(request, name, full_context, status_code=status_code)
+    token = _current_request.set(request)
+    try:
+        response = templates.TemplateResponse(request, name, full_context, status_code=status_code)
+    finally:
+        _current_request.reset(token)
     if is_new:
         set_csrf_cookie(response, csrf_token, cookie_secure=_settings.session_cookie_secure)
     return response

@@ -193,6 +193,13 @@ kapsamı dışında tutuldu (kural 11).
 
 ## 13. A5 sahip yönlendirme: CODEOWNERS otomatik tespiti kapsam dışı (2026-11-09)
 
+> **GÜNCELLEME (2026-12-06, kullanıcı kararı):** Repo sahip eşlemesi ("Sahipler"
+> menüsü, CSV içe aktarma, analizdeki sahip filtresi, Kapsam'daki "sahipsiz
+> repolar" listesi ve Etki alanı'ndaki sahip sütunu) uygulamadan TAMAMEN
+> kaldırıldı; `repo_owners` tablosu migration 0018 ile silindi. Aşağıdaki
+> bölüm tarihsel kayıttır. Sunucu kaydındaki serbest metin `hosts.owner`
+> alanı bu özellikten bağımsızdır ve korunmuştur.
+
 **Karar:** master_prompt.md 6 (A5) sıralaması "CODEOWNERS → GitHub
 team/depo eşlemesi (kullanılabilirse) → içe aktarılabilir (CSV) → 'sahipsiz'
 listesi" şeklinde. Bu turda SADECE CSV import uygulandı (`app/routes_owners.py`,
