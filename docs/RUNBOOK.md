@@ -1,27 +1,162 @@
 # RUNBOOK.md
 
-İşletim rehberi (master_prompt.md 7 — Aşama 5 deliverable). Tüm komutlar
-`deploy/` dizininden çalıştırılır (`cd deploy`).
+İşletim rehberi (master_prompt.md 7 — Aşama 5 deliverable). Kısa `docker compose ...`
+komutları `deploy/` dizininden çalıştırılır (`cd deploy`); `-f deploy/docker-compose.yml` içerenler repo kökünden.
 
-## 1. Kurulum (ilk kez)
+## 1. Kurulum: şirket sunucusu (ilk kez)
 
-1. `.env` dosyasını oluşturun (`deploy/.env`, git'e girmez):
-   ```
-   POSTGRES_USER=scanner
-   POSTGRES_PASSWORD=<güçlü-bir-parola>
-   POSTGRES_DB=scanner
-   GITHUB_API_BASE_URL=https://api.github.com
-   GITHUB_APP_ID=<app-id>
-   GITHUB_APP_INSTALLATION_ID=<installation-id>
-   GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/<key-dosya-adı>.pem
-   SESSION_COOKIE_SECURE=false   # SADECE yerel/HTTP dev ortamı; TLS'in ardındaysa true
-   BACKUP_ENCRYPTION_KEY_PATH=/run/secrets/backup_encryption_key
-   ```
-2. `docker compose build` (tüm servisler).
-3. `docker compose up -d postgres` → sağlıklı olmasını bekleyin.
-4. `docker compose run --rm migrate` (şema oluşturulur, `alembic upgrade head`).
-5. `docker compose up -d app orchestrator watchdog worker`.
-6. `curl http://localhost:8081/healthz` ve `curl http://localhost:8080/healthz` → `{"status":"ok"}`.
+Platform şirketteki tek bir Linux sunucuda çalışır. Kapsam kademeli büyür: önce repolar, sonra birkaç sunucu
+ve container'ları, en son 15-20 sunucu (§1.9). Bu bölümdeki komutlar **repo kökünden** çalıştırılır
+(`-f deploy/docker-compose.yml`; compose `deploy/.env`'i kendiliğinden okur, proje adı `deploy` olur).
+
+### 1.1 Makine
+
+| | Öneri | Not |
+|---|---|---|
+| İşletim sistemi | Ubuntu 22.04/24.04 LTS ya da Debian 12 | Docker Engine + compose v2 eklentisi (Docker Desktop değil) |
+| CPU | 4 vCPU | Tarama sırasında 1-2 çekirdek dolar, boşta ~0 |
+| RAM | 8 GB (en az 6) | Worker işleri **sırayla** yapar: RAM sunucu sayısıyla artmaz, yalnız süre uzar. Worker `/tmp`'si tmpfs'tir (2 GB'a kadar RAM) |
+| Disk | 80 GB, `/var/lib/docker` aynı diskte | Zafiyet DB'leri ~12 GB (Grype ~7.5, Trivy ~3.8, OSV ~0.3), imajlar ~5 GB, geçici imaj çekimi ≤1.5 GB (`IMAGE_MIN_FREE_BYTES` 3 GB altına inince çekim durur) |
+
+Bu boyut 20 sunucuya kadar yeter (2 repo + lab ile ölçüldü, 20 sunucu için tahmin): boşta ~1.2 GB RAM,
+tarama sırasında 4-6 GB. Günlük tarama 20 sunucuda ~1-2 saat sürer (ilk tur 2-4 saat).
+
+### 1.2 Kurulumdan önce BT ekibinden istenecekler
+
+1. **Dış erişim (:443)** tarama sunucusundan: `deploy/proxy/egress-allow/domains.txt` listesi (GitHub, OSV, KEV,
+   EPSS, Trivy DB, Grype DB). Engelli kalırsa DB'ler güncellenmez ve bulgular kapanmaz (§5, §14).
+2. **Panel erişimi:** bir DNS adı (ör. `secscan.sirket.local`) ve kurum CA'sından TLS sertifikası (§1.7).
+3. **GitHub:** organizasyona GitHub App kurulumu (§2) ya da repo bazında okuma yetkili PAT (§2b).
+4. **Kademe 1b ve sonrası için:** kurum registry'sinde pull-only robot hesabı (§12); tarama sunucusundan hedef
+   sunuculara SSH (22) güvenlik duvarı izni; SOC bildirimi ve hedef sunucu sahiplerinden **yazılı onay** (§13).
+5. **Bildirim:** SMTP bilgileri (§17.1) ve/veya Teams webhook.
+
+### 1.3 Kod
+
+```bash
+sudo mkdir -p /opt/secscan && sudo chown "$USER" /opt/secscan
+git clone https://github.com/mustafaic/git_scanner.git /opt/secscan   # repo özelse okuma yetkili token/deploy key
+cd /opt/secscan
+git log -1 --oneline   # kurulan sürümü not edin
+```
+
+### 1.4 Sırlar
+
+Hepsi git dışında kalır (`.gitignore`). Anahtarları ayrıca parola yöneticisine de kaydedin; özellikle
+`backup_encryption_key` kaybolursa eski yedekler açılamaz.
+
+```bash
+# Dört Fernet anahtarı (her biri AYRI; açıklamalar deploy/secrets/README.md)
+for k in backup teams repo_token netbox; do
+  openssl rand -base64 32 | tr '+/' '-_' > deploy/secrets/${k}_encryption_key
+done
+chmod 0400 deploy/secrets/*_encryption_key
+
+# GitHub App özel anahtarı (§2)
+cp <indirilen>.pem deploy/secrets/github_app_private_key.pem && chmod 0400 deploy/secrets/github_app_private_key.pem
+
+# Executor DB parolası (SSH anahtarları kademe 1b'de, §13.1)
+openssl rand -base64 33 > deploy/executor-secrets/db/password
+sudo chown 10002 deploy/executor-secrets/db/password && sudo chmod 0400 deploy/executor-secrets/db/password
+```
+
+`openssl` ile üretilen anahtar `Fernet.generate_key()` çıktısıyla aynı biçimdedir (32 bayt, URL-safe base64);
+orchestrator imajında doğrulandı.
+
+### 1.5 `.env`
+
+```bash
+cp deploy/.env.example deploy/.env && chmod 0600 deploy/.env
+```
+
+Kademe 1a için değiştirilecekler (geri kalan varsayılanlar kalır):
+
+```
+POSTGRES_PASSWORD=<openssl rand -base64 24 çıktısı>
+GITHUB_APP_ID=<app-id>
+GITHUB_APP_INSTALLATION_ID=<installation-id>
+GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github_app_private_key.pem
+PANEL_BASE_URL=https://secscan.sirket.local
+SESSION_COOKIE_SECURE=true          # TLS proxy kurulana kadar (§1.7) false
+DISPLAY_TIMEZONE=Europe/Istanbul
+HEARTBEAT_URL=<kurum içi izleyici, §10>
+```
+
+SMTP ayarları için §17.2. Sunucu ve imaj taraması bu aşamada **kapalı** kalır (`.env.example` varsayılanı).
+
+### 1.6 Başlatma ve ilk kontrol
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d --build    # migrate kendiliğinden çalışır
+docker compose -f deploy/docker-compose.yml ps               # migrate "exited (0)", diğerleri "running/healthy"
+curl -s http://localhost:8081/healthz; curl -s http://localhost:8080/healthz   # {"status":"ok"}
+docker compose -f deploy/docker-compose.yml logs orchestrator --tail 30 | grep -i "GitHub App"
+docker compose -f deploy/docker-compose.yml exec app python tools/create_admin.py --username <ad> --role admin
+```
+
+Test, `backup` ve `restore` servisleri profillidir; `up -d` onları başlatmaz. İlk açılışta OSV/KEV/EPSS
+indirilir (birkaç dakika). Panel → *Sistem sağlığı* yeşile dönmeli, *Repolar* listesi dolmalı.
+
+### 1.7 Ağ ve HTTPS
+
+- Compose `8081` (panel) ve `8080` (orchestrator health/metrics) portlarını **tüm arayüzlerde** yayınlar.
+  Docker yayınlanan portlarda `ufw`/INPUT kurallarını atlar; kısıtlamayı `DOCKER-USER` zincirinde yapın:
+  ```bash
+  # <dis-arayuz>: ip route get 1.1.1.1 çıktısındaki "dev" (ör. eth0, ens192)
+  sudo iptables -I DOCKER-USER -i <dis-arayuz> -p tcp -m conntrack --ctorigdstport 8080 -j DROP
+  sudo iptables -I DOCKER-USER -i <dis-arayuz> -p tcp -m conntrack --ctorigdstport 8081 -j DROP
+  ```
+  Aynı sunucudaki reverse proxy `127.0.0.1:8081`'e erişmeye devam eder (loopback bu zincirden geçmez).
+  Kuralları kalıcı yapın (`iptables-persistent`). **Bu kurallar bu çalışmada denenmedi**; uyguladıktan sonra
+  başka bir makineden `curl http://<sunucu>:8081/healthz` reddedilmeli.
+- **TLS:** platformda TLS yok. Aynı sunucuda kurum sertifikasıyla bir reverse proxy (nginx/Caddy) kurun,
+  `https://secscan.sirket.local` → `http://127.0.0.1:8081`. Sonra `.env`'de `SESSION_COOKIE_SECURE=true` ve
+  `docker compose -f deploy/docker-compose.yml up -d app`. **Denenmedi**; düz HTTP ile `true` kalırsa giriş
+  döngüye girer (§8).
+
+### 1.8 Yedek ve izleme
+
+```bash
+# /etc/cron.d/secscan-backup  (her gün 03:00)
+0 3 * * * root docker compose -f /opt/secscan/deploy/docker-compose.yml run --rm backup >> /var/log/secscan-backup.log 2>&1
+```
+
+Yedekler `deploy_backups` volume'üne şifreli yazılır ve 14 gün tutulur. Sunucu dışına da kopyalayın
+(örnek: `docker run --rm -v deploy_backups:/b:ro -v /mnt/yedek:/out alpine cp -n /b/. /out/` → kurumun yedek
+alanına). Restore testini ilk hafta bir kez yapın (§6).
+
+İzleme: `HEARTBEAT_URL` (§10), günlük özetin her gün gelmesi, panel *Sistem sağlığı*.
+
+### 1.9 Kademeli açılış
+
+Her kademeden önce yedek alın (`run --rm backup`); `.env` değişikliğinden sonra
+`docker compose -f deploy/docker-compose.yml up -d`. Bir sonraki kademeye geçmeden en az bir hafta izleyin.
+
+| Kademe | Kapsam | `.env` | Ayrıntı |
+|---|---|---|---|
+| 1a | Yalnız repolar | §1.5 | Günlük özet geliyor, canary yeşil, Coverage'da açıklanamayan boşluk yok |
+| 1b | + 2-3 düşük riskli sunucu, önce yalnız envanter | `HOST_SCAN_ENABLED=true`, `HOST_DRY_INVENTORY=true`, `SSH_GATE_ALLOW_DIR=/etc/secscan/ssh-gate` | §13.1-13.3, hedefe `install.sh --with-image-inventory`, etki ölçümü §13.2 / §16.2 |
+| 1c | Aynı sunucularda tarama + container imajları | `HOST_DRY_INVENTORY=false`, `IMAGE_SCAN_ENABLED=true`, `HOST_IMAGE_SCAN_ENABLED=true`, `IMAGE_REGISTRY_ALLOWLIST=<kurum registry>`, `IMAGE_REGISTRY_DOCKER_CONFIG_DIR=/run/secrets/registry` | §13.4, §12, §12.1. İlk açılışta Trivy + Grype DB iner (~11 GB) |
+| 2 | 5-10 sunucu | `IMAGE_MAX_PULLS_PER_CYCLE=15` | `targets.txt`'e IP ekleyip `restart ssh-gate`; panelden sunucu ekle |
+| 3 | 15-20 sunucu | `IMAGE_MAX_PULLS_PER_CYCLE=20`-`30` (ilk hafta), sonra 10 | Disk %70'i geçerse büyütün |
+
+İmaj çekim limiti: döngü 6 saatte bir, döngü başına `IMAGE_MAX_PULLS_PER_CYCLE` **yeni** imaj (varsayılan 5 =
+günde 20). Daha önce taranmış digest tekrar çekilmez; limit yalnız ilk turu ve yeni sürümleri etkiler.
+Benzersiz imaj sayısı için: `tools/inventory_report.py` (§13.1 adım 8).
+
+Prod sunucular RHEL ise §13.6 doğrulaması bitene kadar eşleştirme yapılmaz (`RHEL_VALIDATED=false`).
+
+### 1.10 Sürüm güncelleme
+
+```bash
+cd /opt/secscan
+docker compose -f deploy/docker-compose.yml run --rm backup
+git pull --ff-only
+docker compose -f deploy/docker-compose.yml up -d --build   # yeni migration'lar migrate ile uygulanır
+```
+
+Sorun olursa önceki commit'e dönüp (`git checkout <not edilen commit>`) yedekten restore edin (§6);
+migration'lar geri alınmadan eski kod yeni şemayla çalışmayabilir.
 
 ## 2. GitHub App kurulumu
 
