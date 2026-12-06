@@ -32,14 +32,23 @@
     trigger_class  : tetikleyicinin CSS sinifi ("btn", "menu-option", ...)
 #}
 {% macro confirm_action(id, action, csrf_token, trigger_label, title, body,
-                        confirm_label, danger=true, trigger_class="btn") -%}
-{#- Tetikleyici buton, onay penceresini acmadan ONCE de yikici oldugunu
-   gostermeli -- yoksa kullanici hangi butonun riskli oldugunu tiklamadan
-   anlayamaz. "..." menusundeki secenekler .is-danger (kirmizi metin) alir;
-   bagimsiz .btn tetikleyiciler .btn-danger-outline (kirmizi cerceve) alir --
-   ikisi de nihai onay butonunun (.btn-danger, dolu kirmizi) BIR ONCEKI,
-   daha hafif uyari kademesidir. #}
-{% set extra_class = " is-danger" if (danger and trigger_class == "menu-option") else (" btn-danger-outline" if (danger and trigger_class == "btn") else "") %}
+                        confirm_label, danger=true, trigger_class="btn", variant=none) -%}
+{#- Tetikleyici buton, onay penceresini acmadan ONCE de ne tur bir islem
+   oldugunu gostermeli. `variant` (2026-12-06, anlamli renkler):
+     danger  -> kirmizi (silme, geri alinamaz)      [danger=true varsayilani]
+     warning -> turuncu (durdurur ama geri alinabilir, ör. devre disi birak)
+     success -> yesil   (yeniden etkinlestirme)
+     info    -> mavi    (guvenli ama dikkat ister, ör. parola sifirla)
+     neutral -> renksiz [danger=false varsayilani]
+   "..." menusundeki secenekler renkli metin, bagimsiz .btn tetikleyiciler
+   renkli cerceve alir; dolu renk nihai onay butonuna ayrilir. #}
+{% set v = variant or ("danger" if danger else "neutral") %}
+{% if trigger_class == "menu-option" %}
+{% set extra_class = {"danger": " is-danger", "warning": " is-warning"}.get(v, "") %}
+{% else %}
+{% set extra_class = {"danger": " btn-danger-outline", "warning": " btn-warning-outline", "success": " btn-success-outline", "info": " btn-info-outline"}.get(v, "") %}
+{% endif %}
+{% set confirm_class = {"danger": "btn-danger", "warning": "btn-warning", "success": "btn-success"}.get(v, "btn-primary") %}
 <button type="button" class="{{ trigger_class }}{{ extra_class }}" data-modal-open="{{ id }}">{{ trigger_label }}</button>
 <dialog class="modal" id="{{ id }}" aria-labelledby="{{ id }}-title">
   <form class="modal-form" method="post" action="{{ action }}">
@@ -49,7 +58,7 @@
     {% if caller is defined %}{{ caller() }}{% endif %}
     <div class="modal-actions">
       <button type="button" class="btn" data-modal-close="{{ id }}">{{ _("Vazgeç") }}</button>
-      <button type="submit" class="btn {% if danger %}btn-danger{% else %}btn-primary{% endif %}">{{ confirm_label }}</button>
+      <button type="submit" class="btn {{ confirm_class }}">{{ confirm_label }}</button>
     </div>
   </form>
 </dialog>
@@ -115,7 +124,7 @@
 {% macro status_form(action, statuses, current, csrf_token) -%}
 <div class="card" id="status-change">
   <h3>{{ _("Durumu değiştir") }}</h3>
-  <form method="post" action="{{ action }}">
+  <form method="post" action="{{ action }}" data-confirm="{{ _('Bulgunun durumu değiştirilsin mi?') }}" data-confirm-body="{{ _('Durum değişikliği listeleri, bildirimleri ve SLA göstergelerini etkiler; gerekçe denetim kaydına yazılır.') }}" data-confirm-label="{{ _('Durumu değiştir') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="new_status">{{ _("Yeni durum") }}</label>
     <select name="new_status" id="new_status">

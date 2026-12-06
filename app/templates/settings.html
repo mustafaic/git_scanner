@@ -2,11 +2,6 @@
 {% block content %}
 <h2>{{ _("Ayarlar") }}</h2>
 <nav class="toc" aria-label="{{ _('Ayarlar bölümleri') }}"><a href="#integrations">{{ _("Entegrasyonlar") }}</a><a href="#other">{{ _("SLA") }}</a></nav>
-<div class="card settings-moved">
-  <p>{{ _("Tarama zamanlaması ve bildirim ayarları kendi sayfalarında:") }}
-    <a class="btn" href="/schedule">{{ _("Tarama planı") }}</a>
-    <a class="btn" href="/notifications">{{ _("Bildirimler") }}</a></p>
-</div>
 {% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
 
 <h2 class="section-title" id="integrations">{{ _("Entegrasyonlar") }}</h2>
@@ -17,7 +12,7 @@
   <p class="hint"><strong>{{ _("Not:") }}</strong> {{ _("bu alan sadece adresi değiştirir. GHE'ye geçerken App kimliği (app id / installation id / private key) sunucu ortam değişkenlerinde kalır -- onların da güncellenip servisin yeniden başlatılması gerekir.") }}
     {% if github_app_configured %}<span class="badge badge-RESOLVED">{{ _("App kimliği yapılandırıldı") }}</span>{% else %}<span class="badge badge-ACCEPTED_RISK">{{ _("App kimliği yapılandırılmadı") }}</span>{% endif %}
   </p>
-  <form method="post" action="/settings/github">
+  <form method="post" action="/settings/github" data-confirm="{{ _('GitHub API adresi değiştirilsin mi?') }}" data-confirm-body="{{ _('Repo keşfi ve taramaları bir sonraki turdan itibaren bu adresi kullanır. Yanlış adres tüm repo taramalarını durdurur.') }}" data-confirm-label="{{ _('Kaydet') }}" data-confirm-variant="warning">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="github_api_base_url">{{ _("GitHub API adresi") }}</label>
     <input type="text" id="github_api_base_url" name="api_base_url" value="{{ github.api_base_url }}" placeholder="{{ github_base_url_default }}">
@@ -32,7 +27,7 @@
   {% if not netbox_crypto_ready %}
   <div class="flash flash-error">{{ _("Sunucuda NETBOX_ENCRYPTION_KEY_PATH yapılandırılmamış -- API key kaydedilemez.") }}</div>
   {% endif %}
-  <form method="post" action="/settings/netbox">
+  <form method="post" action="/settings/netbox" data-confirm="{{ _('NetBox ayarları kaydedilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="netbox_base_url">{{ _("NetBox adresi") }}</label>
     <input type="text" id="netbox_base_url" name="base_url" value="{{ netbox.base_url }}" placeholder="https://netbox.sirket.local">
@@ -55,7 +50,7 @@
 <div class="card">
   <h3>{{ _("SLA hedef süreleri (gün)") }}</h3>
   <p class="hint">{{ _("Şirket politikası -- bulgunun ilk görüldüğü günden itibaren kaç gün içinde kapatılması hedeflendiği. Hiçbir bulguyu otomatik kapatmaz, sadece gecikme göstergesi/sıralama içindir.") }}</p>
-  <form method="post" action="/settings/sla">
+  <form method="post" action="/settings/sla" data-confirm="{{ _('SLA hedef süreleri değiştirilsin mi?') }}" data-confirm-body="{{ _('Tüm bulguların gecikme göstergesi ve sıralaması yeni sürelere göre yeniden hesaplanır.') }}" data-confirm-label="{{ _('Kaydet') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="kev">{{ _("KEV'de olan (aktif sömürülen)") }}</label>
     <input class="input-sm" type="number" id="kev" name="kev" min="1" value="{{ sla_days.kev }}">

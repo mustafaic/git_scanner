@@ -33,7 +33,7 @@
   <div class="row-actions">
     <a class="btn" href="/infra/servers/{{ host.id }}/edit">{{ _("Düzenle") }}</a>
     <form method="post" action="/infra/servers/{{ host.id }}/scan-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">{{ _("Şimdi tara") }}</button></form>
-    <form method="post" action="/infra/servers/{{ host.id }}/toggle"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">{% if host.enabled %}{{ _("Devre dışı bırak") }}{% else %}{{ _("Etkinleştir") }}{% endif %}</button></form>
+    <form method="post" action="/infra/servers/{{ host.id }}/toggle"{% if host.enabled %} data-confirm="{{ _('Sunucu taraması durdurulsun mu?') }}" data-confirm-body="{{ _('Bu sunucuya artık bağlanılmaz; bekleyen toplama işleri iptal edilir. Mevcut bulgular listede kalır.') }}" data-confirm-label="{{ _('Devre dışı bırak') }}" data-confirm-variant="warning"{% else %} data-confirm="{{ _('Sunucu taraması yeniden başlatılsın mı?') }}" data-confirm-label="{{ _('Etkinleştir') }}"{% endif %}><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn{% if host.enabled %} btn-warning-outline{% else %} btn-success-outline{% endif %}" type="submit">{% if host.enabled %}{{ _("Devre dışı bırak") }}{% else %}{{ _("Etkinleştir") }}{% endif %}</button></form>
     {{ confirm_action(id="delete-host", action="/infra/servers/" ~ host.id ~ "/delete", csrf_token=csrf_token, trigger_label=_("Sunucuyu sil"),
          title=_("Sunucu silinsin mi?"), body=_("%(host)s kaydı, taramaları ve bulguları silinir. Hedefteki toplayıcıyı ve authorized_keys satırını ayrıca kaldırmanız gerekir.", host=host.hostname),
          confirm_label=_("Sunucuyu sil")) }}

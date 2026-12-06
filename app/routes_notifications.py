@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Form
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
@@ -26,12 +27,14 @@ from app.routes_settings import _settings
 from app.time_display import local_hour_to_utc, utc_hour_to_local
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.digest import build_digest, digest_counts
+from core.digest_report import digest_list_filename, digest_list_markdown
 from core.models import SystemHeartbeat, User
 from core.notifications import parse_domains, send_teams_message, split_recipients
-from core.schedule import effective_digest_interval_hours
+from core.schedule import DIGEST_INTERVAL_CHOICES, effective_digest_interval_hours, with_current
 from core.settings_store import (
-    DEFAULT_DIGEST_SCHEDULE, DEFAULT_NOTIFICATIONS, DEFAULT_TEAMS, DIGEST_SCHEDULE_KEY, NOTIFICATIONS_KEY,
-    NOTIFICATION_EVENTS, TEAMS_KEY, get_setting, set_setting,
+    DEFAULT_DIGEST_SCHEDULE, DEFAULT_NOTIFICATIONS, DEFAULT_TEAMS, DIGEST_SCHEDULE_KEY, EMAIL_FORMATS,
+    NOTIFICATIONS_KEY, NOTIFICATION_EVENTS, NOTIFICATION_RULES_KEY, NOTIFICATION_SCOPES, TEAMS_KEY, get_setting,
+    notification_rules, set_setting,
 )
 
 LOG = logging.getLogger(__name__)
@@ -62,6 +65,17 @@ EVENTS = (
      N_("Planlanan saatte: CVSS 7 ve üzeri açıkların kapanan ve hâlâ açık sayıları.")),
 )
 assert {e[0] for e in EVENTS} == set(NOTIFICATION_EVENTS)
+# Yama kavrami olan olaylar: "Yalniz yamasi yayimlanmislar" kapsami bunlara uygulanir.
+PATCH_SCOPED_EVENTS = ("critical_sca_finding", "critical_infra_finding", "daily_digest")
+
+SCOPE_LABELS = {
+    "all": N_("Tüm kritik bulgular"),
+    "patchable": N_("Yalnız yaması yayımlanmış olanlar"),
+}
+EMAIL_FORMAT_LABELS = {
+    "text": N_("Yalnız özet metni"),
+    "both": N_("Özet metni + ayrıntı listesi eki (.md)"),
+}
 
 
 def _teams_fernet_key() -> Optional[bytes]:
@@ -104,13 +118,18 @@ def _validate_webhook_url(url: str) -> Optional[str]:
     return None
 
 
+def _preview_counts(db: DbSession, digest_hours: float) -> dict:
+    now = dt.datetime.now(dt.timezone.utc)
+    return digest_counts(
+        db, now - dt.timedelta(hours=digest_hours), images=_settings.image_scan_enabled or _settings.host_image_scan_enabled,
+        servers=_settings.host_scan_enabled, scope=notification_rules(db)["scope"], now=now)
+
+
 def _digest_preview(db: DbSession, digest_hours: float) -> dict:
-    """Gunluk ozetin BUGUN gonderilseydi nasil gorunecegi (orchestrator ile ayni core/digest.py)."""
-    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=digest_hours)
-    counts = digest_counts(
-        db, since, images=_settings.image_scan_enabled or _settings.host_image_scan_enabled,
-        servers=_settings.host_scan_enabled)
-    return build_digest(counts, panel_url=_settings.panel_base_url or None)
+    """Gunluk ozetin SIMDI gonderilseydi nasil gorunecegi (orchestrator ile ayni core/digest.py ve kurallar)."""
+    counts = _preview_counts(db, digest_hours)
+    panel_url = _settings.panel_base_url or None
+    return build_digest(counts, panel_url=panel_url, tz_name=_settings.display_timezone)
 
 
 def next_digest_at(last: Optional[dt.datetime], interval_hours: float, send_hour_utc: Optional[int],
@@ -173,7 +192,13 @@ def _notifications_context(db: DbSession) -> dict:
          "email": bool(email_events.get(key, True)), "teams": bool(teams_events.get(key, False))}
         for key, field, label, when in EVENTS
     ]
+    rules = notification_rules(db)
     return {
+        "rules": rules,
+        "scope_labels": SCOPE_LABELS,
+        "email_format_labels": EMAIL_FORMAT_LABELS,
+        "patch_scoped_events": PATCH_SCOPED_EVENTS,
+        "digest_interval_choices": with_current(DIGEST_INTERVAL_CHOICES, digest_schedule.get("interval_hours")),
         "notifications": notifications,
         "teams": {**teams, "events": teams_events, "webhook_configured": bool(teams.get("webhook_url_encrypted"))},
         "teams_crypto_ready": _settings.teams_encryption_key_path is not None,
@@ -246,6 +271,7 @@ def update_teams(
     request: Request,
     enabled: bool = Form(False),
     webhook_url: str = Form(""),
+    events_submitted: Optional[bool] = Form(None),
     event_critical_sca: bool = Form(False),
     event_new_secret: bool = Form(False),
     event_daily_digest: bool = Form(False),
@@ -268,7 +294,12 @@ def update_teams(
     flags = {"event_critical_sca": event_critical_sca, "event_new_secret": event_new_secret,
              "event_daily_digest": event_daily_digest, "event_critical_infra": event_critical_infra,
              "event_host_key": event_host_key}
-    events = {key: flags[field] for key, field, _label, _when in EVENTS}
+    if events_submitted is False:
+        # Panelin "Kanal ayarlari" formu olay secimini gondermez (olaylar "Ne gonderilsin" tablosunda): kayitli
+        # secim KORUNUR. Alan hic yoksa (eski istemci) eski davranis: formdaki olay kutulari esas alinir.
+        events = dict(existing.get("events") or {})
+    else:
+        events = {key: flags[field] for key, field, _label, _when in EVENTS}
     value = {"enabled": enabled, "webhook_url_encrypted": webhook_url_encrypted, "events": events}
     set_setting(db, TEAMS_KEY, value, updated_by_user_id=user.id)
     record_audit(
@@ -332,3 +363,56 @@ def update_digest_schedule(
     set_setting(db, DIGEST_SCHEDULE_KEY, value, updated_by_user_id=user.id)
     record_audit(db, user, "settings_digest_schedule_updated", "settings", DIGEST_SCHEDULE_KEY, value)
     return _page(request, db, user, flash_ok=_("Günlük özet zamanlaması kaydedildi."))
+
+
+@router.post("/settings/notification-rules")
+def update_notification_rules(
+    request: Request,
+    scope: str = Form("all"),
+    email_format: str = Form("both"),
+    email_critical_sca_finding: bool = Form(False),
+    teams_critical_sca_finding: bool = Form(False),
+    email_new_secret_finding: bool = Form(False),
+    teams_new_secret_finding: bool = Form(False),
+    email_critical_infra_finding: bool = Form(False),
+    teams_critical_infra_finding: bool = Form(False),
+    email_host_key_mismatch: bool = Form(False),
+    teams_host_key_mismatch: bool = Form(False),
+    email_daily_digest: bool = Form(False),
+    teams_daily_digest: bool = Form(False),
+    db: DbSession = Depends(get_db),
+    user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    """"Ne gonderilsin" tablosu: olay x kanal secimi + kapsam (hepsi / yalniz yamali) + e-posta bicimi, TEK form.
+    Olay alanlari `email_<olay>` / `teams_<olay>` adlariyla gelir (isaretli olmayan gelmez = kapali)."""
+    if scope not in NOTIFICATION_SCOPES or email_format not in EMAIL_FORMATS:
+        return _page(request, db, user, status_code=400, error=_("Geçersiz bildirim kuralı."))
+    flags = locals()
+    email_events = {key: bool(flags[f"email_{key}"]) for key in NOTIFICATION_EVENTS}
+    teams_events = {key: bool(flags[f"teams_{key}"]) for key in NOTIFICATION_EVENTS}
+    notifications = {**DEFAULT_NOTIFICATIONS, **(get_setting(db, NOTIFICATIONS_KEY) or {})}
+    notifications["events"] = email_events
+    set_setting(db, NOTIFICATIONS_KEY, notifications, updated_by_user_id=user.id)
+    teams = {**DEFAULT_TEAMS, **(get_setting(db, TEAMS_KEY) or {})}
+    teams["events"] = teams_events
+    set_setting(db, TEAMS_KEY, teams, updated_by_user_id=user.id)
+    rules = {"scope": scope, "email_format": email_format}
+    set_setting(db, NOTIFICATION_RULES_KEY, rules, updated_by_user_id=user.id)
+    record_audit(db, user, "settings_notification_rules_updated", "settings", NOTIFICATION_RULES_KEY,
+                 {**rules, "email_events": email_events, "teams_events": teams_events})
+    return _page(request, db, user, flash_ok=_("Bildirim kuralları kaydedildi."))
+
+
+@router.get("/notifications/digest-list.md")
+def digest_list_download(db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
+    """E-postaya eklenen ayrinti listesinin SIMDIKI verilerle hali (orchestrator ile ayni kod). Tum kaynaklari
+    kapsadigi icin yalniz yonetici; indirme denetim kaydina yazilir."""
+    digest_hours, _source = effective_digest_interval_hours(db, _settings)
+    counts = _preview_counts(db, digest_hours)
+    tz_name = _settings.display_timezone
+    text = digest_list_markdown(db, counts, tz_name=tz_name, panel_url=_settings.panel_base_url or None)
+    filename = digest_list_filename(counts["now"], tz_name)
+    record_audit(db, user, "digest_list_exported", "settings", "daily_digest", {"filename": filename})
+    return Response(text, media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})

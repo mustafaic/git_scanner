@@ -27,7 +27,7 @@ from app.infra_queries import (
 from core.config import load_settings
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.models import Image, ImageFinding, ImageFindingEvent, User
-from app.i18n import N_, gettext as _
+from app.i18n import N_, gettext as _, safe_next
 from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from core.view_policy import image_default_view_clause
 
@@ -162,7 +162,7 @@ def infra_image_detail(
 
 @router.post("/infra/images/{digest}/exclude")
 def exclude_image(
-    digest: str, reason: str = Form(""), db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+    digest: str, reason: str = Form(""), next: str = Form(""), db: DbSession = Depends(get_db), user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
 ):
     if not DIGEST_RE.match(digest):
@@ -175,12 +175,12 @@ def exclude_image(
     image.scan_excluded = True
     image.scan_exclude_reason = reason.strip()
     record_audit(db, user, "image_scan_excluded", "image", digest, {"reason": reason.strip()})
-    return RedirectResponse(f"/infra/images/{digest}", status_code=303)
+    return RedirectResponse(safe_next(next) if next else f"/infra/images/{digest}", status_code=303)
 
 
 @router.post("/infra/images/{digest}/unexclude")
 def unexclude_image(
-    digest: str, db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+    digest: str, next: str = Form(""), db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
 ):
     if not DIGEST_RE.match(digest):
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
@@ -190,7 +190,7 @@ def unexclude_image(
     image.scan_excluded = False
     image.scan_exclude_reason = None
     record_audit(db, user, "image_scan_included", "image", digest)
-    return RedirectResponse(f"/infra/images/{digest}", status_code=303)
+    return RedirectResponse(safe_next(next) if next else f"/infra/images/{digest}", status_code=303)
 
 
 @router.get("/infra/findings")

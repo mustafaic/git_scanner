@@ -681,7 +681,7 @@ def test_settings_page_shows_defaults_when_unset(client, engine):
     assert 'href="/schedule"' in resp.text and 'href="/notifications"' in resp.text
     # Gunluk ozet onizlemesi "Bildirimler" sayfasinda: ayni core/digest.py, yalniz CVSS >= 7 sayilari
     notifications = client.get("/notifications").text
-    assert 'id="digest-preview"' in notifications and "Yalnızca CVSS 7 ve üzeri açıklar." in notifications
+    assert 'id="digest-preview"' in notifications and "Kapsam: CVSS 7 ve üzeri açıklar." in notifications
     assert "Kapanan: 0" in notifications and "Hâlâ açık:" in notifications
 
 

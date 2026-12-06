@@ -23,10 +23,11 @@ from app.routes_settings import _settings
 from app.time_display import local_window_to_utc, utc_window_to_local
 from core.health import components
 from core.host_schedule import PERMANENT_ERRORS, PERMANENT_RETRY_HOURS, TRANSIENT_RETRY_MINUTES
-from core.models import Host, SystemHeartbeat, User
+from core.digest import image_labels
+from core.models import Host, Image, Repository, SystemHeartbeat, User
 from core.schedule import (
-    SCAN_SCHEDULE_FIELDS, SOURCE_PANEL, effective_scan_schedule, field_bounds, parse_schedule_field,
-    stored_scan_schedule,
+    HOST_MIN_INTERVAL_CHOICES, SCAN_SCHEDULE_FIELDS, SCHEDULE_CHOICES, SOURCE_PANEL, effective_scan_schedule,
+    field_bounds, parse_schedule_field, stored_scan_schedule, with_current,
 )
 from core.settings_store import (
     DEFAULT_HOST_SCHEDULE, DEFAULT_VIEWER_TRIGGER, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, SCAN_SCHEDULE_KEY,
@@ -93,6 +94,32 @@ def _host_rows(db: DbSession, min_interval: float, default_window: str, kill_on:
     return rows
 
 
+def _scope_context(db: DbSession) -> Dict[str, Any]:
+    """"Taranacak kaynaklar" (2026-12-06): repo / imaj / sunucu icin taramadan muaf tutma tek yerde.
+    Mekanizmalar mevcut alanlar: repositories.scan_excluded, images.scan_excluded, hosts.enabled."""
+    repos = db.execute(select(Repository).order_by(Repository.is_active.desc(), Repository.full_name)).scalars().all()
+    images = db.execute(select(Image).order_by(Image.scan_excluded.desc(), Image.created_at.desc()).limit(500)).scalars().all()
+    hosts = db.execute(select(Host).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
+    return {
+        "repos": repos,
+        "repos_excluded": sum(1 for r in repos if r.scan_excluded),
+        "repos_inactive": sum(1 for r in repos if not r.is_active),
+        "images": images,
+        "image_labels": image_labels(db, [i.digest for i in images]),
+        "images_excluded": sum(1 for i in images if i.scan_excluded),
+        "hosts": hosts,
+        "hosts_excluded": sum(1 for h in hosts if not h.enabled),
+    }
+
+
+def _window_hours(local_window: str) -> tuple:
+    """'01:00-07:00' -> ('01:00', '07:00'); bos -> ('', '')."""
+    if not local_window or "-" not in local_window:
+        return "", ""
+    start, _sep, end = local_window.partition("-")
+    return start, end
+
+
 def _schedule_context(db: DbSession) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     sched = effective_scan_schedule(db, _settings)
@@ -154,7 +181,19 @@ def _schedule_context(db: DbSession) -> dict:
              enabled=enabled.get("host_scan", False), off_reason=N_("Sunucu taraması sunucuda kapalı (HOST_SCAN_ENABLED).")),
     ]
     stored = stored_scan_schedule(db)
+    default_window_local = utc_window_to_local(default_window)
+    window_start, window_end = _window_hours(default_window_local)
+    hour_options = [f"{h:02d}:00" for h in range(24)]
+    for value in (window_start, window_end):
+        if value and value not in hour_options:
+            hour_options.append(value)
     return {
+        "choices": {k: with_current(SCHEDULE_CHOICES[k], stored.get(k)) for k in SCAN_SCHEDULE_FIELDS},
+        "host_min_choices": with_current(HOST_MIN_INTERVAL_CHOICES, host_schedule.get("min_interval_hours")),
+        "window_start": window_start,
+        "window_end": window_end,
+        "hour_options": sorted(hour_options),
+        "scope": _scope_context(db),
         "groups": groups,
         "technical": technical,
         "sched": sched,
@@ -170,7 +209,7 @@ def _schedule_context(db: DbSession) -> dict:
         "host_min_interval": min_interval,
         "host_min_interval_default": _settings.host_min_collect_interval_hours,
         "host_min_interval_is_panel": bool(host_schedule.get("min_interval_hours")),
-        "default_window_local": utc_window_to_local(default_window),
+        "default_window_local": default_window_local,
         "viewer_trigger": {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})},
         "now": now,
     }
@@ -218,10 +257,19 @@ def update_scan_schedule(
 
 @router.post("/settings/host-schedule")
 def update_host_schedule(
-    request: Request, min_interval_hours: str = Form(""), default_window: str = Form(""),
+    request: Request, min_interval_hours: str = Form(""), default_window: Optional[str] = Form(None),
+    window_start: str = Form(""), window_end: str = Form(""),
     db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
 ):
-    """Varsayilan bakim penceresi gosterim diliminde (Turkiye saati) girilir, UTC saklanir."""
+    """Varsayilan bakim penceresi gosterim diliminde (Turkiye saati) girilir, UTC saklanir. Panel formu
+    baslangic/bitis saatini iki acilir listeden gonderir (`window_start`/`window_end`); eski istemciler
+    tek `default_window` metni ('01:00-07:00') gonderebilir."""
+    if default_window is None:
+        window_start, window_end = window_start.strip(), window_end.strip()
+        if bool(window_start) != bool(window_end):
+            return _page(request, db, user, status_code=400,
+                         error=_("Bakım penceresi için hem başlangıç hem bitiş saati seçin (ya da ikisini de \"Sınır yok\" bırakın)."))
+        default_window = f"{window_start}-{window_end}" if window_start else ""
     min_interval_hours = min_interval_hours.strip()
     value_hours: Optional[float] = None
     if min_interval_hours:

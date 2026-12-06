@@ -37,7 +37,9 @@ from core.finding_model import (
 )
 from core.lockfile_parser import ParsedComponent
 from core.enrichment import enrich_findings
-from core.models import DEFAULT_REF, AdvisoryMirrorSync, ComponentSnapshot, Finding, ScanRun
+from core.config import load_settings
+from core.infra_notifications import sca_email_text
+from core.models import DEFAULT_REF, AdvisoryMirrorSync, ComponentSnapshot, Finding, Repository, ScanRun
 from core.notifications import (
     CHANNEL_EMAIL,
     EVENT_CRITICAL_SCA_FINDING,
@@ -135,22 +137,25 @@ def _notify_critical_sca_findings(
     core.notifications.build_minimal_teams_text)."""
     if not created_findings or (not (smtp_settings and notify_recipients) and not teams_settings):
         return
+    config = load_settings()
+    repo_names: Dict[int, str] = {}
     for finding in created_findings:
         cvss = float(finding.severity_cvss_score) if finding.severity_cvss_score is not None else None
         if not should_notify_critical_sca(kev=finding.kev, cvss_score=cvss, is_baseline=finding.baseline):
             continue
-        if smtp_settings and notify_recipients:
-            subject = f"[Kritik] {finding.package_name} {finding.version} -- {finding.canonical_vulnerability_id}"
-            body = (
-                f"Repo ID: {finding.repo_id}\nLockfile: {finding.lockfile_path}\n"
-                f"Paket: {finding.package_name}@{finding.version}\nZafiyet: {finding.canonical_vulnerability_id}\n"
-                f"CVSS: {cvss if cvss is not None else '-'}\nKEV: {finding.kev}\n"
-            )
+        # "Yalniz yamasi yayimlanmislar" kapsami: yamasiz bulgu simdi gonderilmez; yama cikinca
+        # core/infra_notifications.py::notify_sca_fix_published ayni dedup anahtariyla gonderir.
+        if smtp_settings and notify_recipients and smtp_settings.wants_fix(finding.fix_status):
+            if finding.repo_id not in repo_names:
+                repo = session.get(Repository, finding.repo_id)
+                repo_names[finding.repo_id] = repo.full_name if repo else str(finding.repo_id)
+            subject, body = sca_email_text(finding, repo_names[finding.repo_id], config.panel_base_url or None,
+                                           tz_name=config.display_timezone)
             record_and_maybe_send(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}",
                 channel=CHANNEL_EMAIL, recipients=notify_recipients, subject=subject, body=body, smtp_settings=smtp_settings,
             )
-        if teams_settings:
+        if teams_settings and teams_settings.wants_fix(finding.fix_status):
             teams_text = build_minimal_teams_text(EVENT_CRITICAL_SCA_FINDING)
             record_and_maybe_send_teams(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}",

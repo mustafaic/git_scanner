@@ -101,3 +101,29 @@ def parse_schedule_field(key: str, raw: str) -> Tuple[Optional[float], bool]:
 def field_bounds(key: str) -> Tuple[float, float]:
     _attr, _unit, _factor, lo, hi = _ITEMS[key]
     return lo, hi
+
+
+# Panel acilir liste secenekleri (2026-12-06 kullanici istegi: serbest metin yerine listeden secim). Sunucu
+# tarafi dogrulama (parse_schedule_field / sinirlar) AYNEN gecerli; kayitli deger listede yoksa (eski elle
+# girilmis deger) sayfa onu da secenek olarak gosterir, boylece sessizce degismez.
+_HOUR_CHOICES = (1, 2, 3, 6, 12, 24, 48, 72, 168, 336)
+SCHEDULE_CHOICES: Dict[str, Tuple[float, ...]] = {
+    "repo_poll_interval_minutes": (1, 2, 5, 10, 15, 30, 60),
+    "hat_b_interval_hours": _HOUR_CHOICES,
+    "mirror_sync_interval_hours": _HOUR_CHOICES,
+    "advisory_db_sync_interval_hours": _HOUR_CHOICES,
+    "image_cycle_interval_hours": _HOUR_CHOICES,
+}
+HOST_MIN_INTERVAL_CHOICES: Tuple[float, ...] = (1, 2, 3, 6, 12, 24, 48, 72, 168)
+DIGEST_INTERVAL_CHOICES: Tuple[float, ...] = (6, 12, 24, 48, 72, 168)
+
+
+def with_current(choices: Tuple[float, ...], current: Any) -> Tuple[float, ...]:
+    """Secenek listesine (yoksa) kayitli degeri ekler, sirali doner."""
+    try:
+        value = float(current) if current not in (None, "") else None
+    except (TypeError, ValueError):
+        value = None
+    if value is None or value in choices:
+        return choices
+    return tuple(sorted({*choices, int(value) if value.is_integer() else value}))

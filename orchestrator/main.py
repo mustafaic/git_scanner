@@ -28,8 +28,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
 from core.digest import build_digest, digest_counts
+from core.digest_report import digest_list_filename, digest_list_markdown
 from core.enrichment import enrich_findings
-from core.infra_notifications import notify_infra
+from core.infra_notifications import notify_infra, notify_sca_fix_published
 from core.logging_setup import configure_logging
 from core.metrics import (
     GITHUB_RATE_LIMIT_REMAINING,
@@ -64,6 +65,7 @@ from core.settings_store import (
     NOTIFICATIONS_KEY,
     TEAMS_KEY,
     get_setting,
+    notification_rules,
 )
 from orchestrator.canary import record_canary_result, run_canary
 from orchestrator.discovery import (
@@ -232,6 +234,8 @@ def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Li
     if not recipients:
         return None, []
     smtp_settings.events = {**DEFAULT_NOTIFICATIONS["events"], **(notif.get("events") or {})}
+    rules = notification_rules(session)
+    smtp_settings.scope, smtp_settings.email_format = rules["scope"], rules["email_format"]
     return smtp_settings, recipients
 
 
@@ -252,7 +256,8 @@ def _build_teams_config(session: Any) -> Optional[TeamsSettings]:
     except (OSError, InvalidToken):
         LOG.error("Teams webhook URL'si cozulemedi, bildirim bu dongu icin devre disi")
         return None
-    return TeamsSettings(webhook_url=webhook_url, events=teams.get("events") or {})
+    return TeamsSettings(webhook_url=webhook_url, events=teams.get("events") or {},
+                         scope=notification_rules(session)["scope"])
 
 
 _repo_token_key_missing_logged = False
@@ -544,18 +549,29 @@ def _send_daily_digest(
     `interval_hours`: Ayarlar sayfasindan DB override'i (bkz. `_digest_interval_hours`); verilmezse env."""
     if not (smtp_settings and notify_recipients) and not teams_settings:
         return
-    window_start = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=interval_hours or settings.daily_jobs_interval_hours)
-    counts = digest_counts(
-        session, window_start, images=settings.image_scan_enabled or settings.host_image_scan_enabled,
-        servers=settings.host_scan_enabled)
-    digest = build_digest(counts, panel_url=settings.panel_base_url or None)
     now = dt.datetime.now(dt.timezone.utc)
+    window_start = now - dt.timedelta(hours=interval_hours or settings.daily_jobs_interval_hours)
+    images = settings.image_scan_enabled or settings.host_image_scan_enabled
+    rules = notification_rules(session)
+    panel_url = settings.panel_base_url or None
+    tz_name = settings.display_timezone
+    counts = digest_counts(session, window_start, images=images, servers=settings.host_scan_enabled,
+                           scope=rules["scope"], now=now)
+    digest = build_digest(counts, panel_url=panel_url, tz_name=tz_name)
     dedup_key = f"daily_digest:{now.date().isoformat()}"
     if force:
         dedup_key += f":manual:{now.strftime('%H%M%S%f')}"
+    # E-posta bicimi (Bildirimler sayfasi): yalniz ozet metni | ozet metni + ayrinti listesi eki (tek .md:
+    # sayilarin arkasindaki bulgular, core/digest_report.py). Teams'e her zaman yalniz sayi giden metin.
+    body, attachments = digest["body"], None
+    if smtp_settings and notify_recipients and rules["email_format"] == "both":
+        filename = digest_list_filename(now, tz_name)
+        attachments = [(filename, digest_list_markdown(session, counts, tz_name=tz_name, panel_url=panel_url))]
+        body += f"\n\nAyrıntılı liste ekte: {filename}"
     record_and_maybe_send(
         session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key, channel=CHANNEL_EMAIL,
-        recipients=notify_recipients, subject=digest["subject"], body=digest["body"], smtp_settings=smtp_settings,
+        recipients=notify_recipients, subject=digest["subject"], body=body, smtp_settings=smtp_settings,
+        attachments=attachments,
     )
     if teams_settings:
         # Ozet yalniz sayi icerir (repo/paket/CVE adi yok): docs/THREAT_MODEL.md 9 "minimal icerik" kurali.
@@ -595,6 +611,13 @@ def _run_hat_b_full_match() -> None:
             session, staging_dir, _osv_binary_path, settings.db_cache_dir, db_is_fresh=db_fresh,
             smtp_settings=smtp_settings, notify_recipients=notify_recipients, teams_settings=teams_settings,
         )
+        # Yamasi SONRADAN yayimlanan kritik repo bulgulari ("yalniz yamali" kapsaminda ilk kez burada bildirilir).
+        try:
+            with session.begin_nested():
+                notify_sca_fix_published(session, smtp_settings, notify_recipients, teams_settings,
+                                         settings.panel_base_url, tz_name=settings.display_timezone)
+        except Exception:  # noqa: BLE001 - bildirim hatasi eslestirmeyi bozmamali
+            LOG.exception("Yama yayimlandi bildirimleri islenemedi")
         # R4: lockfile'siz manifest kisitlari (POSSIBLY_AFFECTED / Needs Review) -- ayri savepoint'te.
         try:
             with session.begin_nested():
@@ -665,7 +688,8 @@ def _notify_infra() -> None:
         with session_scope() as session:
             smtp_settings, recipients = _build_notification_config(session)
             teams_settings = _build_teams_config(session)
-            notify_infra(session, smtp_settings, recipients, teams_settings, settings.panel_base_url)
+            notify_infra(session, smtp_settings, recipients, teams_settings, settings.panel_base_url,
+                         tz_name=settings.display_timezone)
     except Exception:  # noqa: BLE001
         LOG.exception("Altyapi bildirimleri islenemedi")
 

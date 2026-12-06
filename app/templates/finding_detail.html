@@ -33,7 +33,7 @@
 {% if user.role == "admin" %}
 <div class="card">
   <h3>{{ _("Durumu değiştir") }}</h3>
-  <form method="post" action="/findings/{{ finding.id }}/status">
+  <form method="post" action="/findings/{{ finding.id }}/status" data-confirm="{{ _('Bulgunun durumu değiştirilsin mi?') }}" data-confirm-body="{{ _('Durum değişikliği listeleri, bildirimleri ve SLA göstergelerini etkiler; gerekçe denetim kaydına yazılır.') }}" data-confirm-label="{{ _('Durumu değiştir') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="new_status">{{ _("Yeni durum") }}</label>
     <select name="new_status" id="new_status">

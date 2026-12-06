@@ -122,7 +122,7 @@
           {% endif %}
           {% if user.role == "admin" %}
           {% if r.scan_excluded %}
-          <form method="post" action="/repositories/{{ r.github_repo_id }}/unexclude" class="inline">
+          <form method="post" action="/repositories/{{ r.github_repo_id }}/unexclude" class="inline" data-confirm="{{ _('Taramaya yeniden dahil edilsin mi?') }}" data-confirm-body="{{ _('Bir sonraki tarama turunda yeniden taranır ve bulguları güncellenir.') }}" data-confirm-label="{{ _('Dahil et') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button class="btn" type="submit">{{ _("Taramaya dahil et") }}</button>
           </form>

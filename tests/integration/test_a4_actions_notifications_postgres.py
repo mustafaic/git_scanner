@@ -320,12 +320,15 @@ def test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open(ses
     _host_findings(session, host, [_vuln("CVE-2099-2", 5.0, "zlib")])      # openssl + curl kapandi
     _image_findings(session, [_vuln("CVE-2099-4", 8.8, "nginx")], host=host)
     counts = digest_counts(session, since, images=True, servers=True)
-    assert counts["repos"] == {"closed": 1, "open": 2}
-    assert counts["servers"] == {"closed": 2, "open": 0}
-    assert counts["images"] == {"closed": 0, "open": 1}
+    pick = lambda part: {k: part[k] for k in ("closed", "open")}  # noqa: E731 -- yeni/yama sayilari ayri testte
+    assert pick(counts["repos"]) == {"closed": 1, "open": 2}
+    assert pick(counts["servers"]) == {"closed": 2, "open": 0}
+    assert pick(counts["images"]) == {"closed": 0, "open": 1}
     assert digest_counts(session, since, images=False, servers=False)["images"] is None
     body = build_digest(counts, panel_url="https://panel.example")["body"]
-    assert body.splitlines()[2:5] == ["Repolar", "  Kapanan: 1", "  Hâlâ açık: 2"] and "CVSS 7 ve üzeri" in body
+    lines = body.splitlines()
+    at = lines.index("Repolar")
+    assert lines[at + 1] == "  Hâlâ açık: 2" and "  Kapanan: 1" in lines[at + 2:at + 4] and "CVSS 7 ve üzeri" in body
     assert "pkg-" not in body and "openssl" not in body and "web-01" not in body and "CVE-" not in body and "GHSA" not in body
 
 
@@ -347,7 +350,8 @@ def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session
     from orchestrator import main as orchestrator_main
 
     mails, teams_msgs = [], []
-    monkeypatch.setattr(notifications, "send_email", lambda smtp, to, subject, body: mails.append((to, subject, body)))
+    monkeypatch.setattr(notifications, "send_email",
+                        lambda smtp, to, subject, body, attachments=None: mails.append((to, subject, body, attachments)))
     monkeypatch.setattr(notifications, "send_teams_message", lambda url, title, body: teams_msgs.append((title, body)))
     for name, value in (("image_scan_enabled", True), ("host_scan_enabled", True), ("panel_base_url", "https://panel.corp.example")):
         monkeypatch.setattr(orchestrator_main.settings, name, value)
@@ -358,8 +362,12 @@ def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session
     send()
     send()
     assert len(mails) == 1 and len(teams_msgs) == 1
-    assert mails[0][2] == teams_msgs[0][1] and "Repolar\n  Kapanan: 0\n  Hâlâ açık: 1" in mails[0][2]
-    assert mails[0][2].rstrip().endswith("Panel: https://panel.corp.example/")
+    # Teams: yalniz sayilar. E-posta (varsayilan bicim): ayni metin + tek .md ayrinti listesi eki.
+    assert "Repolar\n  Hâlâ açık: 1\n" in teams_msgs[0][1] and "GHSA-1" not in teams_msgs[0][1]
+    assert teams_msgs[0][1].rstrip().endswith("Panel: https://panel.corp.example/")
+    (name, listing), = mails[0][3]
+    assert mails[0][2] == teams_msgs[0][1] + f"\n\nAyrıntılı liste ekte: {name}"
+    assert name.startswith("guvenlik-ozeti-") and name.endswith(".md") and "| GHSA-1 |" in listing
     send(force=True)
     send(force=True)
     assert len(mails) == 3 and len(teams_msgs) == 3  # elle gonderim her seferinde ayri mesaj
@@ -487,7 +495,7 @@ def test_host_schedule_settings_validate_and_apply(session):
     assert bad_window.status_code == 400 and "bakım penceresi" in bad_window.text
     # Pencere Turkiye saatiyle girilir (UTC+3), UTC saklanir; Tarama plani sayfasi yine yerel gosterir.
     ok = client.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "6", "default_window": "01:00-07:00"})
-    assert ok.status_code == 200 and "zamanlaması kaydedildi" in ok.text and 'value="01:00-07:00"' in ok.text
+    assert ok.status_code == 200 and "zamanlaması kaydedildi" in ok.text and '<option value="01:00" selected>' in ok.text and '<option value="07:00" selected>' in ok.text
     stored = session.execute(text("SELECT value FROM settings WHERE key = 'host_schedule'")).scalar()
     assert stored == {"min_interval_hours": 6.0, "default_window": "22:00-04:00"}
 
@@ -511,6 +519,9 @@ def test_host_exclusion_toggle_is_reachable_from_schedule_page(session):
 
 
 def test_netbox_settings_reject_unconfigured_key_and_store_base_url_without_it(session):
+    # Onceki bir kosudan (ör. asagidaki sifreleme testi) kalan kayitli key bu testi bozmasin.
+    session.execute(text("DELETE FROM settings WHERE key = 'netbox'"))
+    session.commit()
     client = _client(session)
     token = _csrf(client, "/settings")
     # Sunucuda NETBOX_ENCRYPTION_KEY_PATH yapilandirilmamis (test ortaminda varsayilan) -- key reddedilmeli.

@@ -7,7 +7,7 @@
     <a class="btn" href="/infra/images">{{ _("Tüm imajlar") }}</a>
     {% if user.role == "admin" %}
     {% if image.scan_excluded %}
-    <form method="post" action="/infra/images/{{ image.digest }}/unexclude" class="inline">
+    <form method="post" action="/infra/images/{{ image.digest }}/unexclude" class="inline" data-confirm="{{ _('Taramaya yeniden dahil edilsin mi?') }}" data-confirm-body="{{ _('Bir sonraki tarama turunda yeniden taranır ve bulguları güncellenir.') }}" data-confirm-label="{{ _('Dahil et') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="btn" type="submit">{{ _("Taramaya dahil et") }}</button>
     </form>

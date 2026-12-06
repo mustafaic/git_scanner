@@ -1,22 +1,36 @@
 /* Onay pencereleri (native <dialog>).
 
-   Yikici/geri alinamaz islemler (repo'yu taramadan cikarma, token kaldirma,
-   kullaniciyi devre disi birakma, parola sifirlama, API token iptali...)
-   dogrudan calismaz; once ekranin ortasinda, arkasi bulaniklastirilmis bir
-   onay penceresi acilir ve islem SADECE onaylanirsa gonderilir.
+   Yikici/geri alinamaz ya da is akisini degistiren islemler (repo'yu taramadan
+   cikarma, token kaldirma, kullaniciyi devre disi birakma/silme, plan ve
+   bildirim ayarlarini kaydetme...) dogrudan calismaz; once ekranin ortasinda,
+   arkasi bulaniklastirilmis bir onay penceresi acilir ve islem SADECE
+   onaylanirsa gonderilir.
 
-   Native <dialog>.showModal() secildi cunku: odagi kendi icinde hapseder,
-   Esc ile kapanir, "top layer"da render edildigi icin hicbir kapsayicinin
-   overflow'u tarafindan kirpilmaz ve ::backdrop ile bulaniklastirma CSS'te
-   tanimlanabilir -- yani kendi odak tuzagimizi yazmamiza gerek kalmaz.
+   Iki kullanim:
+   1) _macros.html `confirm_action`: tetikleyici buton + kendi <dialog>'u (ek
+      form alani gerekiyorsa, ör. gerekce / yeni parola).
+   2) Herhangi bir <form data-confirm="Baslik">: gonderilirken ORTAK onay
+      penceresi (base.html #confirm-generic) acilir. Istege bagli:
+      data-confirm-body, data-confirm-label, data-confirm-variant
+      (danger | warning | primary).
 
-   PROGRESSIVE ENHANCEMENT: tetikleyici bir <button type="button">, onay
-   formu ise dialog icindeki GERCEK bir <form method="post">. <dialog>
-   desteklenmiyorsa (cok eski tarayici) panel acilmaz; islem sessizce
-   CALISMAZ -- yani "onaysiz calisma" riski olusmaz, guvenli tarafa duser. */
+   Native <dialog>.showModal(): odagi hapseder, Esc ile kapanir, "top layer"da
+   render edilir ve ::backdrop ile bulaniklastirilir.
+
+   ONEMLI (2026-12-06 hata duzeltmesi): satir menusu (`details.row-menu`)
+   icindeki bir <dialog>, menu kapaninca KAPALI bir <details>'in icinde kalir
+   ve tarayici onu cizmez -- "..." menusundeki secenekler islevsiz gorunuyordu.
+   Bu yuzden tum dialog.modal ogeleri yuklemede <body>'nin sonuna tasinir;
+   icindeki <form> kendi action'iyla calismaya devam eder.
+
+   PROGRESSIVE ENHANCEMENT: <dialog> desteklenmiyorsa confirm_action paneli
+   acilmaz (islem sessizce CALISMAZ -- guvenli taraf); data-confirm formlari
+   ise tarayicinin yerlesik confirm() kutusuna duser. */
 document.addEventListener('DOMContentLoaded', function () {
-  var openers = document.querySelectorAll('[data-modal-open]');
-  if (!openers.length) return;
+  // 1) Tum modallari kapsayicilarindan (tablo hucresi, kapali <details>...) cikar.
+  document.querySelectorAll('dialog.modal').forEach(function (dialog) {
+    if (dialog.parentNode !== document.body) document.body.appendChild(dialog);
+  });
 
   function dialogFor(el, attr) {
     var id = el.getAttribute(attr);
@@ -25,18 +39,18 @@ document.addEventListener('DOMContentLoaded', function () {
     return node && node.tagName === 'DIALOG' ? node : null;
   }
 
-  openers.forEach(function (btn) {
+  function closeMenus(from) {
+    var menu = from && from.closest ? from.closest('details') : null;
+    if (menu && menu.classList.contains('popover')) menu.open = false;
+  }
+
+  document.querySelectorAll('[data-modal-open]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var dialog = dialogFor(btn, 'data-modal-open');
       if (!dialog || typeof dialog.showModal !== 'function') return;
-
-      // Menu icinden aciliyorsa menuyu kapat -- arkada acik kalmasi
-      // kafa karistirici olurdu.
-      var menu = btn.closest('details.row-menu');
-      if (menu) menu.open = false;
-
+      // Menu icinden aciliyorsa menuyu kapat -- arkada acik kalmasi kafa karistirici olurdu.
+      closeMenus(btn);
       dialog.showModal();
-
       // Ilk anlamli alana odaklan: varsa metin girisi, yoksa onay butonu.
       var field = dialog.querySelector('input:not([type=hidden]), textarea, select');
       if (field) field.focus();
@@ -50,8 +64,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
-  // Arka plana (backdrop) tiklayinca kapat: <dialog> kendisi tum ekrani
-  // kaplar, bu yuzden tiklamanin ic panelin DISINDA olup olmadigina bakilir.
+  // Arka plana (backdrop) tiklayinca kapat.
   document.querySelectorAll('dialog.modal').forEach(function (dialog) {
     dialog.addEventListener('click', function (event) {
       if (event.target !== dialog) return;
@@ -59,6 +72,54 @@ document.addEventListener('DOMContentLoaded', function () {
       var inside = event.clientX >= box.left && event.clientX <= box.right
         && event.clientY >= box.top && event.clientY <= box.bottom;
       if (!inside) dialog.close();
+    });
+  });
+
+  // 2) Ortak onay penceresi: <form data-confirm="...">.
+  var generic = document.getElementById('confirm-generic');
+  var pending = null;
+  var VARIANTS = { danger: 'btn-danger', warning: 'btn-warning', primary: 'btn-primary' };
+
+  if (generic) {
+    var gTitle = generic.querySelector('.modal-title');
+    var gBody = generic.querySelector('.modal-body');
+    var gOk = generic.querySelector('[data-confirm-ok]');
+    var okDefault = gOk.textContent;
+    gOk.addEventListener('click', function () {
+      var form = pending;
+      pending = null;
+      generic.close();
+      if (!form) return;
+      form.dataset.confirmed = '1';
+      if (typeof form.requestSubmit === 'function') form.requestSubmit(form._confirmSubmitter || undefined);
+      else form.submit();
+    });
+    generic.addEventListener('close', function () { pending = null; });
+  }
+
+  document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      if (form.dataset.confirmed === '1') { delete form.dataset.confirmed; return; }
+      // Tarayicinin kendi dogrulamasi (required vb.) once calisir; gecersiz formda onay sorulmaz.
+      event.preventDefault();
+      form._confirmSubmitter = event.submitter && event.submitter.name ? event.submitter : null;
+      var title = form.getAttribute('data-confirm');
+      var body = form.getAttribute('data-confirm-body') || '';
+      if (!generic || typeof generic.showModal !== 'function') {
+        if (window.confirm(title + (body ? '\n\n' + body : ''))) {
+          form.dataset.confirmed = '1';
+          form.submit();
+        }
+        return;
+      }
+      gTitle.textContent = title;
+      gBody.textContent = body;
+      gBody.hidden = !body;
+      gOk.textContent = form.getAttribute('data-confirm-label') || okDefault;
+      gOk.className = 'btn ' + (VARIANTS[form.getAttribute('data-confirm-variant')] || 'btn-primary');
+      pending = form;
+      generic.showModal();
+      gOk.focus();
     });
   });
 });

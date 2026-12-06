@@ -137,5 +137,18 @@
     {% if flash_ok %}<div class="flash flash-ok" role="status">{{ tr(flash_ok) }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
+  {% if user %}
+  {#- Ortak onay penceresi: <form data-confirm="..."> gonderilirken acilir (app/static/modals.js). -#}
+  <dialog class="modal" id="confirm-generic" aria-labelledby="confirm-generic-title">
+    <div class="modal-form">
+      <h3 class="modal-title" id="confirm-generic-title"></h3>
+      <p class="modal-body"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-modal-close="confirm-generic">{{ _("Vazgeç") }}</button>
+        <button type="button" class="btn btn-primary" data-confirm-ok>{{ _("Onayla") }}</button>
+      </div>
+    </div>
+  </dialog>
+  {% endif %}
 </body>
 </html>

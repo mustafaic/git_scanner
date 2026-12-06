@@ -24,6 +24,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from adapters.gitleaks import parse as parse_gitleaks_output
+from core.config import load_settings
+from core.digest import fmt_time, tz_label
 from core.models import Repository, ScanRun
 from core.notifications import (
     CHANNEL_EMAIL,
@@ -177,7 +179,17 @@ def _notify_new_secret_findings(
             continue
         if smtp_settings and notify_recipients:
             subject = f"[Kritik] Yeni secret bulgusu -- {finding.rule_id}"
-            body = f"Repo ID: {finding.repo_id}\nDosya: {finding.file_path}\nKural: {finding.rule_id}\n"
+            repo = session.get(Repository, finding.repo_id)
+            config = load_settings()
+            body = "\n".join([
+                "Repoda yeni sızdırılmış parola/anahtar bulundu. Anahtarı yenileyin (rotate), sonra koddan kaldırın.",
+                f"Tespit zamanı: {fmt_time(finding.first_seen_at or dt.datetime.now(dt.timezone.utc), config.display_timezone)} "
+                f"({tz_label(config.display_timezone)})",
+                "",
+                f"Repo: {repo.full_name if repo else finding.repo_id}",
+                f"Dosya: {finding.file_path}",
+                f"Kural: {finding.rule_id}",
+            ] + (["", f"Panel: {config.panel_base_url.rstrip('/')}/secrets/{finding.id}"] if config.panel_base_url else []))
             record_and_maybe_send(
                 session, event_type=EVENT_NEW_SECRET_FINDING, dedup_key=f"secret_finding:{finding.id}",
                 channel=CHANNEL_EMAIL, recipients=notify_recipients, subject=subject, body=body, smtp_settings=smtp_settings,

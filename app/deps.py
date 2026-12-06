@@ -137,6 +137,7 @@ _EVENT_LABELS: dict[str, str] = {
     "RESOLVED": N_("Çözüldü"),
     "REOPENED": N_("Yeniden açıldı"),
     "KEV_ADDED": N_("KEV listesine eklendi"),
+    "FIX_AVAILABLE": N_("Yama yayımlandı"),
     "SUPPRESSED": N_("Bastırıldı"),
     "ROTATED": N_("Anahtar yenilendi"),
     "REMOVED_FROM_CODE": N_("Koddan silindi"),

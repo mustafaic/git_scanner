@@ -26,7 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
-from app.i18n import N_, gettext as _
+from app.i18n import N_, gettext as _, safe_next
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
@@ -265,6 +265,7 @@ def trigger_repository(
 def exclude_repository(
     repo_id: int,
     reason: str = Form(""),
+    next: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
@@ -277,12 +278,13 @@ def exclude_repository(
     repo.scan_excluded = True
     repo.scan_exclude_reason = reason.strip()
     record_audit(db, user, "repo_scan_excluded", "repository", str(repo_id), {"reason": reason.strip()})
-    return RedirectResponse("/repositories", status_code=303)
+    return RedirectResponse(safe_next(next) if next else "/repositories", status_code=303)
 
 
 @router.post("/repositories/{repo_id}/unexclude")
 def unexclude_repository(
     repo_id: int,
+    next: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
@@ -293,4 +295,4 @@ def unexclude_repository(
     repo.scan_excluded = False
     repo.scan_exclude_reason = None
     record_audit(db, user, "repo_scan_included", "repository", str(repo_id))
-    return RedirectResponse("/repositories", status_code=303)
+    return RedirectResponse(safe_next(next) if next else "/repositories", status_code=303)

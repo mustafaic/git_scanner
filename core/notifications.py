@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import httpx
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -41,6 +41,9 @@ EVENT_CRITICAL_SCA_FINDING = "critical_sca_finding"
 EVENT_NEW_SECRET_FINDING = "new_secret_finding"
 EVENT_SCAN_FAILED = "scan_failed"
 EVENT_DAILY_DIGEST = "daily_digest"
+PATCH_AVAILABLE = "PATCH_AVAILABLE"
+# (dosya adi, icerik: str = Markdown | bytes = zip) -- yalniz e-posta; Teams webhook ek tasiyamaz.
+Attachment = Tuple[str, Union[str, bytes]]
 
 
 @dataclass
@@ -56,9 +59,15 @@ class SmtpSettings:
     # Panel "Bildirimler" sayfasindan e-posta kanali icin olay secimi (Teams'teki `events` ile ayni anahtarlar).
     # None = tum olaylar acik (2026-12-06 oncesi davranis); eksik anahtar da ACIK sayilir.
     events: Optional[Dict[str, bool]] = None
+    # Bildirim kurallari (core/settings_store.py notification_rules): "all" | "patchable", "text" | "both" | "md".
+    scope: str = "all"
+    email_format: str = "text"
 
     def wants(self, event_type: str) -> bool:
         return self.events is None or bool(self.events.get(event_type, True))
+
+    def wants_fix(self, fix_status: Optional[str]) -> bool:
+        return wants_fix(self.scope, fix_status)
 
 
 _ADDRESS_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@([A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*)$")
@@ -110,6 +119,15 @@ class TeamsSettings:
 
     webhook_url: str
     events: Dict[str, bool]
+    scope: str = "all"
+
+    def wants_fix(self, fix_status: Optional[str]) -> bool:
+        return wants_fix(self.scope, fix_status)
+
+
+def wants_fix(scope: str, fix_status: Optional[str]) -> bool:
+    """"Yalniz yamasi yayimlanmislar" kapsaminda yamasiz bulgu bildirilmez (yama cikinca FIX_AVAILABLE ile gelir)."""
+    return scope != "patchable" or fix_status == PATCH_AVAILABLE
 
 
 def should_notify_new_secret(is_baseline: bool) -> bool:
@@ -130,7 +148,10 @@ def should_notify_critical_sca(
     return cvss_score is not None and cvss_score >= critical_cvss_threshold
 
 
-def send_email(smtp_settings: SmtpSettings, to_address: str, subject: str, body: str) -> None:
+def send_email(
+    smtp_settings: SmtpSettings, to_address: str, subject: str, body: str,
+    attachments: Optional[Sequence[Attachment]] = None,
+) -> None:
     """Gercek SMTP gonderimi -- testlerde smtplib.SMTP mock'lanir (gercek
     bir SMTP sunucusu olmadan dogrulama, kullanici karari: bkz. konusma
     gecmisi/ASSUMPTIONS.md)."""
@@ -147,6 +168,12 @@ def send_email(smtp_settings: SmtpSettings, to_address: str, subject: str, body:
     # Alan adi gonderen adresinden: konteyner adi disari yazilmaz.
     message["Message-ID"] = make_msgid(domain=smtp_settings.from_address.rpartition("@")[2] or "localhost")
     message.set_content(body)
+    for filename, content in attachments or ():
+        # Dosya adi kodda uretilir (kullanici girdisi degil). str -> Markdown (UTF-8), bytes -> zip arsivi.
+        if isinstance(content, bytes):
+            message.add_attachment(content, maintype="application", subtype="zip", filename=filename)
+        else:
+            message.add_attachment(content.encode("utf-8"), maintype="text", subtype="markdown", filename=filename)
 
     # smtplib'in varsayilani sertifika DOGRULAMAZ; baglam her zaman acikca verilir.
     context = ssl.create_default_context(cafile=smtp_settings.ca_file) if encrypted else None
@@ -264,6 +291,7 @@ def record_and_maybe_send(
     subject: str,
     body: str,
     smtp_settings: Optional[SmtpSettings],
+    attachments: Optional[Sequence[Attachment]] = None,
 ) -> int:
     """master_prompt.md 6 'Gurultu kontrolleri': ayni olay/alici/kanal
     uclusu BIR KEZ gonderilir -- bu DB UNIQUE kisitiyla (ON CONFLICT DO
@@ -290,7 +318,10 @@ def record_and_maybe_send(
         if result.first() is None:
             continue  # zaten gonderilmis (idempotent atlama)
         try:
-            send_email(smtp_settings, recipient, subject, body)
+            if attachments:
+                send_email(smtp_settings, recipient, subject, body, attachments)
+            else:
+                send_email(smtp_settings, recipient, subject, body)
             sent_count += 1
         except Exception:  # noqa: BLE001 - bir alicinin SMTP hatasi digerlerini durdurmamali
             LOG.exception("Bildirim gonderilemedi: event=%s recipient=%s", event_type, recipient)

@@ -51,6 +51,8 @@ NEEDS_REVIEW = "NEEDS_REVIEW"
 FIX_PATCH_AVAILABLE = "PATCH_AVAILABLE"
 FIX_NO_FIX_YET = "NO_FIX_YET"
 FIX_UNKNOWN = "FIX_UNKNOWN"
+# Acik bulgu icin yama sonradan yayimlandi (fix_status -> PATCH_AVAILABLE gecisi).
+EVENT_FIX_AVAILABLE = "FIX_AVAILABLE"
 
 STATUS_OPEN = "OPEN"
 STATUS_REOPENED = "REOPENED"
@@ -321,6 +323,13 @@ def ingest_lockfile_findings(
             existing.severity_cvss_score = bf.severity.cvss_score
             existing.severity_source = bf.severity.source
             existing.severity_conflict = bf.severity.conflict
+            if bf.fix.status == FIX_PATCH_AVAILABLE and existing.fix_status != FIX_PATCH_AVAILABLE:
+                # "Yama yayimlandi" (2026-12-06): yamasi olmayan acik bulgu icin yama cikti. "Yalniz yamasi
+                # yayimlanmislar" bildirim kapsami ve gunluk ozet bu olaya bakar.
+                session.add(FindingEvent(
+                    finding_id=existing.id, event_type=EVENT_FIX_AVAILABLE, reason=existing.fix_status,
+                    evidence={"fix_version": bf.fix.version},
+                ))
             existing.fix_status = bf.fix.status
             existing.fix_version = bf.fix.version
             existing.fix_version_is_major_bump = bf.fix.is_major_bump

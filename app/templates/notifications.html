@@ -1,53 +1,97 @@
 {% extends "base.html" %}
 {% block content %}
-{% macro channel_card(id, title, ch, detail) %}
-<div class="card channel-card" id="{{ id }}">
-  <div class="channel-head">
-    <h3>{{ title }}</h3>
-    {% if not ch.on %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>
-    {% elif ch.problems %}<span class="badge badge-warning">{{ _("Açık ama gönderemiyor") }}</span>
-    {% else %}<span class="badge badge-success">{{ _("Açık") }}</span>{% endif %}
-  </div>
-  {{ detail }}
-  {% if ch.on and ch.problems %}
-  <ul class="channel-problems">{% for p in ch.problems %}<li>{{ tr(p) }}</li>{% endfor %}</ul>
-  {% endif %}
-</div>
-{% endmacro %}
+{#- Bildirimler (2026-12-06 sadelestirme): 1) kanallar (durum + duzenle), 2) "Ne gonderilsin" tablosu:
+    olay x kanal kutulari + kapsam + e-posta bicimi TEK formda, 3) gunluk ozet zamanlamasi + onizleme.
+    Saat/periyot secimleri acilir listeden (serbest metin yok). -#}
+{% set is_admin = user.role == "admin" %}
+{% macro channel_badge(ch) -%}
+  {% if not ch.on %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>
+  {% elif ch.problems %}<span class="badge badge-warning">{{ _("Açık ama gönderemiyor") }}</span>
+  {% else %}<span class="badge badge-success">{{ _("Açık") }}</span>{% endif %}
+{%- endmacro %}
 
 <div class="page-header"><h2>{{ _("Bildirimler") }}</h2></div>
-<p class="hint">{{ _("Hangi olayda hangi kanala bildirim gittiği. Mesajlar sade tutulur: Teams'e repo, paket, CVE ya da sunucu adı gönderilmez.") }}{% if user.role != "admin" %} {{ _("Ayarları yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
+<p class="hint">{{ _("Hangi olayda hangi kanala ne gittiği. Teams'e yalnız sayı ve panel linki gider; repo, paket, CVE ya da sunucu adı yalnız kurum içi e-postada yer alır.") }}{% if not is_admin %} {{ _("Ayarları yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
 {% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
 
-<div class="analytics-grid" id="channels">
+{# ---- 1) Kanallar ---- #}
+<div class="channel-grid" id="channels">
   {% set email = channels.email %}
-  {% set email_detail %}
-    <p>{% if email.recipient_count %}{{ ngettext("%(num)d alıcı", "%(num)d alıcı", email.recipient_count) }}{% else %}<span class="muted">{{ _("Alıcı yok") }}</span>{% endif %}
-      {% if user.role == "admin" and email.recipients %}<span class="hint">— {{ email.recipients | join(", ") }}</span>{% endif %}</p>
-    <p class="hint">{% if email.smtp_ok %}{{ _("Sunucuda SMTP yapılandırılmış.") }}{% elif email.smtp_ok is none %}{{ _("SMTP durumu orchestrator çalışınca görünür.") }}{% endif %}
-      {% if email.domains %}{{ _("İzinli alan adları: %(d)s.", d=email.domains | join(", ")) }}{% endif %}</p>
-  {% endset %}
-  {{ channel_card("channel-email", _("E-posta"), email, email_detail) }}
+  <div class="card channel-card" id="channel-email">
+    <div class="channel-head"><h3>{{ _("E-posta") }}</h3>{{ channel_badge(email) }}</div>
+    <p>{% if email.recipient_count %}{{ ngettext("%(num)d alıcı", "%(num)d alıcı", email.recipient_count) }}{% if is_admin and email.recipients %} <span class="hint">— {{ email.recipients | join(", ") }}</span>{% endif %}{% else %}<span class="muted">{{ _("Alıcı yok") }}</span>{% endif %}</p>
+    <p class="hint">{{ _("Biçim:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
+    {% if email.on and email.problems %}<ul class="channel-problems">{% for p in email.problems %}<li>{{ tr(p) }}</li>{% endfor %}</ul>{% endif %}
+    {% if is_admin %}
+    <details class="channel-edit" id="email-settings"{% if not email.recipient_count %} open{% endif %}>
+      <summary>{{ _("Kanal ayarları") }}</summary>
+      {% if not mail_domains %}<div class="flash flash-error">{{ _("Sunucuda SMTP_ALLOWED_RECIPIENT_DOMAINS boş: e-posta gönderilmez. Bkz. RUNBOOK.md §17.") }}</div>{% endif %}
+      <form method="post" action="/settings/notifications"
+            data-confirm="{{ _('E-posta kanalı ayarları kaydedilsin mi?') }}" data-confirm-body="{{ _('Kanal kapatılırsa hiçbir olay e-postayla gitmez; alıcı listesi değişirse bildirimler yeni listeye gider.') }}" data-confirm-label="{{ _('Kaydet') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="checkbox-row"><input type="checkbox" name="email_enabled" value="true" {% if notifications.email_enabled %}checked{% endif %}> {{ _("E-posta bildirimlerini etkinleştir") }}</label>
+        <label for="recipients">{{ _("Alıcılar (virgül veya satır ile ayrılmış)") }}</label>
+        <textarea class="input-md" id="recipients" name="recipients" rows="3">{{ notifications.recipients | join(", ") }}</textarea>
+        {% if email.domains %}<p class="hint">{{ _("İzinli alan adları: %(d)s.", d=email.domains | join(", ")) }}</p>{% endif %}
+        <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+
   {% set teams_ch = channels.teams %}
-  {% set teams_detail %}
+  <div class="card channel-card" id="channel-teams">
+    <div class="channel-head"><h3>{{ _("Microsoft Teams") }}</h3>{{ channel_badge(teams_ch) }}</div>
     <p>{% if teams_ch.webhook_configured %}{{ _("Webhook kayıtlı (şifreli saklanır).") }}{% else %}<span class="muted">{{ _("Webhook kayıtlı değil") }}</span>{% endif %}</p>
-    <p class="hint">{{ _("Teams mesajı yalnız sayı ve panel linki içerir.") }}</p>
-  {% endset %}
-  {{ channel_card("channel-teams", _("Microsoft Teams"), teams_ch, teams_detail) }}
+    <p class="hint">{{ _("Teams mesajı yalnız sayı, zaman ve panel linki içerir; dosya eki gönderilemez.") }}</p>
+    {% if teams_ch.on and teams_ch.problems %}<ul class="channel-problems">{% for p in teams_ch.problems %}<li>{{ tr(p) }}</li>{% endfor %}</ul>{% endif %}
+    {% if is_admin %}
+    <details class="channel-edit" id="teams-settings">
+      <summary>{{ _("Kanal ayarları") }}</summary>
+      {% if not teams_crypto_ready %}<div class="flash flash-error">{{ _("Sunucuda TEAMS_ENCRYPTION_KEY_PATH yapılandırılmamış -- webhook URL'si kaydedilemez. Bkz. RUNBOOK.md / deploy/secrets/README.md.") }}</div>{% endif %}
+      <form method="post" action="/settings/teams"
+            data-confirm="{{ _('Teams kanalı ayarları kaydedilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="events_submitted" value="false">
+        <label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if teams.enabled %}checked{% endif %}> {{ _("Teams bildirimlerini etkinleştir") }}</label>
+        <label for="webhook_url">{{ _("Webhook URL") }}</label>
+        <input type="password" id="webhook_url" name="webhook_url" placeholder="{% if teams.webhook_configured %}{{ _('değiştirmek için yeni URL yapıştırın (boş bırakılırsa mevcut URL korunur)') }}{% else %}https://...webhook.office.com/...{% endif %}" autocomplete="off">
+        <p class="hint">{{ _("Teams kanalında bir \"Incoming Webhook\" (ya da Power Automate akışı) oluşturup URL'sini yapıştırın. Kaydedildikten sonra ekranda gösterilmez.") }}</p>
+        <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+      </form>
+      {% if teams.webhook_configured %}
+      <form method="post" action="/settings/teams/test" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn" type="submit">{{ _("Test mesajı gönder") }}</button>
+      </form>
+      {% endif %}
+    </details>
+    {% endif %}
+  </div>
 </div>
 
+{# ---- 2) Ne gonderilsin ---- #}
 <div class="card" id="event-matrix">
-  <h3>{{ _("Hangi olayda ne gider") }}</h3>
+  <h3>{{ _("Ne gönderilsin") }}</h3>
+  {% if is_admin %}
+  <form method="post" action="/settings/notification-rules" id="notify-edit"
+        data-confirm="{{ _('Bildirim kuralları değiştirilsin mi?') }}"
+        data-confirm-body="{{ _('Hangi olayın hangi kanala gideceği ve kapsamı hemen değişir. Kapatılan olay için bildirim gönderilmez.') }}"
+        data-confirm-label="{{ _('Kaydet') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% endif %}
   <div class="table-wrap">
   <table class="plan-table">
     <thead><tr><th>{{ _("Olay") }}</th><th class="col-center">{{ _("E-posta") }}</th><th class="col-center">{{ _("Teams") }}</th></tr></thead>
     <tbody>
       {% for e in events %}
       <tr>
-        <td><div class="plan-job">{{ tr(e.label) }}</div><div class="hint">{{ tr(e.when) }}</div></td>
+        <td><div class="plan-job">{{ tr(e.label) }}</div><div class="hint">{{ tr(e.when) }}{% if e.key in patch_scoped_events and rules.scope == "patchable" %} {{ _("(yalnız yaması yayımlanmış olanlar)") }}{% endif %}</div></td>
         {% for ch_name, on in (("email", e.email), ("teams", e.teams)) %}
         <td class="col-center">
-          {% if not channels[ch_name].on %}<span class="muted" title="{{ _('Kanal kapalı') }}">—</span>
+          {% if is_admin %}
+          <label class="matrix-check" title="{{ _('Kanal kapalı: seçim kanal açılınca geçerli olur') if not channels[ch_name].on else '' }}"><input type="checkbox" name="{{ ch_name }}_{{ e.key }}" value="true" {% if on %}checked{% endif %} aria-label="{{ tr(e.label) }} — {{ _('E-posta') if ch_name == 'email' else _('Teams') }}"></label>
+          {% elif not channels[ch_name].on %}<span class="muted" title="{{ _('Kanal kapalı') }}">—</span>
           {% elif on %}<span class="plan-yes">✓ {{ _("Gider") }}</span>
           {% else %}<span class="muted">{{ _("Gitmez") }}</span>{% endif %}
         </td>
@@ -57,9 +101,31 @@
     </tbody>
   </table>
   </div>
+  {% if is_admin %}
+  <div class="inline-fields">
+    <div class="field">
+      <label for="scope">{{ _("Kritik bulgu bildirimleri ve özet kapsamı") }}</label>
+      <select class="input-sm" id="scope" name="scope">
+        {% for key, label in scope_labels.items() %}<option value="{{ key }}" {% if rules.scope == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="email_format">{{ _("E-posta biçimi") }}</label>
+      <select class="input-sm" id="email_format" name="email_format">
+        {% for key, label in email_format_labels.items() %}<option value="{{ key }}" {% if rules.email_format == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
+  </div>
+  <p class="hint">{{ _("\"Yalnız yaması yayımlanmış olanlar\" seçilirse yaması olmayan kritik bulgu hemen bildirilmez; yaması yayımlandığı turda bildirilir. Secret ve host anahtarı olaylarında yama kavramı yoktur, her zaman gönderilir. Ayrıntı listesi yalnız e-postaya eklenir: özetteki sayıların arkasındaki bulguları (kaynak, CVE, paket, sürüm) tek bir .md dosyasında listeler.") }}</p>
+  </form>
+  {% else %}
+  <p class="hint">{{ _("Kapsam:") }} {{ tr(scope_labels[rules.scope]) }} · {{ _("E-posta biçimi:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
+  {% endif %}
   <p class="hint">{{ _("Kanal kapalıysa (—) o kanaldan hiçbir olay gitmez. Aynı olay aynı kanala bir kez gönderilir.") }}</p>
 </div>
 
+{# ---- 3) Gunluk ozet ---- #}
 <div class="card" id="digest-preview">
   <h3>{{ _("Günlük özet") }}</h3>
   <p class="plan-sentence">
@@ -77,86 +143,36 @@
   {% if not ((channels.email.on and digest_channels.email) or (channels.teams.on and digest_channels.teams)) %}
   <p class="hint">{{ _("Şu an hiçbir kanal özeti göndermiyor: özet hazırlanır ama kimseye gitmez.") }}</p>
   {% endif %}
-  <details class="inline-disclosure">
-    <summary>{{ _("Bugünkü verilerle önizleme") }}</summary>
-    <p><strong>{{ digest_preview.subject }}</strong></p>
-    <pre class="digest-preview">{{ digest_preview.body }}</pre>
-  </details>
-</div>
 
-{% if user.role == "admin" %}
-<h2 class="section-title" id="notify-edit">{{ _("Ayarları değiştir") }}</h2>
-<div class="analytics-grid">
-  <div class="card" id="email-settings">
-    <h3>{{ _("E-posta") }}</h3>
-    <p class="hint">{{ _("SMTP sunucusu ve kimlik bilgisi sunucu ayarındadır; burada yalnız açma/kapama, alıcılar ve olaylar seçilir.") }}</p>
-    {% if not mail_domains %}
-    <div class="flash flash-error">{{ _("Sunucuda SMTP_ALLOWED_RECIPIENT_DOMAINS boş: e-posta gönderilmez. Bkz. RUNBOOK.md §17.") }}</div>
-    {% endif %}
-    <form method="post" action="/settings/notifications">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="events_submitted" value="true">
-      <label class="checkbox-row"><input type="checkbox" name="email_enabled" value="true" {% if notifications.email_enabled %}checked{% endif %}> {{ _("E-posta bildirimlerini etkinleştir") }}</label>
-      <label for="recipients">{{ _("Alıcılar (virgül veya satır ile ayrılmış)") }}</label>
-      <textarea class="input-md" id="recipients" name="recipients" rows="3">{{ notifications.recipients | join(", ") }}</textarea>
-      <fieldset class="checkbox-list">
-        <legend>{{ _("Hangi olaylarda e-posta gitsin") }}</legend>
-        {% for e in events %}
-        <label class="checkbox-row"><input type="checkbox" name="{{ e.field }}" value="true" {% if e.email %}checked{% endif %}> {{ tr(e.label) }}</label>
-        {% endfor %}
-      </fieldset>
-      <p><button class="btn btn-primary" type="submit">{{ _("E-posta ayarlarını kaydet") }}</button></p>
-    </form>
-  </div>
-
-  <div class="card" id="teams-settings">
-    <h3>{{ _("Microsoft Teams") }}</h3>
-    <p class="hint">{{ _("Teams kanalınızda bir \"Incoming Webhook\" (ya da Power Automate akışı) oluşturup URL'sini buraya yapıştırın. URL şifreli saklanır, kaydedildikten sonra ekranda gösterilmez.") }}</p>
-    {% if not teams_crypto_ready %}
-    <div class="flash flash-error">{{ _("Sunucuda TEAMS_ENCRYPTION_KEY_PATH yapılandırılmamış -- webhook URL'si kaydedilemez. Bkz. RUNBOOK.md / deploy/secrets/README.md.") }}</div>
-    {% endif %}
-    <form method="post" action="/settings/teams">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if teams.enabled %}checked{% endif %}> {{ _("Teams bildirimlerini etkinleştir") }}</label>
-      <label for="webhook_url">{{ _("Webhook URL") }}
-        {% if teams.webhook_configured %}<span class="badge badge-RESOLVED">{{ _("yapılandırıldı") }}</span>{% else %}<span class="badge badge-ACCEPTED_RISK">{{ _("yapılandırılmadı") }}</span>{% endif %}
-      </label>
-      <input type="password" id="webhook_url" name="webhook_url" placeholder="{% if teams.webhook_configured %}{{ _('değiştirmek için yeni URL yapıştırın (boş bırakılırsa mevcut URL korunur)') }}{% else %}https://...webhook.office.com/...{% endif %}" autocomplete="off">
-      <fieldset class="checkbox-list">
-        <legend>{{ _("Hangi olaylarda Teams'e gitsin") }}</legend>
-        {% for e in events %}
-        <label class="checkbox-row"><input type="checkbox" name="{{ e.field }}" value="true" {% if e.teams %}checked{% endif %}> {{ tr(e.label) }}</label>
-        {% endfor %}
-      </fieldset>
-      <p><button class="btn btn-primary" type="submit">{{ _("Teams ayarlarını kaydet") }}</button></p>
-    </form>
-    {% if teams.webhook_configured %}
-    <form method="post" action="/settings/teams/test" class="inline">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="btn" type="submit">{{ _("Test mesajı gönder") }}</button>
-    </form>
-    {% endif %}
-  </div>
-
-  <div class="card" id="digest-settings">
-    <h3>{{ _("Günlük özet zamanlaması") }}</h3>
-    <form method="post" action="/settings/digest-schedule">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if is_admin %}
+  <form method="post" action="/settings/digest-schedule" class="inline-fields" id="digest-settings"
+        data-confirm="{{ _('Günlük özet zamanlaması değiştirilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="field">
       <label for="digest_send_hour">{{ _("Gönderim saati (%(tz)s)", tz=tz_label()) }}</label>
       <select id="digest_send_hour" name="send_hour" class="input-sm">
-        <option value="" {% if digest_send_hour_local is none %}selected{% endif %}>{{ _("Belirli saat yok") }}</option>
+        <option value="" {% if digest_send_hour_local is none %}selected{% endif %}>{{ _("Periyot dolunca") }}</option>
         {% for h in range(24) %}<option value="{{ h }}" {% if digest_send_hour_local == h %}selected{% endif %}>{{ '%02d' | format(h) }}:00</option>{% endfor %}
       </select>
-      <p class="hint">{{ _("Saat seçilmezse özet, periyot dolar dolmaz gönderilir.") }}</p>
-      <label for="digest_interval_hours">{{ _("Periyot") }}</label>
-      <div class="input-unit">
-        <input class="input-sm" type="text" inputmode="decimal" id="digest_interval_hours" name="interval_hours" value="{{ digest_schedule.interval_hours or '' }}" placeholder="{{ '%g' | format(digest_hours_default) }}" maxlength="6">
-        <span>{{ _("saatte bir") }}</span>
-      </div>
-      <p class="hint">{{ _("Boş = varsayılan (%(v)s saat, yani günde bir). Özet bu süreyi kapsar.", v=digest_hours_default) }}</p>
-      <p><button class="btn btn-primary" type="submit">{{ _("Özet zamanlamasını kaydet") }}</button></p>
-    </form>
-  </div>
+    </div>
+    <div class="field">
+      <label for="digest_interval_hours">{{ _("Sıklık") }}</label>
+      <select id="digest_interval_hours" name="interval_hours" class="input-sm">
+        <option value="" {% if not digest_schedule.interval_hours %}selected{% endif %}>{{ _("Varsayılan") }} ({{ digest_hours_default | every }})</option>
+        {% for v in digest_interval_choices %}<option value="{{ '%g' | format(v) }}" {% if digest_schedule.interval_hours and digest_schedule.interval_hours | float == v | float %}selected{% endif %}>{{ v | every }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
+  </form>
+  {% endif %}
+
+  <details class="inline-disclosure">
+    <summary>{{ _("Şimdiki verilerle önizleme") }}</summary>
+    <p><strong>{{ digest_preview.subject }}</strong></p>
+    <pre class="digest-preview">{{ digest_preview.body }}</pre>
+    {% if is_admin %}
+    <p><a class="btn" href="/notifications/digest-list.md">{{ _("Ayrıntı listesini indir (.md)") }}</a></p>
+    {% endif %}
+  </details>
 </div>
-{% endif %}
 {% endblock %}

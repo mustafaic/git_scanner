@@ -6,7 +6,7 @@
 
 <details class="card disclosure"{% if error %} open{% endif %}>
   <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("Yeni kullanıcı oluştur") }}</summary>
-  <form method="post" action="/users">
+  <form method="post" action="/users" data-confirm="{{ _('Yeni kullanıcı oluşturulsun mu?') }}" data-confirm-body="{{ _('Seçilen rol “Yönetici” ise bu kullanıcı tüm ayarları, kullanıcıları ve tarama planını değiştirebilir.') }}" data-confirm-label="{{ _('Oluştur') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="username">{{ _("Kullanıcı adı") }}</label>
     <input type="text" id="username" name="username" required>
@@ -23,17 +23,33 @@
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı adı") }}</th><th>{{ _("Rol") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Kilit") }}</th><th></th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı adı") }}</th><th>{{ _("Rol") }}</th><th>{{ _("Durum") }}</th><th></th></tr></thead>
   <tbody>
     {% for u in users %}
     <tr>
       <td class="col-num">{{ loop.index }}</td>
-      <td>{{ u.username }}</td>
+      <td>{{ u.username }}{% if u.username == user.username %} <span class="hint">({{ _("siz") }})</span>{% endif %}</td>
       <td>{% if u.role == "admin" %}{{ _("Yönetici") }}{% elif u.role == "viewer" %}{{ _("Görüntüleyici") }}{% else %}{{ u.role }}{% endif %}</td>
-      <td>{% if u.is_active %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}</td>
-      <td>{% if u.locked_until %}<span class="badge badge-warning">{{ _("Kilitli") }}</span> <span class="muted">{{ u.locked_until | ts }} {{ _("tarihine kadar") }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+      <td>
+        {% if u.is_active %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}
+        {#- Ayri "Kilit" sutunu kaldirildi (2026-12-06): kilit yalniz art arda hatali giristen sonraki GECICI
+            durumdur ve parola sifirlama onu kaldirir -- yalniz varsa durum yaninda kucuk rozet. -#}
+        {% if u.locked_until and u.locked_until > now %} <span class="badge badge-warning" title="{{ _('Art arda hatalı giriş: %(t)s tarihine kadar giriş yapamaz. Parola sıfırlamak kilidi kaldırır.', t=u.locked_until | ts) }}">{{ _("Geçici kilitli") }}</span>{% endif %}
+      </td>
       <td class="cell-actions">
         <div class="row-actions">
+          {% call confirm_action(
+               id="reset-pw-" ~ u.id,
+               action="/users/" ~ u.id ~ "/reset-password",
+               csrf_token=csrf_token,
+               trigger_label=_("Parola sıfırla"),
+               title=_("%(user)s için parola sıfırlanacak", user=u.username),
+               body=_("Kullanıcının mevcut parolası geçersiz olur. Yeni parolayı kendisine güvenli bir kanaldan iletin -- panel bunu bir daha göstermez."),
+               confirm_label=_("Parolayı sıfırla"),
+               variant="info") %}
+            <label for="new-pw-{{ u.id }}">{{ _("Yeni parola (en az 12 karakter, 3 karakter sınıfı)") }}</label>
+            <input type="password" id="new-pw-{{ u.id }}" name="new_password" autocomplete="new-password" required>
+          {% endcall %}
           {% if u.username != user.username %}
             {% if u.is_active %}
             {{ confirm_action(
@@ -43,7 +59,8 @@
                  trigger_label=_("Devre dışı bırak"),
                  title=_("%(user)s devre dışı bırakılsın mı?", user=u.username),
                  body=_("Bu kullanıcı artık panele giriş yapamaz ve açık oturumları geçersiz olur. İstediğiniz zaman yeniden aktif edebilirsiniz."),
-                 confirm_label=_("Devre dışı bırak")) }}
+                 confirm_label=_("Devre dışı bırak"),
+                 variant="warning") }}
             {% else %}
             {{ confirm_action(
                  id="activate-user-" ~ u.id,
@@ -53,25 +70,23 @@
                  title=_("%(user)s yeniden aktif edilsin mi?", user=u.username),
                  body=_("Bu kullanıcı yeniden panele giriş yapabilir hale gelir."),
                  confirm_label=_("Aktif et"),
-                 danger=false) }}
+                 variant="success") }}
             {% endif %}
+            {{ confirm_action(
+                 id="delete-user-" ~ u.id,
+                 action="/users/" ~ u.id ~ "/delete",
+                 csrf_token=csrf_token,
+                 trigger_label=_("Sil"),
+                 title=_("%(user)s kalıcı olarak silinsin mi?", user=u.username),
+                 body=_("Hesap, açık oturumları ve API token'ları silinir. Bu işlem geri alınamaz; denetim kaydındaki geçmiş işlemleri kullanıcı adıyla kalır. Yalnız erişimi durdurmak istiyorsanız “Devre dışı bırak” yeterlidir."),
+                 confirm_label=_("Kullanıcıyı sil"),
+                 variant="danger") }}
           {% endif %}
-          {% call confirm_action(
-               id="reset-pw-" ~ u.id,
-               action="/users/" ~ u.id ~ "/reset-password",
-               csrf_token=csrf_token,
-               trigger_label=_("Parola sıfırla"),
-               title=_("%(user)s için parola sıfırlanacak", user=u.username),
-               body=_("Kullanıcının mevcut parolası geçersiz olur. Yeni parolayı kendisine güvenli bir kanaldan iletin -- panel bunu bir daha göstermez."),
-               confirm_label=_("Parolayı sıfırla")) %}
-            <label for="new-pw-{{ u.id }}">{{ _("Yeni parola (en az 12 karakter, 3 karakter sınıfı)") }}</label>
-            <input type="password" id="new-pw-{{ u.id }}" name="new_password" autocomplete="new-password" required>
-          {% endcall %}
         </div>
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="6">{{ _("Henüz kullanıcı yok.") }}</td></tr>
+    <tr><td colspan="5">{{ _("Henüz kullanıcı yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

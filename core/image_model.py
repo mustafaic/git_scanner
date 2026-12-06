@@ -34,6 +34,8 @@ FIX_PATCH_AVAILABLE = "PATCH_AVAILABLE"
 FIX_NO_FIX_YET = "NO_FIX_YET"
 FIX_WONT_FIX = "WONT_FIX"
 FIX_UNKNOWN = "FIX_UNKNOWN"
+# Acik bulgu icin yama sonradan yayimlandi (fix_status -> PATCH_AVAILABLE gecisi).
+EVENT_FIX_AVAILABLE = "FIX_AVAILABLE"
 
 STATUS_OPEN = "OPEN"
 STATUS_REOPENED = "REOPENED"
@@ -186,6 +188,9 @@ def ingest_asset_findings(
         row.severity_cvss_vector, row.severity_source = v.cvss_vector, v.cvss_source
         row.data_source, row.vendor_status = v.data_source, v.vendor_status
         row.aliases = [a for a in dict.fromkeys([v.vuln_id, *v.aliases]) if a != row.canonical_vulnerability_id]
+        if fix_status == FIX_PATCH_AVAILABLE and row.fix_status != FIX_PATCH_AVAILABLE:
+            # "Yama yayimlandi" (2026-12-06): bkz. core/finding_model.py EVENT_FIX_AVAILABLE.
+            session.add(event_model(finding_id=row.id, event_type=EVENT_FIX_AVAILABLE, reason=row.fix_status))
         row.fix_status, row.fix_version, row.fix_note = fix_status, fix_version, fix_note
         # Bu taramada calisamayan motorun atfi korunur; calisip artik bildirmeyen motorunki dusurulur.
         row.engines = sorted(set(v.engines) | (set(row.engines or []) - ok_engines))

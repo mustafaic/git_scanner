@@ -62,6 +62,32 @@ DEFAULT_TEAMS: dict[str, Any] = {
     "webhook_url_encrypted": None,
     "events": {"critical_sca_finding": True, "new_secret_finding": True, "daily_digest": True},
 }
+# Bildirim kurallari (2026-12-06, Bildirimler sayfasi): iki kanal icin ORTAK.
+#   scope        : "all" = tum kritik bulgular | "patchable" = yalniz yamasi yayimlanmis (fix_status=PATCH_AVAILABLE)
+#                  olanlar. Yamasi SONRADAN cikan bulgu, yama ciktigi turda bildirilir (FIX_AVAILABLE olayi).
+#                  Gunluk ozetteki acik/kapanan sayilari da ayni kapsamla sayilir. Secret ve host anahtari
+#                  olaylarinda yama kavrami yok: her zaman gonderilir.
+#   email_format : "text" = yalniz ozet metni | "both" = ozet metni + ayrinti listesi eki (tek .md dosyasi,
+#                  core/digest_report.py). Eski "md" degeri "both" olarak okunur.
+#                  Teams webhook dosya eki tasiyamaz: Teams'e her zaman kisa metin gider.
+NOTIFICATION_RULES_KEY = "notification_rules"
+SCOPE_ALL = "all"
+SCOPE_PATCHABLE = "patchable"
+NOTIFICATION_SCOPES = (SCOPE_ALL, SCOPE_PATCHABLE)
+EMAIL_FORMATS = ("text", "both")
+DEFAULT_NOTIFICATION_RULES: dict[str, Any] = {"scope": SCOPE_ALL, "email_format": "both"}
+
+
+def notification_rules(session: Session) -> dict[str, Any]:
+    stored = get_setting(session, NOTIFICATION_RULES_KEY) or {}
+    rules = {**DEFAULT_NOTIFICATION_RULES, **stored}
+    if rules["scope"] not in NOTIFICATION_SCOPES:
+        rules["scope"] = SCOPE_ALL
+    if rules["email_format"] not in EMAIL_FORMATS:
+        rules["email_format"] = "both"
+    return rules
+
+
 # master_prompt.md 6 A10: "viewer'lara elle tetikleme izni (varsayilan
 # kapali, hiz limitli)".
 DEFAULT_VIEWER_TRIGGER: dict[str, Any] = {"enabled": False, "max_per_hour": 3}

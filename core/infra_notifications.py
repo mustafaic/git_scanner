@@ -21,11 +21,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from core.digest import fmt_time, tz_label
 from core.models import (
-    Host, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent, ImageInstance, NotificationLog,
+    Finding, FindingEvent, Host, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent, ImageInstance,
+    NotificationLog, Repository,
 )
 from core.notifications import (
-    CHANNEL_EMAIL, CHANNEL_TEAMS, TEAMS_RECIPIENT, SmtpSettings, TeamsSettings, send_email, send_teams_message,
+    CHANNEL_EMAIL, CHANNEL_TEAMS, EVENT_CRITICAL_SCA_FINDING, TEAMS_RECIPIENT, SmtpSettings, TeamsSettings,
+    build_minimal_teams_text, record_and_maybe_send, record_and_maybe_send_teams, send_email, send_teams_message,
 )
 
 LOG = logging.getLogger(__name__)
@@ -44,6 +47,9 @@ _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 class Item:
     key: str  # NotificationLog.dedup_key
     line: str  # yalniz e-postada kullanilir
+    # "Yalniz yamasi yayimlanmislar" kapsami (Bildirimler sayfasi) kanal basina bu alana bakar; None = yama
+    # kavrami yok (ör. host anahtari uyusmazligi) -> her zaman gonderilir.
+    fix_status: Optional[str] = None
 
 
 def _clean(value: Any, limit: int = 120) -> str:
@@ -52,19 +58,25 @@ def _clean(value: Any, limit: int = 120) -> str:
 
 
 def _critical_rows(session: Session, model: Any, event_model: Any, since: dt.datetime) -> List[Any]:
-    kev_added = select(event_model.finding_id).where(event_model.event_type == "KEV_ADDED", event_model.created_at >= since)
+    # KEV'e sonradan giren VE yamasi sonradan yayimlanan bulgu da pencereye girer: ayni bulgu (kanal, alici)
+    # basina yine BIR KEZ gonderilir (dedup anahtari bulgu kimligi).
+    recent_event = select(event_model.finding_id).where(
+        event_model.event_type.in_(("KEV_ADDED", "FIX_AVAILABLE")), event_model.created_at >= since)
     return list(session.execute(
         select(model).where(
             model.lifecycle_status.in_(_OPEN), model.baseline.is_(False),
             or_(model.kev.is_(True), model.severity_cvss_score >= CRITICAL_CVSS),
-            or_(model.first_seen_at >= since, model.id.in_(kev_added)),
+            or_(model.first_seen_at >= since, model.id.in_(recent_event)),
         ).order_by(model.kev.desc(), model.severity_cvss_score.desc().nullslast(), model.id).limit(MAX_ITEMS_PER_RUN)
     ).scalars().all())
 
 
 def _severity(f: Any) -> str:
     score = f"CVSS {float(f.severity_cvss_score):.1f}" if f.severity_cvss_score is not None else "CVSS yok"
-    return f"{score}, KEV" if f.kev else score
+    score = f"{score}, KEV" if f.kev else score
+    if f.fix_status == "PATCH_AVAILABLE":
+        return f"{score}, yama: {_clean(f.fix_version, 60)}" if f.fix_version else f"{score}, yama var"
+    return f"{score}, yama yok"
 
 
 def critical_items(session: Session, since: dt.datetime) -> List[Item]:
@@ -78,7 +90,7 @@ def critical_items(session: Session, since: dt.datetime) -> List[Item]:
         items.append(Item(
             f"infra:host:{f.id}",
             f"[sunucu] {_clean(where)}: {_clean(f.canonical_vulnerability_id)} {_clean(f.source_package)} "
-            f"{_clean(f.version)} ({_severity(f)})"))
+            f"{_clean(f.version)} ({_severity(f)})", f.fix_status))
     image_rows = _critical_rows(session, ImageFinding, ImageFindingEvent, since)
     running: Dict[str, List[str]] = {}
     if image_rows:
@@ -96,7 +108,7 @@ def critical_items(session: Session, since: dt.datetime) -> List[Item]:
         items.append(Item(
             f"infra:image:{f.id}",
             f"[imaj] {f.image_digest[:19]} ({_clean(where, 300)}): {_clean(f.canonical_vulnerability_id)} "
-            f"{_clean(f.package_name)} {_clean(f.version)} ({_severity(f)})"))
+            f"{_clean(f.package_name)} {_clean(f.version)} ({_severity(f)})", f.fix_status))
     return items
 
 
@@ -163,40 +175,54 @@ def _deliver(session: Session, event_type: str, items: Sequence[Item], channel: 
     return len(fresh)
 
 
+def _for_channel(items: Sequence[Item], channel_settings: Any) -> List[Item]:
+    """Kanalin kapsamina (hepsi / yalniz yamali) uymayan oge o kanala GONDERILMEZ ve kaydedilmez -- yama
+    sonradan cikinca (FIX_AVAILABLE) ayni oge yeniden aday olur."""
+    return [i for i in items if i.fix_status is None or channel_settings.wants_fix(i.fix_status)]
+
+
 def send_batch(
     session: Session, event_type: str, items: Sequence[Item], smtp: Optional[SmtpSettings], recipients: Sequence[str],
-    teams: Optional[TeamsSettings], panel_base_url: Optional[str] = None,
+    teams: Optional[TeamsSettings], panel_base_url: Optional[str] = None, *, tz_name: str = "UTC",
+    now: Optional[dt.datetime] = None,
 ) -> Dict[str, int]:
     sent = {"email": 0, "teams": 0}
     if not items:
         return sent
     subject, intro, teams_title, path = _TEXTS[event_type]
     link = _link(panel_base_url, path)
+    stamp = f"{fmt_time(now or dt.datetime.now(dt.timezone.utc), tz_name)} ({tz_label(tz_name)})"
 
     def email(recipient: str) -> Callable[[List[Item]], None]:
         def run(fresh: List[Item]) -> None:
             lines = [i.line for i in fresh[:MAX_LINES]]
             if len(fresh) > MAX_LINES:
                 lines.append(f"... ve {len(fresh) - MAX_LINES} kayıt daha (panelde).")
-            body = "\n".join([intro, "", *lines, "", f"Panel: {link}"])
+            body = "\n".join([intro, f"Bildirim zamanı: {stamp} · son {WINDOW_HOURS} saatte tespit edilenler.", "",
+                              *lines, "", f"Panel: {link}"])
             send_email(smtp, recipient, subject.format(n=len(fresh)), body)
 
         return run
 
     if smtp is not None and smtp.wants(event_type):
-        for recipient in recipients:
-            sent["email"] += _deliver(session, event_type, items, CHANNEL_EMAIL, recipient, email(recipient))
+        email_items = _for_channel(items, smtp)
+        if email_items:
+            for recipient in recipients:
+                sent["email"] += _deliver(session, event_type, email_items, CHANNEL_EMAIL, recipient, email(recipient))
     if teams is not None and teams.webhook_url and teams.events.get(event_type, False):
         def post(fresh: List[Item]) -> None:  # DIS HIZMET: varlik/paket/CVE adi YOK
-            send_teams_message(teams.webhook_url, teams_title, f"{len(fresh)} yeni kayıt. Ayrıntılar panelde: {link}")
+            send_teams_message(teams.webhook_url, teams_title,
+                               f"{len(fresh)} yeni kayıt ({stamp}). Ayrıntılar panelde: {link}")
 
-        sent["teams"] += _deliver(session, event_type, items, CHANNEL_TEAMS, TEAMS_RECIPIENT, post)
+        teams_items = _for_channel(items, teams)
+        if teams_items:
+            sent["teams"] += _deliver(session, event_type, teams_items, CHANNEL_TEAMS, TEAMS_RECIPIENT, post)
     return sent
 
 
 def notify_infra(
     session: Session, smtp: Optional[SmtpSettings], recipients: Sequence[str], teams: Optional[TeamsSettings],
-    panel_base_url: Optional[str] = None, now: Optional[dt.datetime] = None,
+    panel_base_url: Optional[str] = None, now: Optional[dt.datetime] = None, *, tz_name: str = "UTC",
 ) -> Dict[str, Dict[str, int]]:
     if not (smtp and recipients) and not teams:
         return {}
@@ -204,7 +230,71 @@ def notify_infra(
     return {
         EVENT_CRITICAL_INFRA_FINDING: send_batch(
             session, EVENT_CRITICAL_INFRA_FINDING, critical_items(session, now - dt.timedelta(hours=WINDOW_HOURS)),
-            smtp, recipients, teams, panel_base_url),
+            smtp, recipients, teams, panel_base_url, tz_name=tz_name, now=now),
         EVENT_HOST_KEY_MISMATCH: send_batch(
-            session, EVENT_HOST_KEY_MISMATCH, host_key_items(session), smtp, recipients, teams, panel_base_url),
+            session, EVENT_HOST_KEY_MISMATCH, host_key_items(session), smtp, recipients, teams, panel_base_url,
+            tz_name=tz_name, now=now),
     }
+
+
+def sca_email_text(finding: Finding, repo_name: Optional[str], panel_base_url: Optional[str], *,
+                   tz_name: str = "UTC", fix_published: bool = False) -> tuple:
+    """Kritik repo bulgusu e-postasi (konu, govde). Kurum ici SMTP: repo/paket/CVE adi icerebilir."""
+    cvss = float(finding.severity_cvss_score) if finding.severity_cvss_score is not None else None
+    fix = (f"Güncelle → {finding.fix_version}" if finding.fix_version else "Yama var") \
+        if finding.fix_status == "PATCH_AVAILABLE" else "Henüz yama yok"
+    prefix = "[Kritik][Yama yayımlandı]" if fix_published else "[Kritik]"
+    subject = f"{prefix} {_clean(finding.package_name)} {_clean(finding.version)} -- {_clean(finding.canonical_vulnerability_id)}"
+    lines = [
+        "Yaması yeni yayımlanan kritik repo bulgusu." if fix_published else "Yeni kritik repo bulgusu.",
+        f"Tespit zamanı: {fmt_time(finding.first_seen_at, tz_name)} ({tz_label(tz_name)})",
+        "",
+        f"Repo: {_clean(repo_name) if repo_name else finding.repo_id}",
+        f"Dosya: {_clean(finding.lockfile_path, 300)}",
+        f"Paket: {_clean(finding.package_name)}@{_clean(finding.version)}",
+        f"Zafiyet: {_clean(finding.canonical_vulnerability_id)}",
+        f"CVSS: {cvss if cvss is not None else '-'}{' · KEV (aktif sömürülüyor)' if finding.kev else ''}",
+        f"Yapılacak: {fix}",
+    ]
+    if panel_base_url:
+        lines += ["", f"Panel: {_link(panel_base_url, f'/findings/{finding.id}')}"]
+    return subject, "\n".join(lines)
+
+
+def notify_sca_fix_published(
+    session: Session, smtp: Optional[SmtpSettings], recipients: Sequence[str], teams: Optional[TeamsSettings],
+    panel_base_url: Optional[str] = None, now: Optional[dt.datetime] = None, *, tz_name: str = "UTC",
+) -> int:
+    """Acik, baseline olmayan, kritik (KEV ya da CVSS >= 9) repo bulgusunun yamasi son WINDOW_HOURS icinde
+    yayimlandiysa (FIX_AVAILABLE) bildir. Dedup anahtari ilk bildirimle AYNI (`finding:<id>`): "hepsi" kapsaminda
+    bulundugu an zaten gonderilmis bulgu tekrar gonderilmez; "yalniz yamali" kapsaminda ilk kez simdi gider."""
+    if not (smtp and recipients) and not teams:
+        return 0
+    now = now or dt.datetime.now(dt.timezone.utc)
+    since = now - dt.timedelta(hours=WINDOW_HOURS)
+    fixed = select(FindingEvent.finding_id).where(FindingEvent.event_type == "FIX_AVAILABLE", FindingEvent.created_at >= since)
+    rows = session.execute(
+        select(Finding).where(
+            Finding.id.in_(fixed), Finding.lifecycle_status.in_(_OPEN), Finding.baseline.is_(False),
+            Finding.fix_status == "PATCH_AVAILABLE",
+            or_(Finding.kev.is_(True), Finding.severity_cvss_score >= CRITICAL_CVSS),
+        ).order_by(Finding.id).limit(MAX_ITEMS_PER_RUN)
+    ).scalars().all()
+    if not rows:
+        return 0
+    names = {r.github_repo_id: r.full_name for r in session.execute(
+        select(Repository).where(Repository.github_repo_id.in_({f.repo_id for f in rows}))).scalars()}
+    sent = 0
+    for finding in rows:
+        if smtp and recipients:
+            subject, body = sca_email_text(finding, names.get(finding.repo_id), panel_base_url, tz_name=tz_name,
+                                           fix_published=True)
+            sent += record_and_maybe_send(
+                session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}", channel=CHANNEL_EMAIL,
+                recipients=list(recipients), subject=subject, body=body, smtp_settings=smtp)
+        if teams:
+            text = build_minimal_teams_text(EVENT_CRITICAL_SCA_FINDING, panel_base_url=panel_base_url)
+            sent += record_and_maybe_send_teams(
+                session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}",
+                title=text["title"], text=text["text"], teams_settings=teams)
+    return sent
