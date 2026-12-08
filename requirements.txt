@@ -16,3 +16,5 @@ argon2-cffi==23.1.0
 python-multipart==0.0.34
 itsdangerous==2.2.0
 jinja2==3.1.6
+# Gunluk ozetin Excel eki (core/digest_report.py). Saf Python; et-xmlfile disinda bagimliligi yok.
+openpyxl==3.1.5

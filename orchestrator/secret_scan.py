@@ -38,6 +38,7 @@ from core.notifications import (
     should_notify_new_secret,
 )
 from core.secret_finding_model import ingest_secret_findings
+from core.settings_store import effective_panel_url
 from core.worker_protocol import (
     WorkerJob,
     clear_staging,
@@ -181,6 +182,7 @@ def _notify_new_secret_findings(
             subject = f"[Kritik] Yeni secret bulgusu -- {finding.rule_id}"
             repo = session.get(Repository, finding.repo_id)
             config = load_settings()
+            panel_url = effective_panel_url(session, config.panel_base_url)
             body = "\n".join([
                 "Repoda yeni sızdırılmış parola/anahtar bulundu. Anahtarı yenileyin (rotate), sonra koddan kaldırın.",
                 f"Tespit zamanı: {fmt_time(finding.first_seen_at or dt.datetime.now(dt.timezone.utc), config.display_timezone)} "
@@ -189,7 +191,7 @@ def _notify_new_secret_findings(
                 f"Repo: {repo.full_name if repo else finding.repo_id}",
                 f"Dosya: {finding.file_path}",
                 f"Kural: {finding.rule_id}",
-            ] + (["", f"Panel: {config.panel_base_url.rstrip('/')}/secrets/{finding.id}"] if config.panel_base_url else []))
+            ] + (["", f"Panel: {panel_url.rstrip('/')}/secrets/{finding.id}"] if panel_url else []))
             record_and_maybe_send(
                 session, event_type=EVENT_NEW_SECRET_FINDING, dedup_key=f"secret_finding:{finding.id}",
                 channel=CHANNEL_EMAIL, recipients=notify_recipients, subject=subject, body=body, smtp_settings=smtp_settings,

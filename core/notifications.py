@@ -44,6 +44,12 @@ EVENT_DAILY_DIGEST = "daily_digest"
 PATCH_AVAILABLE = "PATCH_AVAILABLE"
 # (dosya adi, icerik: str = Markdown | bytes = zip) -- yalniz e-posta; Teams webhook ek tasiyamaz.
 Attachment = Tuple[str, Union[str, bytes]]
+_ATTACHMENT_TYPES = {
+    ".xlsx": ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ".zip": ("application", "zip"),
+    ".md": ("text", "markdown"),
+    ".txt": ("text", "plain"),
+}
 
 
 @dataclass
@@ -150,7 +156,7 @@ def should_notify_critical_sca(
 
 def send_email(
     smtp_settings: SmtpSettings, to_address: str, subject: str, body: str,
-    attachments: Optional[Sequence[Attachment]] = None,
+    attachments: Optional[Sequence[Attachment]] = None, html: Optional[str] = None,
 ) -> None:
     """Gercek SMTP gonderimi -- testlerde smtplib.SMTP mock'lanir (gercek
     bir SMTP sunucusu olmadan dogrulama, kullanici karari: bkz. konusma
@@ -168,12 +174,14 @@ def send_email(
     # Alan adi gonderen adresinden: konteyner adi disari yazilmaz.
     message["Message-ID"] = make_msgid(domain=smtp_settings.from_address.rpartition("@")[2] or "localhost")
     message.set_content(body)
+    if html:
+        # multipart/alternative: istemci HTML'i gosterir, gosteremeyen duz metni (ayni icerik) gosterir.
+        message.add_alternative(html, subtype="html")
     for filename, content in attachments or ():
-        # Dosya adi kodda uretilir (kullanici girdisi degil). str -> Markdown (UTF-8), bytes -> zip arsivi.
-        if isinstance(content, bytes):
-            message.add_attachment(content, maintype="application", subtype="zip", filename=filename)
-        else:
-            message.add_attachment(content.encode("utf-8"), maintype="text", subtype="markdown", filename=filename)
+        # Dosya adi kodda uretilir (kullanici girdisi degil); tur uzantidan. str -> UTF-8 metin.
+        maintype, subtype = _ATTACHMENT_TYPES.get(Path(filename).suffix.lower(), ("application", "octet-stream"))
+        data = content if isinstance(content, bytes) else content.encode("utf-8")
+        message.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
 
     # smtplib'in varsayilani sertifika DOGRULAMAZ; baglam her zaman acikca verilir.
     context = ssl.create_default_context(cafile=smtp_settings.ca_file) if encrypted else None
@@ -292,6 +300,7 @@ def record_and_maybe_send(
     body: str,
     smtp_settings: Optional[SmtpSettings],
     attachments: Optional[Sequence[Attachment]] = None,
+    html: Optional[str] = None,
 ) -> int:
     """master_prompt.md 6 'Gurultu kontrolleri': ayni olay/alici/kanal
     uclusu BIR KEZ gonderilir -- bu DB UNIQUE kisitiyla (ON CONFLICT DO
@@ -318,10 +327,12 @@ def record_and_maybe_send(
         if result.first() is None:
             continue  # zaten gonderilmis (idempotent atlama)
         try:
+            extra: Dict[str, Any] = {}
             if attachments:
-                send_email(smtp_settings, recipient, subject, body, attachments)
-            else:
-                send_email(smtp_settings, recipient, subject, body)
+                extra["attachments"] = attachments
+            if html:
+                extra["html"] = html
+            send_email(smtp_settings, recipient, subject, body, **extra)
             sent_count += 1
         except Exception:  # noqa: BLE001 - bir alicinin SMTP hatasi digerlerini durdurmamali
             LOG.exception("Bildirim gonderilemedi: event=%s recipient=%s", event_type, recipient)

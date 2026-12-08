@@ -27,14 +27,14 @@ from app.routes_settings import _settings
 from app.time_display import local_hour_to_utc, utc_hour_to_local
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.digest import build_digest, digest_counts
-from core.digest_report import digest_list_filename, digest_list_markdown
+from core.digest_report import XLSX_MEDIA_TYPE, digest_list_filename, digest_list_xlsx
 from core.models import SystemHeartbeat, User
 from core.notifications import parse_domains, send_teams_message, split_recipients
 from core.schedule import DIGEST_INTERVAL_CHOICES, effective_digest_interval_hours, with_current
 from core.settings_store import (
     DEFAULT_DIGEST_SCHEDULE, DEFAULT_NOTIFICATIONS, DEFAULT_TEAMS, DIGEST_SCHEDULE_KEY, EMAIL_FORMATS,
-    NOTIFICATIONS_KEY, NOTIFICATION_EVENTS, NOTIFICATION_RULES_KEY, NOTIFICATION_SCOPES, TEAMS_KEY, get_setting,
-    notification_rules, set_setting,
+    NOTIFICATIONS_KEY, NOTIFICATION_EVENTS, NOTIFICATION_RULES_KEY, NOTIFICATION_SCOPES, PANEL_URL_KEY, TEAMS_KEY,
+    effective_panel_url, get_setting, notification_rules, set_setting,
 )
 
 LOG = logging.getLogger(__name__)
@@ -74,7 +74,7 @@ SCOPE_LABELS = {
 }
 EMAIL_FORMAT_LABELS = {
     "text": N_("Yalnız özet metni"),
-    "both": N_("Özet metni + ayrıntı listesi eki (.md)"),
+    "both": N_("Özet metni + açık listesi eki (Excel)"),
 }
 
 
@@ -118,6 +118,30 @@ def _validate_webhook_url(url: str) -> Optional[str]:
     return None
 
 
+PANEL_URL_MAX = 200
+
+
+def _validate_panel_url(url: str) -> Optional[str]:
+    """Bildirimlerdeki panel linki: yalniz http(s), host zorunlu; kullanici adi / parola / sorgu / parca yok (link
+    alicilara gider, kimlik bilgisi tasimamali). Gecersizse hata metni, gecerliyse None."""
+    if len(url) > PANEL_URL_MAX or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        return N_("Panel adresi geçersiz (boşluk içeremez, en çok 200 karakter).")
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - gecersiz port ValueError atar
+    except ValueError:
+        return N_("Panel adresi geçersiz.")
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return N_("Panel adresi http:// ya da https:// ile başlamalı (ör. https://secscan.sirket.local).")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        return N_("Panel adresi kullanıcı adı, parola, ? ya da # içeremez.")
+    return None
+
+
+def _panel_url(db: DbSession) -> Optional[str]:
+    return effective_panel_url(db, _settings.panel_base_url)
+
+
 def _preview_counts(db: DbSession, digest_hours: float) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     return digest_counts(
@@ -128,8 +152,7 @@ def _preview_counts(db: DbSession, digest_hours: float) -> dict:
 def _digest_preview(db: DbSession, digest_hours: float) -> dict:
     """Gunluk ozetin SIMDI gonderilseydi nasil gorunecegi (orchestrator ile ayni core/digest.py ve kurallar)."""
     counts = _preview_counts(db, digest_hours)
-    panel_url = _settings.panel_base_url or None
-    return build_digest(counts, panel_url=panel_url, tz_name=_settings.display_timezone)
+    return build_digest(counts, panel_url=_panel_url(db), tz_name=_settings.display_timezone)
 
 
 def next_digest_at(last: Optional[dt.datetime], interval_hours: float, send_hour_utc: Optional[int],
@@ -213,12 +236,18 @@ def _notifications_context(db: DbSession) -> dict:
         "digest_next": next_digest_at(last_digest, digest_hours, None if send_hour_utc is None else int(send_hour_utc), now),
         "digest_schedule": digest_schedule,
         "digest_preview": _digest_preview(db, digest_hours),
+        "panel_url": _panel_url(db),
+        "panel_url_stored": (get_setting(db, PANEL_URL_KEY) or {}).get("url"),
+        "panel_url_env": _settings.panel_base_url or None,
         "now": now,
     }
 
 
 def _page(request: Request, db: DbSession, user: User, *, status_code: int = 200, **extra: Any):
-    return render_page(request, "notifications.html", {**_notifications_context(db), **extra}, user=user,
+    # Yoneticinin bu sayfayi actigi adres: panel adresi bos ise oneri olarak gosterilir.
+    suggested = str(request.base_url).rstrip("/")
+    return render_page(request, "notifications.html",
+                       {**_notifications_context(db), "panel_url_suggested": suggested, **extra}, user=user,
                        status_code=status_code)
 
 
@@ -404,15 +433,35 @@ def update_notification_rules(
     return _page(request, db, user, flash_ok=_("Bildirim kuralları kaydedildi."))
 
 
-@router.get("/notifications/digest-list.md")
+@router.post("/settings/panel-url")
+def update_panel_url(
+    request: Request,
+    panel_url: str = Form(""),
+    db: DbSession = Depends(get_db),
+    user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    """Bildirimlerdeki (gunluk ozet, kritik bulgu, secret) panel linki. Bos = sunucu ayari (PANEL_BASE_URL)."""
+    url = panel_url.strip().rstrip("/")
+    if url:
+        problem = _validate_panel_url(url)
+        if problem:
+            return _page(request, db, user, status_code=400, error=_(problem))
+    set_setting(db, PANEL_URL_KEY, {"url": url or None}, updated_by_user_id=user.id)
+    record_audit(db, user, "settings_panel_url_updated", "settings", PANEL_URL_KEY, {"url": url or None})
+    return _page(request, db, user, flash_ok=_("Panel adresi kaydedildi.") if url else
+                 _("Panel adresi temizlendi; sunucu ayarı kullanılacak."))
+
+
+@router.get("/notifications/digest-list.xlsx")
 def digest_list_download(db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
     """E-postaya eklenen ayrinti listesinin SIMDIKI verilerle hali (orchestrator ile ayni kod). Tum kaynaklari
     kapsadigi icin yalniz yonetici; indirme denetim kaydina yazilir."""
     digest_hours, _source = effective_digest_interval_hours(db, _settings)
     counts = _preview_counts(db, digest_hours)
     tz_name = _settings.display_timezone
-    text = digest_list_markdown(db, counts, tz_name=tz_name, panel_url=_settings.panel_base_url or None)
+    data = digest_list_xlsx(db, counts, tz_name=tz_name, panel_url=_panel_url(db))
     filename = digest_list_filename(counts["now"], tz_name)
     record_audit(db, user, "digest_list_exported", "settings", "daily_digest", {"filename": filename})
-    return Response(text, media_type="text/markdown; charset=utf-8",
+    return Response(data, media_type=XLSX_MEDIA_TYPE,
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})

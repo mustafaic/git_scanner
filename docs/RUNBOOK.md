@@ -114,6 +114,32 @@ indirilir (birkaç dakika). Panel → *Sistem sağlığı* yeşile dönmeli, *Re
   `docker compose -f deploy/docker-compose.yml up -d app`. **Denenmedi**; düz HTTP ile `true` kalırsa giriş
   döngüye girer (§8).
 
+### 1.7b Bildirim ayarları (ilk gün)
+
+Panel → *Bildirimler*:
+
+- **Kapsam:** "Yalnız yaması yayımlanmışlar" (CVSS 7+ ve yaması olan açıklar).
+- **E-posta biçimi:** "Özet metni + açık listesi eki (Excel)". Ek tek bir `.xlsx` dosyasıdır (Windows ve Mac'te
+  açılır): *Özet*, *Açık bulgular* (en acil olan en üstte; kırmızı = hedef kapanma süresi geçmiş, turuncu = 2 gün
+  içinde doluyor), *Kapananlar*, *Kapsam* (taranan / taranamayan / taramadan çıkarılmış kaynaklar).
+- **Panel adresi** (*Bildirimler → Günlük özet → Bildirimlerdeki panel linki*): e-postalardaki link. Çalışanların
+  panele tarayıcıdan girdiği adresi yazın. HTTPS ve alan adı yoksa geçici olarak `http://<sunucu-adı-ya-da-IP>:8081`
+  (bu durumda §1.7'deki `DOCKER-USER` kuralları 8081'i dışarıya kapatır; ya kuralı ofis ağına açın ya da proxy
+  kurulunca adresi güncelleyin). Proxy kurulunca `https://secscan.sirket.local` yapın. Boş bırakılırsa `.env`
+  `PANEL_BASE_URL` kullanılır; o da boşsa e-postalarda link yer almaz.
+- **E-posta metni:** üstte rapor / son tarama zamanı ve kapsam → *KRİTİK* listesi (hedef süresi geçmiş, 2 gün içinde
+  dolacak ya da KEV / CVSS 9+ her açık: CVE – kaynak – CVSS – gecikme; en çok 50 satır, gerisi ekte) → *Repolar*,
+  *Sunucular*, *Docker imajları* başlıklarında taranan her kaynak bir satır (hâlâ açık · yeni · kapanan) → uyarılar →
+  panel linki. Teams'e aynı özetin yalnız sayıları gider.
+- **Hedef kapanma süreleri:** *Ayarlar → SLA* (varsayılan KEV 1, CVSS 9+ 3, CVSS 7+ 14 gün). Kritik bir açık bu
+  süreyi aşarsa özetin konusu `[ACİL] ...`, başka bir açık aşarsa `[DİKKAT] ...` ile başlar. Şirket politikasına
+  göre bu değerleri ilk gün ayarlayın.
+- Deneme: `docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py --send`
+  → e-posta + Excel eki ve Teams mesajı gelmeli.
+
+GitHub App kurulmadıysa panelden PAT ile eklenen repolar 15 dakikada bir (ya da *Tarama planı*ndaki yoklama
+aralığı daha uzunsa o kadar) kendi token'larıyla kontrol edilir; yeni commit varsa taranır, düzeltilen açık kapanır.
+
 ### 1.8 Yedek ve izleme
 
 ```bash
@@ -338,7 +364,7 @@ GELMEMESİ de bir sinyaldir (madde 6 "Dead man's switch") — ayrıca izleyin.
 | `EXTRA_REFS_CHECK_INTERVAL_MINUTES` | 60 | Ek ref yoklama sıklığı |
 
 **İlk açılışta ek ref'leri açmadan önce:** önce 2–3 repoyla dene, `ref_check` job süresini
-(`/metrics` `job_duration_seconds`) ve GitHub kalan kotasını izle (docs/PERF.md §6).
+(`/metrics` `job_duration_seconds`) ve GitHub kalan kotasını izle.
 
 **Canary alarmı** (Dashboard'da kırmızı "CANARY BAŞARISIZ" + watchdog logunda `ERROR`):
 1. `docker compose logs orchestrator | grep -i canary` → başarısız aşamayı oku (`worker`,

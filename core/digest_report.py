@@ -1,55 +1,127 @@
-"""Gunluk ozetin AYRINTI LISTESI: tek Markdown dosyasi (2026-12-06 kullanici istegi).
+"""Gunluk ozetin AYRINTI LISTESI: tek Excel (.xlsx) calisma kitabi (2026-12-08 kullanici istegi; eski .md eki yerine).
 
-Ozet metnindeki her sayinin arkasindaki kayitlar duz liste halinde: hangi kaynakta (repo / imaj / sunucu) hangi
-acik, hangi paket, kurulu ve duzeltilmis surum. Ayni dosya hem insan tarafindan okunur hem bir yapay zeka
-asistanina verilebilir.
+Neden Excel: sirkette Windows ve Mac birlikte kullaniliyor; .xlsx her ikisinde (Excel, Numbers, Outlook / Mail onizleme,
+telefon) acilir, satirlar filtrelenip siralanabilir, aciliyet renkle gosterilebilir. Sayfalar:
 
-  * Satirlar ozet sayilariyla AYNI kuralla secilir (core/digest.py: CVSS >= 7; kapsam "patchable" ise yalniz yamasi
-    yayimlanmis olanlar). Bu yuzden "Hala acik" tablosunun satir sayisi = ozetteki "Hala acik" sayisi; "Durum"
-    sutunundaki "Yeni" / "Yamasi yeni yayimlandi" isaretleri de ozetteki Yeni / Yamasi yeni yayimlanan sayilarina esit.
-  * Satirlar ve sayilar AYNI listeden gelir (`digest_counts(...)["items"]`, core/digest.py): ayni zafiyetin farkli
-    veritabanlarindaki kayitlari (GHSA / PYSEC / CVE) tek satirdir, diger kimlikleri "Diger kimlikler" sutununda.
-  * IP adresi / SSH bilgisi YAZILMAZ (dosya dis bir AI hizmetine verilebilir). Hucre metni taranan sistemlerden
-    gelir: kontrol karakteri ve tablo ayiricisi temizlenir."""
+  * Ozet          -- rapor zamani / donem / kapsam, "Dikkat gerektirenler" (gecikme, kritik, KEV), kategori tablosu,
+                     dosyanin nasil okunacagi.
+  * Acik bulgular -- kapanmamis her acik BIR satir, en acil olan en ustte (gecikmis > suresi dolmak uzere > suresi
+                     icinde; ayni grupta KEV > kritik > yuksek). Kirmizi satir = hedef kapanma suresi gecmis,
+                     turuncu = sure 2 gun icinde doluyor.
+  * Kapananlar    -- donem icinde kapandigi dogrulanan acikler (acik kalma suresiyle).
+  * Kapsam        -- hangi kaynak ne zaman tarandi, taranamayanlar (temiz sayilmaz), taramadan cikarilmis kaynaklar.
+
+Kurallar (eski .md ile ayni):
+  * Satirlar ozet sayilariyla AYNI listeden gelir (`digest_counts(...)["items"]`, core/digest.py): "Acik bulgular"
+    satir sayisi = ozetteki "Hala acik" toplami; ayni zafiyetin GHSA / PYSEC / CVE kayitlari tek satir.
+  * IP adresi / SSH bilgisi YAZILMAZ. Hucre metni taranan sistemlerden gelir (GUVENILMEZ): kontrol karakterleri
+    temizlenir, "=", "+", "-", "@" ile baslayan metin formul degil METIN olarak yazilir (formul enjeksiyonu)."""
 
 from __future__ import annotations
 
 import datetime as dt
 import re
+from io import BytesIO
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import select
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.digest import (
-    CATEGORY_LABELS, PATCH_AVAILABLE, _OK_HOST_SCANS, DigestItem, _aware, _scope_line, _tz, fmt_time, image_labels,
-    tz_label,
+    CATEGORY_LABELS, DUE_SOON_DAYS, PATCH_AVAILABLE, DigestItem, _aware, _scope_line, _tz, failed_host_scans,
+    failed_repo_scans, fmt_time, scanned_sources, source_names, totals, tz_label, urgency_key,
 )
-from core.models import Host, HostScan, Image, ImageInstance, Repository, ScanRun
+from core.models import Host, HostScan, ImageInstance, Repository, ScanRun
+from core.sla import merged_sla_days
 
-MAX_ROWS = 3000  # kategori ve tablo basina; fazlasi "panelde" notuyla kesilir
+MAX_ROWS = 20000  # sayfa basina; fazlasi "panelde" notuyla kesilir
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_FORMULA_START = ("=", "+", "-", "@")
 FIX_TEXT = {
     "NO_FIX_YET": "henüz yok", "FIX_UNKNOWN": "bilinmiyor", "WONT_FIX": "düzeltilmeyecek",
     "CONSTRAINT_BLOCKED": "sürüm kısıtı engelliyor", "WORKAROUND": "geçici önlem var",
 }
 STATUS_NEW = "Yeni"
 STATUS_FIX = "Yaması yeni yayımlandı"
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+# ---- gorunum ------------------------------------------------------------------------------------------------
+
+_HEADER_FILL = PatternFill("solid", fgColor="1F2937")
+_HEADER_FONT = Font(bold=True, color="FFFFFF")
+_SECTION_FONT = Font(bold=True, size=12, color="1F2937")
+_TITLE_FONT = Font(bold=True, size=16, color="1F2937")
+_MUTED_FONT = Font(color="6B7280")
+_RED_FILL = PatternFill("solid", fgColor="FDE2E1")
+_RED_FONT = Font(bold=True, color="9B1C1C")
+_ORANGE_FILL = PatternFill("solid", fgColor="FFF1D6")
+_ORANGE_FONT = Font(bold=True, color="8A4B00")
+_GREEN_FILL = PatternFill("solid", fgColor="E6F4EA")
+_YELLOW_FILL = PatternFill("solid", fgColor="FFF7CC")
+_THIN = Side(style="thin", color="D1D5DB")
+_BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
+_WRAP = Alignment(wrap_text=True, vertical="top")
+_DATE_FMT = "dd.mm.yyyy"
+_TIME_FMT = "dd.mm.yyyy hh:mm"
 
 
-def cell(value: Any, limit: int = 120) -> str:
-    """Tablo hucresi: GUVENILMEYEN kaynak metni tabloyu / Markdown bicimini bozamaz."""
-    text = _CTRL_RE.sub(" ", str(value if value is not None else "")).strip()[:limit]
-    return text.replace("|", "\\|").replace("`", "'") or "-"
+def text(value: Any, limit: int = 300) -> str:
+    """GUVENILMEYEN kaynak metni: kontrol karakteri (Excel'in reddettigi dahil) temizlenir, uzunluk sinirlanir."""
+    return _CTRL_RE.sub(" ", str(value if value is not None else "")).strip()[:limit] or "-"
 
 
-def _table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> List[str]:
-    out = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
-    out += ["| " + " | ".join(cell(c) for c in row) + " |" for row in rows[:MAX_ROWS]]
-    if len(rows) > MAX_ROWS:
-        out += ["", f"_… ve {len(rows) - MAX_ROWS} satır daha (panelde)._"]
-    return out
+def _local(value: Optional[dt.datetime], tz_name: str) -> Optional[dt.datetime]:
+    """Excel saat dilimi tasimaz: gosterim saat dilimine cevrilmis naive deger."""
+    if value is None:
+        return None
+    return _aware(value).astimezone(_tz(tz_name)).replace(tzinfo=None)
 
+
+def _put(ws: Worksheet, row: int, col: int, value: Any, *, font: Optional[Font] = None,
+         fill: Optional[PatternFill] = None, fmt: Optional[str] = None, border: bool = False, wrap: bool = False) -> Any:
+    if isinstance(value, str):
+        value = text(value)
+    c = ws.cell(row=row, column=col, value=value)
+    if isinstance(value, str) and value.startswith(_FORMULA_START):
+        c.data_type = "s"  # formul DEGIL: metin olarak saklanir ve oyle gosterilir
+        c.quotePrefix = True
+    if font is not None:
+        c.font = font
+    if fill is not None:
+        c.fill = fill
+    if fmt is not None:
+        c.number_format = fmt
+    if border:
+        c.border = _BORDER
+    if wrap:
+        c.alignment = _WRAP
+    return c
+
+
+def _header(ws: Worksheet, row: int, headers: Sequence[str]) -> None:
+    for col, title in enumerate(headers, start=1):
+        c = _put(ws, row, col, title, font=_HEADER_FONT, fill=_HEADER_FILL, border=True)
+        c.alignment = Alignment(wrap_text=True, vertical="center")
+    ws.row_dimensions[row].height = 30
+
+
+def _widths(ws: Worksheet, widths: Sequence[float]) -> None:
+    for col, width in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(col)].width = width
+
+
+def _print_setup(ws: Worksheet) -> None:
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+
+# ---- alan metinleri ---------------------------------------------------------------------------------------
 
 def _ids(item: DigestItem) -> tuple[str, str]:
     """(gosterilecek CVE'ler ya da asil kimlik, diger kimlikler)."""
@@ -65,83 +137,65 @@ def _fix(item: Any) -> str:
     return FIX_TEXT.get(item.fix_status, item.fix_status or "-")
 
 
-def _score(item: DigestItem) -> str:
-    return f"{item.cvss:.1f}" if item.cvss is not None else "-"
+def _level(item: DigestItem) -> str:
+    if item.kev:
+        return "Kritik · aktif istismar (KEV)"
+    return "Kritik" if item.critical else "Yüksek"
 
 
-def _sort_key(item: DigestItem) -> tuple:
-    return (not item.kev, -(item.cvss or 0), item.package, item.ids[0])
+def _urgency(item: DigestItem) -> str:
+    if item.days_left is None:
+        return "-"
+    if item.overdue:
+        return f"GECİKTİ · {item.overdue_days} gün"
+    if item.due_soon:
+        return "Süre bugün doluyor" if item.days_left == 0 else f"Süre doluyor · {item.days_left} gün kaldı"
+    return f"Süresi içinde · {item.days_left} gün kaldı"
 
 
-def _status(item: DigestItem) -> str:
+def _note(item: DigestItem) -> str:
     return ", ".join(m for m, on in ((STATUS_NEW, item.new), (STATUS_FIX, item.fix_published)) if on)
 
 
 # ---- kaynak adlari ------------------------------------------------------------------------------------------
 
 def _source_names(session: Session, key: str, items: Sequence[DigestItem]) -> Dict[Any, str]:
-    sources = {i.source for i in items}
-    if not sources:
-        return {}
-    if key == "repos":
-        return dict(session.execute(select(Repository.github_repo_id, Repository.full_name)
-                                    .where(Repository.github_repo_id.in_(sources))).all())
-    if key == "images":
-        labels = image_labels(session, sorted(sources))
-        return {d: f"{labels[d]} ({d[7:19]})" if d in labels else d[:19] for d in sources}
-    return dict(session.execute(select(Host.id, Host.hostname).where(Host.id.in_(sources))).all())
+    return source_names(session, key, {i.source for i in items})
 
 
-_WHERE_HEADER = {"repos": "Dosya", "images": "Paket türü", "servers": "Kurulu paketler"}
+# ---- kapsam verisi ------------------------------------------------------------------------------------------
 
-
-# ---- veri ---------------------------------------------------------------------------------------------------
-
-def _scanned_sources(session: Session, since: dt.datetime, *, images: bool, servers: bool,
-                     tz_name: str) -> List[List[Any]]:
-    """Ozetteki "Taranan kaynaklar" sayilarinin ayrintisi: kaynak, son tarama, donemde tarandi mi."""
+def _scanned_sources(session: Session, counts: Dict[str, Any], *, images: bool, servers: bool) -> List[List[Any]]:
+    """Ozetteki "Taranan kaynaklar" sayilarinin ayrintisi: [tur, kaynak, son kontrol (aware|None), donemde mi].
+    `digest_counts` listeyi zaten hesapladiysa (counts['sources']) ayni liste kullanilir."""
+    sources = counts.get("sources")
+    if sources is None:
+        sources = scanned_sources(session, counts["since"], images=images, servers=servers)
     rows: List[List[Any]] = []
-    last_repo = dict(session.execute(select(ScanRun.repo_id, ScanRun.started_at).where(ScanRun.repo_id.is_not(None))
-                                     .order_by(ScanRun.repo_id, ScanRun.started_at)).all())
-    ok_repo = set(session.execute(select(ScanRun.repo_id).where(
-        ScanRun.repo_id.is_not(None), ScanRun.started_at >= since, ScanRun.status != "failed")).scalars())
-    for repo_id, name in session.execute(select(Repository.github_repo_id, Repository.full_name).where(
-            Repository.is_active.is_(True), Repository.scan_excluded.is_(False)).order_by(Repository.full_name)).all():
-        rows.append([CATEGORY_LABELS["repos"], name, fmt_time(last_repo.get(repo_id), tz_name),
-                     "evet" if repo_id in ok_repo else "hayır"])
-    if images:
-        imgs = session.execute(select(Image).where(Image.scan_excluded.is_(False)).order_by(Image.created_at)).scalars().all()
-        labels = image_labels(session, [i.digest for i in imgs])
-        for img in imgs:
-            done = img.last_matched_at is not None and _aware(img.last_matched_at) >= since
-            name = f"{labels[img.digest]} ({img.digest[7:19]})" if img.digest in labels else img.digest[:19]
-            rows.append([CATEGORY_LABELS["images"], name, fmt_time(img.last_matched_at, tz_name), "evet" if done else "hayır"])
-    if servers:
-        last_host = dict(session.execute(select(HostScan.host_id, HostScan.started_at).where(
-            HostScan.status.in_(_OK_HOST_SCANS)).order_by(HostScan.host_id, HostScan.started_at)).all())
-        for host_id, hostname in session.execute(select(Host.id, Host.hostname).where(Host.enabled.is_(True))
-                                                 .order_by(Host.hostname)).all():
-            last = _aware(last_host.get(host_id))
-            rows.append([CATEGORY_LABELS["servers"], hostname, fmt_time(last, tz_name),
-                         "evet" if last is not None and last >= since else "hayır"])
+    for key in ("repos", "images", "servers"):
+        rows += [[CATEGORY_LABELS[key], src["name"], src["last"], src["checked"]] for src in sources.get(key) or []]
     return rows
 
 
-def _not_scanned(session: Session, since: dt.datetime, *, images: bool, servers: bool, tz_name: str) -> List[List[Any]]:
-    """Ozetteki "Taranamadi" satirinin ayrintisi. IP yazilmaz."""
+def _not_scanned(session: Session, since: dt.datetime, *, images: bool, servers: bool) -> List[List[Any]]:
+    """Ozetteki "Taranamadi" satirinin ayrintisi: [ne, kaynak, zaman, durum]. IP yazilmaz."""
     rows: List[List[Any]] = []
-    for name, started, status in session.execute(
-        select(Repository.full_name, ScanRun.started_at, ScanRun.status)
-        .join(Repository, Repository.github_repo_id == ScanRun.repo_id)
-        .where(ScanRun.status.in_(["failed", "partial"]), ScanRun.started_at >= since).order_by(ScanRun.started_at)
-    ).all():
-        rows.append(["Repo taraması", name, fmt_time(started, tz_name), "başarısız" if status == "failed" else "kısmi"])
+    # Ozetle AYNI kural (core/digest.py): donemdeki SON denemesi basarisiz olan kaynaklar; sonradan duzelen yok.
+    failed_repos = failed_repo_scans(session, since)
+    if failed_repos:
+        for repo_id, name in session.execute(select(Repository.github_repo_id, Repository.full_name)
+                                             .where(Repository.github_repo_id.in_(failed_repos))).all():
+            last = session.execute(select(func.max(ScanRun.started_at)).where(ScanRun.repo_id == repo_id)).scalar_one()
+            rows.append(["Repo taraması", name, last, "başarısız" if failed_repos[repo_id] == "failed" else "kısmi"])
     if servers:
-        for hostname, started in session.execute(
-            select(Host.hostname, HostScan.started_at).join(Host, Host.id == HostScan.host_id)
-            .where(HostScan.status == "collect_failed", HostScan.started_at >= since).order_by(HostScan.started_at)
-        ).all():
-            rows.append(["Sunucu toplaması", hostname, fmt_time(started, tz_name), "başarısız"])
+        failed_hosts = failed_host_scans(session, since)
+        if failed_hosts:
+            for host_id, hostname in session.execute(select(Host.id, Host.hostname)
+                                                     .where(Host.id.in_(failed_hosts))).all():
+                last = session.execute(select(func.max(HostScan.started_at))
+                                       .where(HostScan.host_id == host_id)).scalar_one()
+                what = "Sunucu toplaması" if failed_hosts[host_id] == "collect_failed" else "Sunucu açık eşleştirmesi"
+                rows.append([what, hostname, last, "başarısız"])
     if images:
         for hostname, container, ref in session.execute(
             select(Host.hostname, ImageInstance.container_name, ImageInstance.image_ref)
@@ -149,79 +203,260 @@ def _not_scanned(session: Session, since: dt.datetime, *, images: bool, servers:
             .where(ImageInstance.running.is_(True), ImageInstance.platform_digest.is_(None))
             .order_by(Host.hostname, ImageInstance.container_name)
         ).all():
-            rows.append(["Çalışan container", f"{hostname} / {container}", "-", f"imaj değerlendirilemedi: {ref}"])
+            rows.append(["Çalışan container", f"{hostname} / {container}", None, f"imaj değerlendirilemedi: {ref}"])
     return rows
+
+
+# ---- sayfalar -----------------------------------------------------------------------------------------------
+
+_ATTENTION_ROWS = (
+    ("overdue", "Hedef kapanma süresini aşan açık", _RED_FILL),
+    ("overdue_critical", "   bunlardan kritik olan", _RED_FILL),
+    ("max_overdue_days", "   en uzun gecikme (gün)", _RED_FILL),
+    ("due_soon", f"Süresi {DUE_SOON_DAYS} gün içinde dolacak açık", _ORANGE_FILL),
+    ("critical", "Kritik açık (CVSS 9+ ya da aktif istismar edilen)", None),
+    ("kev", "Aktif istismar edildiği bilinen (CISA KEV)", None),
+)
+
+
+def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_url: Optional[str]) -> None:
+    since, now = counts["since"], counts["now"]
+    ws.title = "Özet"
+    ws.sheet_properties.tabColor = "1F2937"
+    _put(ws, 1, 1, "Günlük Güvenlik Özeti", font=_TITLE_FONT)
+    _put(ws, 2, 1, f"Rapor zamanı: {fmt_time(now, tz_name)} ({tz_label(tz_name)})", font=_MUTED_FONT)
+    _put(ws, 3, 1, f"Kapsanan dönem: {fmt_time(since, tz_name)} – {fmt_time(now, tz_name)}", font=_MUTED_FONT)
+    _put(ws, 4, 1, _scope_line(counts.get("scope", "all")), font=_MUTED_FONT)
+    row = 5
+    if panel_url:
+        link = f"{panel_url.rstrip('/')}/"
+        c = _put(ws, row, 1, f"Panel: {link}", font=Font(color="1D4ED8", underline="single"))
+        c.hyperlink = link
+        row += 1
+
+    t = totals(counts)
+    row += 1
+    _put(ws, row, 1, "DİKKAT GEREKTİRENLER", font=_SECTION_FONT)
+    row += 1
+    for key, label, alarm_fill in _ATTENTION_ROWS:
+        value = t[key]
+        hot = alarm_fill is not None and value > 0
+        _put(ws, row, 1, label, border=True, fill=alarm_fill if hot else None, font=Font(bold=hot))
+        _put(ws, row, 2, value, border=True, fill=alarm_fill if hot else None,
+             font=(_RED_FONT if alarm_fill is _RED_FILL else _ORANGE_FONT) if hot else None)
+        row += 1
+    sla = merged_sla_days(counts.get("sla_days"))
+    _put(ws, row, 1, "Hedef kapanma süreleri (ilk görülmeden itibaren)", border=True)
+    _put(ws, row, 2, f"KEV {sla['kev']} gün · CVSS 9+ {sla['cvss_9']} gün · CVSS 7+ {sla['cvss_7']} gün", border=True)
+    row += 1
+    if not t["overdue"]:
+        _put(ws, row, 1, "Hedef kapanma süresini aşan açık yok.", font=Font(color="166534", bold=True), fill=_GREEN_FILL)
+        row += 1
+
+    row += 1
+    _put(ws, row, 1, "KATEGORİLER (CVSS 7 ve üzeri)", font=_SECTION_FONT)
+    row += 1
+    _header(ws, row, ["Kategori", "Hâlâ açık", "Hedef süresi geçmiş", "Kritik", "Yeni (dönemde)", "Kapanan (dönemde)",
+                      "Yaması yeni yayımlanan", "Taranan / toplam kaynak"])
+    scanned = counts.get("scanned") or {}
+    for key, label in CATEGORY_LABELS.items():
+        part = counts.get(key)
+        if part is None:
+            continue
+        row += 1
+        s = scanned.get(key) or {}
+        values = [label, part["open"], part.get("overdue", 0), part.get("critical", 0), part.get("new", 0),
+                  part["closed"], part.get("fix_published", 0), f"{s.get('scanned', '-')} / {s.get('total', '-')}"]
+        for col, value in enumerate(values, start=1):
+            hot = col == 3 and value > 0
+            _put(ws, row, col, value, border=True, fill=_RED_FILL if hot else None, font=_RED_FONT if hot else None)
+    gaps = counts.get("not_scanned") or {}
+    gap_total = sum(gaps.values())
+    if gap_total or t["stale"]:
+        row += 2
+        _put(ws, row, 1, "UYARILAR", font=_SECTION_FONT)
+        if gap_total:
+            row += 1
+            _put(ws, row, 1, f"Taranamayan {gap_total} kaynak var; bu kaynaklar temiz sayılmaz (Kapsam sayfası).",
+                 fill=_YELLOW_FILL)
+        if t["stale"]:
+            row += 1
+            _put(ws, row, 1, f"Taramadan çıkarılmış kaynaklarda kalan {t['stale']} açık sayılara dahil değil "
+                             "(Kapsam sayfası).", fill=_YELLOW_FILL)
+
+    row += 2
+    _put(ws, row, 1, "BU DOSYA NASIL OKUNUR", font=_SECTION_FONT)
+    for line in (
+        "• Açık bulgular: kapanmamış her açık bir satırdır; en acil olan en üsttedir.",
+        "   Kırmızı satır = hedef kapanma süresi geçmiş, turuncu = süre "
+        f"{DUE_SOON_DAYS} gün içinde doluyor.",
+        "• Kapananlar: dönem içinde, son başarılı taramada artık görünmediği için kapanan açıklar.",
+        "• Kapsam: hangi kaynak ne zaman tarandı, taranamayanlar ve taramadan çıkarılanlar.",
+        "• Sütun başlıklarındaki filtre oklarıyla kaynağa, seviyeye ya da aciliyete göre süzebilirsiniz.",
+        "• CVSS, KEV ve düzeltilmiş sürüm tarayıcı verisidir; yamadan önce kaynağından (NVD, GitHub Advisory,",
+        "   dağıtımın güvenlik sayfası) doğrulayın. Dosya IP adresi ve erişim bilgisi içermez.",
+    ):
+        row += 1
+        _put(ws, row, 1, line)
+    _widths(ws, [52, 18, 14, 10, 12, 12, 14, 16])
+    _print_setup(ws)
+
+
+_OPEN_HEADERS = ["Aciliyet", "Seviye", "Kategori", "Kaynak", "CVE / Açık", "Paket", "Kurulu sürüm",
+                 "Düzeltilmiş sürüm (yama)", "CVSS", "Açık kalma (gün)", "Hedef kapanma tarihi", "İlk görülme", "Not",
+                 "Konum (dosya / paket türü / kurulu paketler)", "Diğer kimlikler"]
+
+
+def _open_sheet(ws: Worksheet, rows: List[tuple], tz_name: str) -> None:
+    ws.sheet_properties.tabColor = "B91C1C"
+    _header(ws, 1, _OPEN_HEADERS)
+    if not rows:
+        _put(ws, 2, 1, "Açık bulgu yok.")
+    for n, (category, source, item) in enumerate(rows[:MAX_ROWS], start=2):
+        fill = _RED_FILL if item.overdue else _ORANGE_FILL if item.due_soon else None
+        main_ids, other_ids = _ids(item)
+        values = [
+            (_urgency(item), None), (_level(item), None), (category, None), (source, None), (main_ids, None),
+            (item.package, None), (item.version, None), (_fix(item), None),
+            (item.cvss, "0.0"), (item.days_open, "0"), (item.due, _DATE_FMT),
+            (_local(item.first_seen, tz_name), _TIME_FMT), (_note(item), None), (item.where, None), (other_ids, None),
+        ]
+        for col, (value, fmt) in enumerate(values, start=1):
+            font = None
+            if col == 1 and fill is not None:
+                font = _RED_FONT if item.overdue else _ORANGE_FONT
+            elif col == 2 and item.critical:
+                font = Font(bold=True)
+            _put(ws, n, col, value if value != "" else None, fill=fill, fmt=fmt, border=True, font=font,
+                 wrap=col in (4, 14, 15))
+    if len(rows) > MAX_ROWS:
+        _put(ws, MAX_ROWS + 2, 1, f"… ve {len(rows) - MAX_ROWS} satır daha (panelde).", font=_MUTED_FONT)
+    last = max(len(rows[:MAX_ROWS]) + 1, 2)
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(_OPEN_HEADERS))}{last}"
+    ws.freeze_panes = "B2"
+    _widths(ws, [24, 18, 15, 34, 22, 22, 16, 20, 7, 9, 12, 16, 14, 36, 28])
+    _print_setup(ws)
+
+
+_CLOSED_HEADERS = ["Kategori", "Kaynak", "CVE / Açık", "Paket", "Sürüm", "CVSS", "Seviye", "İlk görülme", "Kapanma",
+                   "Açık kaldığı süre (gün)"]
+
+
+def _closed_sheet(ws: Worksheet, rows: List[tuple], tz_name: str) -> None:
+    ws.sheet_properties.tabColor = "15803D"
+    _header(ws, 1, _CLOSED_HEADERS)
+    if not rows:
+        _put(ws, 2, 1, "Dönem içinde kapanan açık yok.")
+    for n, (category, source, item) in enumerate(rows[:MAX_ROWS], start=2):
+        first, resolved = _aware(item.first_seen), _aware(item.resolved_at)
+        days = (resolved.date() - first.date()).days if first and resolved else None
+        values = [(category, None), (source, None), (_ids(item)[0], None), (item.package, None), (item.version, None),
+                  (item.cvss, "0.0"), (_level(item), None), (_local(first, tz_name), _TIME_FMT),
+                  (_local(resolved, tz_name), _TIME_FMT), (days, "0")]
+        for col, (value, fmt) in enumerate(values, start=1):
+            _put(ws, n, col, value, fmt=fmt, border=True, wrap=col == 2)
+    if len(rows) > MAX_ROWS:
+        _put(ws, MAX_ROWS + 2, 1, f"… ve {len(rows) - MAX_ROWS} satır daha (panelde).", font=_MUTED_FONT)
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(_CLOSED_HEADERS))}{max(len(rows[:MAX_ROWS]) + 1, 2)}"
+    ws.freeze_panes = "A2"
+    _widths(ws, [15, 34, 22, 22, 16, 7, 18, 16, 16, 12])
+    _print_setup(ws)
+
+
+def _coverage_sheet(ws: Worksheet, scanned: List[List[Any]], gaps: List[List[Any]], stale: List[List[Any]],
+                    tz_name: str) -> None:
+    ws.sheet_properties.tabColor = "6B7280"
+    row = 1
+    _put(ws, row, 1, "TARANAN KAYNAKLAR", font=_SECTION_FONT)
+    row += 1
+    _header(ws, row, ["Tür", "Kaynak", "Son kontrol / tarama", "Dönem içinde tarandı"])
+    if not scanned:
+        row += 1
+        _put(ws, row, 1, "Kayıtlı kaynak yok.")
+    for kind, name, last, done in scanned:
+        row += 1
+        fill = None if done else _YELLOW_FILL
+        _put(ws, row, 1, kind, border=True, fill=fill)
+        _put(ws, row, 2, name, border=True, fill=fill, wrap=True)
+        _put(ws, row, 3, _local(last, tz_name) if last else "hiç", border=True, fill=fill, fmt=_TIME_FMT)
+        _put(ws, row, 4, "evet" if done else "hayır", border=True, fill=fill, font=None if done else Font(bold=True))
+
+    row += 2
+    _put(ws, row, 1, "TARANAMAYANLAR (temiz sayılmaz)", font=_SECTION_FONT)
+    row += 1
+    if gaps:
+        _header(ws, row, ["Ne", "Kaynak", "Zaman", "Durum"])
+        for what, name, when, status in gaps:
+            row += 1
+            _put(ws, row, 1, what, border=True, fill=_YELLOW_FILL)
+            _put(ws, row, 2, name, border=True, fill=_YELLOW_FILL, wrap=True)
+            _put(ws, row, 3, _local(when, tz_name) if when else "-", border=True, fill=_YELLOW_FILL, fmt=_TIME_FMT)
+            _put(ws, row, 4, status, border=True, fill=_YELLOW_FILL, wrap=True)
+    else:
+        _put(ws, row, 1, "Dönem içinde taranamayan kaynak yok.")
+
+    row += 2
+    _put(ws, row, 1, "TARAMADAN ÇIKARILMIŞ KAYNAKLARDA KALAN AÇIKLAR (sayılara dahil değil)", font=_SECTION_FONT)
+    row += 1
+    if stale:
+        _header(ws, row, ["Tür", "Kaynak", "Kalan açık", "Not"])
+        for kind, name, count in stale:
+            row += 1
+            _put(ws, row, 1, kind, border=True)
+            _put(ws, row, 2, name, border=True, wrap=True)
+            _put(ws, row, 3, count, border=True)
+            _put(ws, row, 4, "Kaynak artık taranmıyor; bu açıkların kapanıp kapanmadığı bilinemez.", border=True,
+                 wrap=True)
+    else:
+        _put(ws, row, 1, "Yok.")
+    _widths(ws, [22, 44, 20, 44])
+    _print_setup(ws)
 
 
 # ---- dosya --------------------------------------------------------------------------------------------------
 
-def digest_list_markdown(session: Session, counts: Dict[str, Any], *, tz_name: str = "UTC",
-                         panel_url: Optional[str] = None) -> str:
-    """`counts` = core.digest.digest_counts(...) ciktisi (ayni donem / kapsam / kategoriler)."""
-    since, now, scope = counts["since"], counts["now"], counts.get("scope", "all")
-    images, servers = counts.get("images") is not None, counts.get("servers") is not None
-    lines = [
-        f"# Günlük güvenlik özeti — ayrıntı listesi ({now.astimezone(_tz(tz_name)).date().isoformat()})", "",
-        f"- Rapor zamanı: {fmt_time(now, tz_name)} ({tz_label(tz_name)})",
-        f"- Kapsanan dönem: {fmt_time(since, tz_name)} – {fmt_time(now, tz_name)}",
-        f"- {_scope_line(scope)}",
-    ]
-    if panel_url:
-        lines.append(f"- Panel: {panel_url.rstrip('/')}/")
-    lines += [
-        "",
-        "Bu dosya e-postadaki özet sayılarının ayrıntısıdır; her tablo satırı bir bulgudur. Değerler tarama "
-        "anındaki tarayıcı verisidir: CVSS, KEV ve düzeltilmiş sürüm bilgisi kaynağından (NVD, GitHub Advisory, OSV, "
-        "dağıtımın güvenlik sayfası) doğrulanmadan kesin kabul edilmemelidir.",
-        "",
-        "## Özet", "",
-    ]
+def digest_list_rows(session: Session, counts: Dict[str, Any]) -> Dict[str, List[tuple]]:
+    """{'open': [(kategori, kaynak adi, item)], 'closed': [...], 'stale': [(tur, kaynak, sayi)]} -- sirali."""
     data: Dict[str, Dict[str, List[DigestItem]]] = counts.get("items") or {}
-    summary = [[label, counts[key]["open"], counts[key]["new"], counts[key]["closed"], counts[key]["fix_published"]]
-               for key, label in CATEGORY_LABELS.items() if counts.get(key) is not None]
-    lines += _table(["Kategori", "Hâlâ açık", "Yeni", "Kapanan", "Yaması yeni yayımlanan"], summary)
-
-    scanned = _scanned_sources(session, since, images=images, servers=servers, tz_name=tz_name)
-    lines += ["", "## Taranan kaynaklar", ""]
-    lines += _table(["Tür", "Kaynak", "Son tarama", "Dönem içinde tarandı"], scanned) if scanned else ["Kayıtlı kaynak yok."]
-    gaps = _not_scanned(session, since, images=images, servers=servers, tz_name=tz_name)
-    if gaps:
-        lines += ["", "## Taranamayanlar (temiz sayılmaz)", ""]
-        lines += _table(["Ne", "Kaynak", "Zaman", "Durum"], gaps)
-
+    opened: List[tuple] = []
+    closed: List[tuple] = []
+    stale: List[tuple] = []
     for key, label in CATEGORY_LABELS.items():
         if key not in data:
             continue
         rows = data[key]
-        everything = list(rows["open"]) + list(rows["closed"])
-        names = _source_names(session, key, everything)
-        lines += ["", f"## {label}", "", f"### Hâlâ açık ({len(rows['open'])})", ""]
-        if not rows["open"]:
-            lines.append("Açık bulgu yok.")
-        groups: Dict[str, List[DigestItem]] = {}
-        for item in rows["open"]:
-            groups.setdefault(str(names.get(item.source) or item.source), []).append(item)
-        for source in sorted(groups, key=lambda s: (-len(groups[s]), s)):
-            fs = sorted(groups[source], key=_sort_key)
-            lines += [f"#### {cell(source, 200)} — {len(fs)} açık", ""]
-            lines += _table(
-                ["CVE / Açık", "Diğer kimlikler", "Paket", "Kurulu sürüm", "Düzeltilmiş sürüm", "CVSS", "KEV", "Durum",
-                 _WHERE_HEADER[key], "İlk görülme"],
-                [[*_ids(i), i.package, i.version, _fix(i), _score(i), "evet" if i.kev else "-", _status(i), i.where,
-                  fmt_time(i.first_seen, tz_name)] for i in fs])
-            lines.append("")
-        lines += [f"### Kapanan — dönem içinde ({len(rows['closed'])})", ""]
-        if rows["closed"]:
-            closed = sorted(rows["closed"], key=lambda i: (str(names.get(i.source) or ""), _sort_key(i)))
-            lines += _table(
-                ["Kaynak", "CVE / Açık", "Paket", "Sürüm", "CVSS", "Kapanma"],
-                [[names.get(i.source) or i.source, _ids(i)[0], i.package, i.version, _score(i),
-                  fmt_time(i.resolved_at, tz_name)] for i in closed])
-        else:
-            lines.append("Dönem içinde kapanan yok.")
-    lines += ["", "---", "_Scanner Panel tarafından otomatik üretildi. IP adresi ve erişim bilgisi içermez._", ""]
-    return "\n".join(lines)
+        names = _source_names(session, key, [*rows["open"], *rows["closed"], *(rows.get("stale") or [])])
+        name = lambda item: str(names.get(item.source) or item.source)  # noqa: E731
+        opened += [(label, name(i), i) for i in rows["open"]]
+        closed += [(label, name(i), i) for i in rows["closed"]]
+        per_source: Dict[str, int] = {}
+        for i in rows.get("stale") or []:
+            per_source[name(i)] = per_source.get(name(i), 0) + 1
+        stale += [(label, src, n) for src, n in sorted(per_source.items())]
+    opened.sort(key=lambda r: (urgency_key(r[2]), r[0], r[1]))
+    closed.sort(key=lambda r: (-(_aware(r[2].resolved_at) or dt.datetime.min.replace(tzinfo=dt.timezone.utc)).timestamp(),
+                               r[0], r[1]))
+    return {"open": opened, "closed": closed, "stale": stale}
+
+
+def digest_list_xlsx(session: Session, counts: Dict[str, Any], *, tz_name: str = "UTC",
+                     panel_url: Optional[str] = None) -> bytes:
+    """`counts` = core.digest.digest_counts(...) ciktisi (ayni donem / kapsam / kategoriler)."""
+    since = counts["since"]
+    images, servers = counts.get("images") is not None, counts.get("servers") is not None
+    rows = digest_list_rows(session, counts)
+    wb = Workbook()
+    wb.properties.creator = "Scanner Panel"
+    wb.properties.title = "Günlük güvenlik özeti"
+    _summary_sheet(wb.active, counts, tz_name, panel_url)
+    _open_sheet(wb.create_sheet(f"Açık bulgular ({len(rows['open'])})"), rows["open"], tz_name)
+    _closed_sheet(wb.create_sheet(f"Kapananlar ({len(rows['closed'])})"), rows["closed"], tz_name)
+    _coverage_sheet(wb.create_sheet("Kapsam"), _scanned_sources(session, counts, images=images, servers=servers),
+                    _not_scanned(session, since, images=images, servers=servers), rows["stale"], tz_name)
+    out = BytesIO()
+    wb.save(out)
+    return out.getvalue()
 
 
 def digest_list_filename(now: dt.datetime, tz_name: str) -> str:
-    return f"guvenlik-ozeti-{now.astimezone(_tz(tz_name)).date().isoformat()}.md"
+    return f"guvenlik-ozeti-{now.astimezone(_tz(tz_name)).date().isoformat()}.xlsx"

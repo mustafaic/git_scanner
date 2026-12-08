@@ -322,7 +322,7 @@ envanter (paket+sürüm listesi) hassastır; anahtarları ortam başına ayırı
 ## A0: açık güvenlik boşlukları (2026-12-01, düzeltme A1)
 
 Aşağıdakiler kapanana kadar `HOST_SCAN_ENABLED` ve `IMAGE_SCAN_ENABLED` **kapalı** kalmalı. Ayrıntı ve
-kanıt: [A0_REPORT.md](A0_REPORT.md) §2-3.
+kanıt: A0 faz raporu §2-3 (git geçmişinde: `git show 6ebdab0:docs/A0_REPORT.md`).
 
 | # | Boşluk | Etkilenen iddia |
 |---|---|---|
@@ -414,7 +414,6 @@ sunucu bulgularını da (sunucu adları dahil) okur.
 | Denetim raporu / kayıtları | `flows.jsonl` istek başlıklarını içerir | Çıktı dizini `.gitignore`'da; yalnız sentetik kimlik bilgisi kullanılır | |
 | `pilot-check.sh` (root) | Yönetici sunucuda betik çalıştırır; sunucuyu değiştirme riski; argüman enjeksiyonu | Depodan stdin ile çalışır (sunucuda kalıcı değil); yalnız okuma; sayı/kullanıcı adı doğrulaması; tarama kullanıcısı ve sudoers kuralı **değişmez** | `test_pilot_script_is_read_only_and_lf`, `test_pilot_script_runs_from_stdin_and_rejects_bad_input` |
 | Pilot çıktıları | Süreç komut satırları ve günlük satırları hassas olabilir | Yönetici makinesinde kalır; depoya eklenmez; yalnız özet sayılar IMPACT_REPORT'a yazılır | |
-| `tools/accuracy_report.py` | İndirilen büyük XML/JSON'un ayrıştırılması | Yalnız elle, ağsız konteynerde, açık veriyle; ürün hattında kullanılmaz | |
 
 Kalan risk: denetim, kodun **gönderdiği** istekleri gösterir. Ele geçirilmiş bir bağımlılığa karşı ağ
 engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator için vardır.
@@ -451,6 +450,10 @@ engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator i�
 
 | Yüzey | Risk | Savunma | Doğrulama |
 |---|---|---|---|
-| Günlük özet metni (e-posta + Teams) | Varlık / paket / CVE adı sızması | `core/digest.py` yalnız sayı üretir; ad alanı almaz | `test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open` |
+| Günlük özet metni (e-posta + Teams) | Varlık / paket / CVE adı Teams'e (dış hizmet) sızması | 2026-12-09'dan beri İKİ metin: e-posta gövdesi (yalnız kurum içi, izinli alan adları) kritik açıkları ve kaynak adlarını yazar; Teams'e giden `build_digest(...)["teams"]` yalnız sayı içerir. Kaynak adlarındaki kontrol karakterleri (satır sonu dahil) temizlenir: sahte satır / bölüm üretilemez | `test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open`, `test_digest_email_lists_critical_findings_then_every_scanned_source_per_category` |
+| Bildirimlerdeki panel linki (Bildirimler → Panel adresi) | Linkin oltalama adresine çevrilmesi; linkte kimlik bilgisi | Yalnız yönetici + CSRF, denetim kaydı; yalnız `http(s)`, kullanıcı adı / parola / sorgu / `#` reddedilir, en çok 200 karakter | `test_panel_url_is_set_from_the_notifications_page_and_used_in_links` |
 | `tools/send_daily_digest.py --send` | Alıcı listesini / kanalı aşan gönderim | Panelde açık kanal ve izinli alan adı kuralları aynen geçerli; `force` yalnız dedup anahtarına zaman ekler | `test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced` |
 | "Hâlâ açık: 0" yanlış güvence | Taranmayan alan temiz sanılır | Kapalı kategori yazılmaz; taranamayan varsa uyarı satırı | `test_digest_reports_what_could_not_be_scanned` |
+| Excel eki (`core/digest_report.py`, 2026-12-08) | Taranan sistemlerden gelen paket / kaynak adıyla formül enjeksiyonu; IP / erişim bilgisi sızması | `=`, `+`, `-`, `@` ile başlayan hücre metin olarak yazılır (formül değil); kontrol karakterleri temizlenir; IP / SSH bilgisi yazılmaz; yalnız e-posta (Teams'e gitmez) | `test_digest_excel_cells_are_text_not_formulas_and_urgency_is_readable`, `test_digest_list_rows_match_the_digest_numbers_and_leak_no_access_details` |
+| Kapanmış açığın "açık" görünmesi | Yanlış alarm, rapora güven kaybı | PAT repoları App olmadan da 15 dk'da bir kontrol edilir; taramadan çıkarılmış / devre dışı kaynağın açıkları "Hâlâ açık"a girmez, ayrı satırda | `test_pat_repos_are_polled_without_a_github_app_and_count_as_checked`, `test_findings_of_disabled_or_excluded_sources_are_not_counted_as_still_open` |
+| Uzun süre kapanmayan kritik açık gözden kaçar | Gecikmiş açık sayılar arasında kaybolur | Panel SLA ayarıyla hedef tarih; özetin en üstünde "Dikkat gerektirenler", gecikmede konu satırında [ACİL] / [DİKKAT]; Excel'de gecikmiş satır en üstte ve kırmızı | `test_overdue_critical_finding_reaches_the_subject_and_tops_the_excel_list` |

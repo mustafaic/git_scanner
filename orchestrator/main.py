@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
 from core.digest import build_digest, digest_counts
-from core.digest_report import digest_list_filename, digest_list_markdown
+from core.digest_report import digest_list_filename, digest_list_xlsx
 from core.enrichment import enrich_findings
 from core.infra_notifications import notify_infra, notify_sca_fix_published
 from core.logging_setup import configure_logging
@@ -57,6 +57,7 @@ from core.notifications import (
 )
 from core.schedule import effective_digest_interval_hours, effective_scan_schedule
 from core.settings_store import (
+    effective_panel_url,
     DEFAULT_DIGEST_SCHEDULE,
     DEFAULT_GITHUB,
     DEFAULT_NOTIFICATIONS,
@@ -502,8 +503,38 @@ def _process_onboarding_requests() -> None:
                 req.error_message = _onboarding_error_message(exc)
 
 
+# Panelden PAT ile eklenen repolar App'in toplu GraphQL yoklamasina giremez (App token'i o repoyu goremez):
+# onlar icin her repo kendi token'iyla `repo_check` isine girer (HEAD degismediyse is ucuzdur, tek REST cagrisi).
+# Bu olmadan PAT reposundaki duzeltme hic gorulmez ve kapanan acik ozette "Hala acik" kalirdi (2026-12-08).
+PAT_POLL_MIN_INTERVAL_SECONDS = 15 * 60
+_last_pat_poll: Optional[float] = None
+
+
+def _poll_pat_repos(now_monotonic: Optional[float] = None) -> int:
+    """Donen: tetiklenen repo sayisi (aralik dolmadiysa 0)."""
+    global _last_pat_poll
+    now_monotonic = time.monotonic() if now_monotonic is None else now_monotonic
+    interval = max(_poll_interval_seconds(), PAT_POLL_MIN_INTERVAL_SECONDS)
+    if _last_pat_poll is not None and now_monotonic - _last_pat_poll < interval:
+        return 0
+    _last_pat_poll = now_monotonic
+    with session_scope() as session:
+        repo_ids = session.execute(
+            select(Repository.github_repo_id)
+            .join(RepoCredential, RepoCredential.github_repo_id == Repository.github_repo_id)
+            .where(Repository.is_active.is_(True), Repository.scan_excluded.is_(False))
+        ).scalars().all()
+        for repo_id in repo_ids:
+            record_trigger(session, repo_id, source="poll", note="pat")
+    return len(repo_ids)
+
+
 def _poll_tick() -> None:
     _process_onboarding_requests()
+    try:
+        _poll_pat_repos()
+    except Exception:  # noqa: BLE001 - PAT yoklamasi App yoklamasini durdurmamali
+        LOG.exception("PAT repo yoklamasi basarisiz")
     if _auth is None:
         return
     with session_scope() as session:
@@ -553,31 +584,32 @@ def _send_daily_digest(
     window_start = now - dt.timedelta(hours=interval_hours or settings.daily_jobs_interval_hours)
     images = settings.image_scan_enabled or settings.host_image_scan_enabled
     rules = notification_rules(session)
-    panel_url = settings.panel_base_url or None
+    panel_url = effective_panel_url(session, settings.panel_base_url)
     tz_name = settings.display_timezone
     counts = digest_counts(session, window_start, images=images, servers=settings.host_scan_enabled,
                            scope=rules["scope"], now=now)
-    digest = build_digest(counts, panel_url=panel_url, tz_name=tz_name)
     dedup_key = f"daily_digest:{now.date().isoformat()}"
     if force:
         dedup_key += f":manual:{now.strftime('%H%M%S%f')}"
-    # E-posta bicimi (Bildirimler sayfasi): yalniz ozet metni | ozet metni + ayrinti listesi eki (tek .md:
-    # sayilarin arkasindaki bulgular, core/digest_report.py). Teams'e her zaman yalniz sayi giden metin.
-    body, attachments = digest["body"], None
+    # E-posta bicimi (Bildirimler sayfasi): yalniz ozet | ozet + ayrinti listesi eki (tek Excel dosyasi: sayilarin
+    # arkasindaki bulgular, aciliyete gore sirali, core/digest_report.py). E-posta HTML + ayni icerikli duz metin;
+    # Teams'e yalniz sayi giden metin.
+    attachments = None
     if smtp_settings and notify_recipients and rules["email_format"] == "both":
         filename = digest_list_filename(now, tz_name)
-        attachments = [(filename, digest_list_markdown(session, counts, tz_name=tz_name, panel_url=panel_url))]
-        body += f"\n\nAyrıntılı liste ekte: {filename}"
+        attachments = [(filename, digest_list_xlsx(session, counts, tz_name=tz_name, panel_url=panel_url))]
+    digest = build_digest(counts, panel_url=panel_url, tz_name=tz_name,
+                          attachment_name=attachments[0][0] if attachments else None)
     record_and_maybe_send(
         session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key, channel=CHANNEL_EMAIL,
-        recipients=notify_recipients, subject=digest["subject"], body=body, smtp_settings=smtp_settings,
-        attachments=attachments,
+        recipients=notify_recipients, subject=digest["subject"], body=digest["body"], smtp_settings=smtp_settings,
+        attachments=attachments, html=digest["html"],
     )
     if teams_settings:
-        # Ozet yalniz sayi icerir (repo/paket/CVE adi yok): docs/THREAT_MODEL.md 9 "minimal icerik" kurali.
+        # E-posta govdesi isim icerir; Teams'e AYRI, yalniz sayi iceren metin gider (docs/THREAT_MODEL.md 9).
         record_and_maybe_send_teams(
             session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key,
-            title=digest["subject"], text=digest["body"], teams_settings=teams_settings,
+            title=digest["subject"], text=digest["teams"], teams_settings=teams_settings,
         )
 
 
@@ -615,7 +647,8 @@ def _run_hat_b_full_match() -> None:
         try:
             with session.begin_nested():
                 notify_sca_fix_published(session, smtp_settings, notify_recipients, teams_settings,
-                                         settings.panel_base_url, tz_name=settings.display_timezone)
+                                         effective_panel_url(session, settings.panel_base_url),
+                                         tz_name=settings.display_timezone)
         except Exception:  # noqa: BLE001 - bildirim hatasi eslestirmeyi bozmamali
             LOG.exception("Yama yayimlandi bildirimleri islenemedi")
         # R4: lockfile'siz manifest kisitlari (POSSIBLY_AFFECTED / Needs Review) -- ayri savepoint'te.
@@ -688,8 +721,8 @@ def _notify_infra() -> None:
         with session_scope() as session:
             smtp_settings, recipients = _build_notification_config(session)
             teams_settings = _build_teams_config(session)
-            notify_infra(session, smtp_settings, recipients, teams_settings, settings.panel_base_url,
-                         tz_name=settings.display_timezone)
+            notify_infra(session, smtp_settings, recipients, teams_settings,
+                         effective_panel_url(session, settings.panel_base_url), tz_name=settings.display_timezone)
     except Exception:  # noqa: BLE001
         LOG.exception("Altyapi bildirimleri islenemedi")
 

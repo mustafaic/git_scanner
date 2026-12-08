@@ -88,6 +88,17 @@ def notification_rules(session: Session) -> dict[str, Any]:
     return rules
 
 
+# Bildirimlerdeki panel linki (2026-12-09): kurulumda adres (DNS / TLS) belli olmayabilir; yonetici Bildirimler
+# sayfasindan girer. Bos = env PANEL_BASE_URL (core/config.py), o da bossa link eklenmez.
+PANEL_URL_KEY = "panel_url"
+
+
+def effective_panel_url(session: Session, env_value: Optional[str] = None) -> Optional[str]:
+    stored = get_setting(session, PANEL_URL_KEY) or {}
+    value = stored.get("url") if isinstance(stored, dict) else None
+    return value or env_value or None
+
+
 # master_prompt.md 6 A10: "viewer'lara elle tetikleme izni (varsayilan
 # kapali, hiz limitli)".
 DEFAULT_VIEWER_TRIGGER: dict[str, Any] = {"enabled": False, "max_per_hour": 3}

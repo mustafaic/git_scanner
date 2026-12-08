@@ -117,7 +117,7 @@
     </div>
     <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
   </div>
-  <p class="hint">{{ _("\"Yalnız yaması yayımlanmış olanlar\" seçilirse yaması olmayan kritik bulgu hemen bildirilmez; yaması yayımlandığı turda bildirilir. Secret ve host anahtarı olaylarında yama kavramı yoktur, her zaman gönderilir. Ayrıntı listesi yalnız e-postaya eklenir: özetteki sayıların arkasındaki bulguları (kaynak, CVE, paket, sürüm) tek bir .md dosyasında listeler.") }}</p>
+  <p class="hint">{{ _("\"Yalnız yaması yayımlanmış olanlar\" seçilirse yaması olmayan kritik bulgu hemen bildirilmez; yaması yayımlandığı turda bildirilir. Secret ve host anahtarı olaylarında yama kavramı yoktur, her zaman gönderilir. Açık listesi yalnız e-postaya eklenir: özetteki sayıların arkasındaki bulguları (kaynak, CVE, paket, sürüm, hedef kapanma tarihi) en acil olan en üstte tek bir Excel dosyasında listeler; Windows ve Mac'te açılır.") }}</p>
   </form>
   {% else %}
   <p class="hint">{{ _("Kapsam:") }} {{ tr(scope_labels[rules.scope]) }} · {{ _("E-posta biçimi:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
@@ -166,12 +166,33 @@
   </form>
   {% endif %}
 
+  <h4 id="panel-url">{{ _("Bildirimlerdeki panel linki") }}</h4>
+  <p>{% if panel_url %}<code>{{ panel_url }}/</code>
+    <span class="hint">({% if panel_url_stored %}{{ _("bu sayfadan girildi") }}{% else %}{{ _("sunucu ayarı PANEL_BASE_URL") }}{% endif %})</span>
+  {% else %}<span class="muted">{{ _("Ayarlanmadı: e-postalarda panel linki yer almaz.") }}</span>{% endif %}</p>
+  {% if is_admin %}
+  <form method="post" action="/settings/panel-url" class="inline-fields"
+        data-confirm="{{ _('Panel adresi kaydedilsin mi?') }}" data-confirm-body="{{ _('Bundan sonraki tüm e-posta ve Teams bildirimlerindeki link bu adrese gider.') }}" data-confirm-label="{{ _('Kaydet') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="field">
+      <label for="panel_url_input">{{ _("Panel adresi") }}</label>
+      <input class="input-md" type="text" id="panel_url_input" name="panel_url" value="{{ panel_url_stored or '' }}"
+             placeholder="{{ panel_url_env or panel_url_suggested }}" autocomplete="off" maxlength="200">
+    </div>
+    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
+  </form>
+  <p class="hint">{{ _("Çalışanların panele tarayıcıdan girdiği adres. Bu sayfayı şu adresle açtınız: %(u)s — başkaları da aynı adresle erişebiliyorsa onu yazın. Alan adı ve HTTPS kurulunca (ör. https://secscan.sirket.local) güncelleyin. Boş bırakılırsa sunucu ayarı (PANEL_BASE_URL) kullanılır.", u=panel_url_suggested) }}</p>
+  {% endif %}
+
   <details class="inline-disclosure">
     <summary>{{ _("Şimdiki verilerle önizleme") }}</summary>
     <p><strong>{{ digest_preview.subject }}</strong></p>
+    <p class="hint">{{ _("E-posta metni") }}</p>
     <pre class="digest-preview">{{ digest_preview.body }}</pre>
+    <p class="hint">{{ _("Teams mesajı (yalnız sayılar)") }}</p>
+    <pre class="digest-preview">{{ digest_preview.teams }}</pre>
     {% if is_admin %}
-    <p><a class="btn" href="/notifications/digest-list.md">{{ _("Ayrıntı listesini indir (.md)") }}</a></p>
+    <p><a class="btn" href="/notifications/digest-list.xlsx">{{ _("Açık listesini indir (Excel)") }}</a></p>
     {% endif %}
   </details>
 </div>

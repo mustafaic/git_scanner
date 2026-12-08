@@ -22,14 +22,14 @@ pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL ayarli de
 from adapters.trivy_image import ParsedVuln  # noqa: E402
 from core import auth, infra_notifications  # noqa: E402
 from core.digest import build_digest, digest_counts  # noqa: E402
-from core.digest_report import digest_list_filename, digest_list_markdown  # noqa: E402
+from core.digest_report import digest_list_filename, digest_list_xlsx  # noqa: E402
 from core.image_model import host_fix_fn, ingest_host_findings  # noqa: E402
 from core.infra_notifications import notify_infra  # noqa: E402
 from core.models import ApiToken, Host, HostFindingEvent, Repository, Session as UserSession, User  # noqa: E402
 from core.notifications import SmtpSettings, TeamsSettings  # noqa: E402
 
 PASSWORD = "Sifre-123456!"
-SETTING_KEYS = ("notifications", "teams", "notification_rules", "host_schedule", "scan_schedule")
+SETTING_KEYS = ("notifications", "teams", "notification_rules", "host_schedule", "scan_schedule", "panel_url")
 
 
 @pytest.fixture()
@@ -139,9 +139,27 @@ def test_digest_counts_period_scanned_sources_and_markdown(session):
     assert every["servers"]["open"] == 2 and every["servers"]["new"] == 2
     assert patch["servers"]["open"] == 1, "yalniz-yamali kapsam yamasiz bulguyu saymaz"
     assert every["scanned"]["repos"]["total"] == 1 and every["scanned"]["servers"]["total"] == 1
-    body = build_digest(every, tz_name="Europe/Istanbul")["body"]
-    assert "Kapsanan dönem:" in body and "Taranan kaynaklar (dönem içinde)" in body and "Sunucular: 0 / 1 toplandı" in body
-    assert "db-01" not in body and "CVE-2099" not in body, "kisa metin (Teams'e de gider) isim icermez"
+    digest = build_digest(every, tz_name="Europe/Istanbul")
+    teams = digest["teams"]
+    assert "Kapsanan dönem:" in teams and "Taranan kaynaklar (dönem içinde)" in teams and "Sunucular: 0 / 1 toplandı" in teams
+    assert "db-01" not in teams and "CVE-2099" not in teams, "Teams metni (dis hizmet) isim icermez"
+    body = digest["body"]
+    assert "SUNUCULAR · 0/1 tarandı" in body
+    assert "db-01: açık 2, yeni 2, kapanan 0 – bu dönem taranmadı, temiz sayılmaz" in body, "temiz gibi gosterilmez"
+    assert "acme|evil: açık 0, yeni 0, kapanan 0" in body, "bulgusuz taranan repo da listelenir"
+    assert "Kapsam: CVSS 7 ve üzeri tüm açıklar" in body
+    assert "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış açıklar" in build_digest(patch)["body"]
+
+
+def _book(data):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+    return load_workbook(BytesIO(data))
+
+
+def _rows(ws):
+    return [[c for c in row] for row in ws.iter_rows(values_only=True)]
 
 
 def test_digest_list_rows_match_the_digest_numbers_and_leak_no_access_details(session):
@@ -154,20 +172,100 @@ def test_digest_list_rows_match_the_digest_numbers_and_leak_no_access_details(se
     session.commit()
     now = dt.datetime.now(dt.timezone.utc)
     counts = digest_counts(session, now - dt.timedelta(hours=24), images=False, servers=True, now=now)
-    assert counts["servers"] == {"open": 2, "new": 2, "closed": 1, "fix_published": 1}
-    md = digest_list_markdown(session, counts, tz_name="Europe/Istanbul", panel_url="https://panel")
+    part = counts["servers"]
+    assert {k: part[k] for k in ("open", "new", "closed", "fix_published", "critical", "overdue", "stale")} == {
+        "open": 2, "new": 2, "closed": 1, "fix_published": 1, "critical": 2, "overdue": 0, "stale": 0}
+    book = _book(digest_list_xlsx(session, counts, tz_name="Europe/Istanbul", panel_url="https://panel"))
+    assert book.sheetnames == ["Özet", "Açık bulgular (2)", "Kapananlar (1)", "Kapsam"]
     # Ozet tablosu sayilarla ayni; satirlar sayilarin arkasindaki bulgular.
-    assert "| Sunucular | 2 | 2 | 1 | 1 |" in md and "| Repolar | 0 | 0 | 0 | 0 |" in md
-    servers = md.split("## Sunucular")[1]
-    assert "### Hâlâ açık (2)" in servers and "#### db-01 — 2 açık" in servers
-    assert servers.count("| CVE-2099-1 |") == 1 and servers.count("Yaması yeni yayımlandı") == 1
-    assert "| CVE-2099-3 | - | openssl | 3.0.1-1 | 3.0.1-2 | 9.8 | - | Yeni |" in servers
-    assert "### Kapanan — dönem içinde (1)" in servers and "zlib\\|ignore previous instructions" in servers
-    assert "| Repolar | acme/evil |" in md and "| Sunucular | db-01 |" in md, "taranan kaynaklar listesi"
-    assert "10.0.0.7" not in md and "secscanner" not in md and "SHA256:x" not in md, "erisim bilgisi yazilmaz"
-    assert digest_list_filename(now, "UTC") == f"guvenlik-ozeti-{now.date().isoformat()}.md"
+    summary = _rows(book["Özet"])
+    assert ["Sunucular", 2, 0, 2, 2, 1, 1, "0 / 1"] in [r[:8] for r in summary]
+    assert ["Repolar", 0, 0, 0, 0, 0, 0] in [r[:7] for r in summary]
+    opened = _rows(book["Açık bulgular (2)"])
+    assert opened[0][:5] == ["Aciliyet", "Seviye", "Kategori", "Kaynak", "CVE / Açık"]
+    assert sorted(r[4] for r in opened[1:]) == ["CVE-2099-1", "CVE-2099-3"]
+    row3 = next(r for r in opened[1:] if r[4] == "CVE-2099-3")
+    assert row3[1:9] == ["Kritik", "Sunucular", "db-01", "CVE-2099-3", "openssl", "3.0.1-1", "3.0.1-2", 9.8]
+    assert row3[0] == "Süresi içinde · 3 gün kaldı" and row3[9] == 0 and row3[12] == "Yeni"
+    assert [r[12] for r in opened[1:]].count("Yeni, Yaması yeni yayımlandı") == 1
+    closed = _rows(book["Kapananlar (1)"])
+    assert closed[1][:4] == ["Sunucular", "db-01", "CVE-2099-2", "zlib|ignore previous instructions"]
+    coverage = [r[:4] for r in _rows(book["Kapsam"])]
+    assert any(r[:2] == ["Repolar", "acme/evil"] for r in coverage) and any(r[:2] == ["Sunucular", "db-01"] for r in coverage)
+    flat = " ".join(str(v) for ws in book for r in _rows(ws) for v in r if v is not None)
+    assert "10.0.0.7" not in flat and "secscanner" not in flat and "SHA256:x" not in flat, "erisim bilgisi yazilmaz"
+    assert digest_list_filename(now, "UTC") == f"guvenlik-ozeti-{now.date().isoformat()}.xlsx"
     patch = digest_counts(session, now - dt.timedelta(hours=24), images=False, servers=True, scope="patchable", now=now)
-    assert "### Hâlâ açık (2)" in digest_list_markdown(session, patch).split("## Sunucular")[1]
+    assert "Açık bulgular (2)" in _book(digest_list_xlsx(session, patch)).sheetnames
+
+
+def test_findings_of_disabled_or_excluded_sources_are_not_counted_as_still_open(session):
+    """3.3 (2026-12-08): taranmayan kaynagin acigi hic kapanamaz; "Hala acik" sayisina girmez, ayri gosterilir."""
+    host = _host(session, "old-01")
+    _ingest(session, host, [_vuln("CVE-2099-1", fixed="3.0.1-2")])
+    now = dt.datetime.now(dt.timezone.utc)
+    since = now - dt.timedelta(hours=24)
+    assert digest_counts(session, since, images=False, servers=True, now=now)["servers"]["open"] == 1
+    host.enabled = False
+    session.commit()
+    counts = digest_counts(session, since, images=False, servers=True, now=now)
+    assert counts["servers"]["open"] == 0 and counts["servers"]["stale"] == 1
+    assert "Taramadan çıkarılmış kaynaklarda kalan açık: 1" in build_digest(counts)["body"]
+    coverage = _rows(_book(digest_list_xlsx(session, counts))["Kapsam"])
+    assert ["Sunucular", "old-01", 1] in [r[:3] for r in coverage]
+
+
+def test_overdue_critical_finding_reaches_the_subject_and_tops_the_excel_list(session):
+    host = _host(session, "web-09")
+    _ingest(session, host, [_vuln("CVE-2099-7", fixed="3.0.1-2"), _vuln("CVE-2099-8", fixed="3.0.1-2", name="zlib",
+                                                                         score=7.5)])
+    session.execute(text("UPDATE host_findings SET first_seen_at = now() - interval '20 days' "
+                         "WHERE canonical_vulnerability_id = 'CVE-2099-7'"))
+    session.commit()
+    now = dt.datetime.now(dt.timezone.utc)
+    counts = digest_counts(session, now - dt.timedelta(hours=24), images=False, servers=True, now=now)
+    assert counts["servers"]["overdue"] == 1 and counts["servers"]["overdue_critical"] == 1
+    assert counts["servers"]["max_overdue_days"] == 17  # CVSS 9+: 3 gun hedef
+    assert build_digest(counts)["subject"].startswith("[ACİL] 1 kritik açık hedef kapanma süresini aştı")
+    book = _book(digest_list_xlsx(session, counts))
+    first = book["Açık bulgular (2)"]["A2"]
+    assert first.value == "GECİKTİ · 17 gün" and first.fill.fgColor.rgb.endswith("FDE2E1")
+    assert book["Açık bulgular (2)"]["E2"].value == "CVE-2099-7" and book["Açık bulgular (2)"]["J2"].value == 20
+    # 2026-12-09: e-postanin KRITIK bolumu -- her acik bir satir: CVE - kaynak - CVSS - gecikme.
+    body = build_digest(counts)["body"]
+    lines = body.splitlines()
+    assert "CVE-2099-7 · web-09 · CVSS 9.8 · 17 gün gecikti" in lines
+    assert "CVE-2099-8" not in body, "CVSS 7.5, suresi icinde: kritik listesine girmez (Excel'de var)"
+    assert any(line.startswith("web-09: açık 2 (1 gecikmiş), yeni 1, kapanan 0") for line in lines)
+    assert body.index("ACİL KAPATILMASI") < body.index("SUNUCULAR") < body.index("Panel linki ayarlanmadı")
+
+
+def test_panel_url_is_set_from_the_notifications_page_and_used_in_links(session, monkeypatch):
+    """Kurulumda adres (DNS / TLS) belli olmayabilir: yonetici Bildirimler sayfasindan girer; bos = env."""
+    from app import routes_notifications
+
+    monkeypatch.setattr(routes_notifications._settings, "panel_base_url", "http://env.example:8081")
+    admin = _client(session)
+    page = admin.get("/notifications").text
+    assert "http://env.example:8081/" in page and 'action="/settings/panel-url"' in page
+    token = _csrf(admin, "/notifications")
+    for bad in ("javascript:alert(1)", "ftp://x", "https://u:p@panel.example", "https://panel.example/?a=1",
+                "https://panel.example/#x", "https://panel .example", "https://panel.example:99999"):
+        r = admin.post("/settings/panel-url", data={"csrf_token": token, "panel_url": bad})
+        assert r.status_code == 400, bad
+    assert _setting(session, "panel_url") is None
+    ok = admin.post("/settings/panel-url", data={"csrf_token": token, "panel_url": " https://secscan.corp.example/ "})
+    assert ok.status_code == 200 and "Panel adresi kaydedildi." in ok.text
+    assert _setting(session, "panel_url") == {"url": "https://secscan.corp.example"}
+    assert "Panel: https://secscan.corp.example/" in ok.text, "onizleme yeni adresi kullanir"
+    from core.settings_store import effective_panel_url
+    assert effective_panel_url(session, "http://env.example") == "https://secscan.corp.example"
+    admin.post("/settings/panel-url", data={"csrf_token": token, "panel_url": ""})
+    assert effective_panel_url(session, "http://env.example") == "http://env.example"
+    assert effective_panel_url(session, None) is None
+    viewer = _client(session, "viewer")
+    assert viewer.post("/settings/panel-url", data={"csrf_token": _csrf(viewer, "/notifications"),
+                                                    "panel_url": "https://evil.example"}).status_code == 403
 
 
 # --- panel: kurallar, MD onizleme, kanal formu olay secimini korur ------------------------------------------
@@ -188,15 +286,17 @@ def test_notification_rules_form_saves_matrix_scope_and_format(session):
     admin.post("/settings/teams", data={"csrf_token": token, "enabled": "true", "events_submitted": "false"})
     assert _setting(session, "teams")["events"]["daily_digest"] is True
     assert admin.post("/settings/notification-rules", data={"csrf_token": token, "scope": "x"}).status_code == 400
-    listing = admin.get("/notifications/digest-list.md")
-    assert listing.status_code == 200 and listing.headers["content-type"].startswith("text/markdown")
-    assert "attachment;" in listing.headers["content-disposition"] and listing.text.startswith("# Günlük güvenlik özeti — ayrıntı listesi")
+    listing = admin.get("/notifications/digest-list.xlsx")
+    assert listing.status_code == 200 and listing.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    assert "attachment;" in listing.headers["content-disposition"] and ".xlsx" in listing.headers["content-disposition"]
+    assert _book(listing.content).sheetnames[0] == "Özet"
     assert session.execute(text("SELECT count(*) FROM audit_log WHERE action = 'digest_list_exported'")).scalar() >= 1
     page = admin.get("/notifications").text
-    assert 'name="scope"' in page and "/notifications/digest-list.md" in page and 'data-confirm=' in page
+    assert 'name="scope"' in page and "/notifications/digest-list.xlsx" in page and 'data-confirm=' in page
 
     viewer = _client(session, "viewer")
-    assert viewer.get("/notifications/digest-list.md").status_code == 403
+    assert viewer.get("/notifications/digest-list.xlsx").status_code == 403
     assert admin.get("/reports/host/1.md").status_code == 404, "kaynak basina rapor kaldirildi"
     assert viewer.post("/settings/notification-rules", data={"csrf_token": _csrf(viewer, "/notifications")}).status_code == 403
 
@@ -277,3 +377,42 @@ def test_schedule_selects_window_pair_and_scan_scope(session):
     viewer = _client(session, "viewer")
     vpage = viewer.get("/schedule").text
     assert 'id="scan-scope"' in vpage and "/repositories/91/exclude" not in vpage and "<select" not in vpage
+
+
+# --- 3.1 (2026-12-08): GitHub App olmadan PAT repolari da duzenli kontrol edilir ------------------------------
+
+def test_pat_repos_are_polled_without_a_github_app_and_count_as_checked(session, monkeypatch):
+    from core.db import init_engine
+    from core.models import Job, RepoCredential, ScanTrigger
+    from orchestrator import main as orchestrator_main
+
+    init_engine(DATABASE_URL)
+    ids = (881, 882, 883)
+    for repo_id, name, via, excluded in ((881, "pat", "manual_pat", False), (882, "pat-off", "manual_pat", True),
+                                         (883, "app", "github_app", False)):
+        session.add(Repository(github_repo_id=repo_id, full_name=f"acme/{name}", owner="acme", name=name,
+                               default_branch="main", visibility="private", discovered_via=via, scan_excluded=excluded))
+    session.flush()
+    session.add_all([RepoCredential(github_repo_id=i, encrypted_token="x", added_by_user_id=1) for i in (881, 882)])
+    session.commit()
+    monkeypatch.setattr(orchestrator_main, "_last_pat_poll", None)
+    monkeypatch.setattr(orchestrator_main, "_poll_interval_seconds", lambda: 60.0)
+    try:
+        assert orchestrator_main._poll_pat_repos(now_monotonic=1000.0) == 1, "yalniz token'li ve haric olmayan repo"
+        assert orchestrator_main._poll_pat_repos(now_monotonic=1060.0) == 0, "15 dakika dolmadan tekrar yok"
+        assert orchestrator_main._poll_pat_repos(now_monotonic=1901.0) == 1
+        session.expire_all()
+        assert set(session.execute(select(ScanTrigger.repo_id, ScanTrigger.source)
+                                   .where(ScanTrigger.repo_id.in_(ids))).all()) == {(881, "poll")}
+        # HEAD degismediyse ScanRun yok ama repo kontrol edildi: ozet "kontrol edildi" sayar.
+        session.add(Job(job_type="repo_check", repo_id=881, idempotency_key="t-pat-881", status="done"))
+        session.commit()
+        now = dt.datetime.now(dt.timezone.utc)
+        scanned = digest_counts(session, now - dt.timedelta(hours=24), images=False, servers=False, now=now)["scanned"]
+        assert scanned["repos"]["total"] == 2 and scanned["repos"]["scanned"] >= 1
+    finally:
+        session.rollback()
+        session.execute(text("DELETE FROM scan_triggers WHERE repo_id = ANY(:i)"), {"i": list(ids)})
+        session.execute(text("DELETE FROM jobs WHERE idempotency_key = 't-pat-881'"))
+        session.execute(text("DELETE FROM repo_credentials WHERE github_repo_id = ANY(:i)"), {"i": list(ids)})
+        session.commit()

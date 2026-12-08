@@ -39,6 +39,7 @@ from core.lockfile_parser import ParsedComponent
 from core.enrichment import enrich_findings
 from core.config import load_settings
 from core.infra_notifications import sca_email_text
+from core.settings_store import effective_panel_url
 from core.models import DEFAULT_REF, AdvisoryMirrorSync, ComponentSnapshot, Finding, Repository, ScanRun
 from core.notifications import (
     CHANNEL_EMAIL,
@@ -149,7 +150,8 @@ def _notify_critical_sca_findings(
             if finding.repo_id not in repo_names:
                 repo = session.get(Repository, finding.repo_id)
                 repo_names[finding.repo_id] = repo.full_name if repo else str(finding.repo_id)
-            subject, body = sca_email_text(finding, repo_names[finding.repo_id], config.panel_base_url or None,
+            subject, body = sca_email_text(finding, repo_names[finding.repo_id],
+                                           effective_panel_url(session, config.panel_base_url),
                                            tz_name=config.display_timezone)
             record_and_maybe_send(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}",

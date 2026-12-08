@@ -325,11 +325,19 @@ def test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open(ses
     assert pick(counts["servers"]) == {"closed": 2, "open": 0}
     assert pick(counts["images"]) == {"closed": 0, "open": 1}
     assert digest_counts(session, since, images=False, servers=False)["images"] is None
-    body = build_digest(counts, panel_url="https://panel.example")["body"]
-    lines = body.splitlines()
+    digest = build_digest(counts, panel_url="https://panel.example")
+    teams = digest["teams"]
+    lines = teams.splitlines()
     at = lines.index("Repolar")
-    assert lines[at + 1] == "  Hâlâ açık: 2" and "  Kapanan: 1" in lines[at + 2:at + 4] and "CVSS 7 ve üzeri" in body
-    assert "pkg-" not in body and "openssl" not in body and "web-01" not in body and "CVE-" not in body and "GHSA" not in body
+    assert lines[at + 1] == "  Hâlâ açık: 2" and "  Kapanan: 1" in lines[at + 2:at + 4] and "CVSS 7 ve üzeri" in teams
+    assert "pkg-" not in teams and "openssl" not in teams and "web-01" not in teams and "CVE-" not in teams and "GHSA" not in teams
+    # E-posta (kurum ici): kritik listesi ve kaynak basina satir isimli; sayilar Teams metniyle ayni.
+    body = digest["body"].splitlines()
+    assert any(line.startswith("GHSA-1 · acme/web · CVSS 9.8") for line in body)
+    assert not any("GHSA-2" in line for line in body), "CVSS 7.0, yeni: kritik / gecikmis degil -> kritik listesinde yok"
+    assert any(line.startswith("acme/web: açık 2, yeni ") and ", kapanan 1" in line for line in body)
+    assert "Açık: 3 · " in digest["body"] and "SUNUCULAR" in digest["body"] and "DOCKER İMAJLARI" in digest["body"]
+    assert digest["body"].index("REPOLAR") < digest["body"].index("SUNUCULAR") < digest["body"].index("DOCKER İMAJLARI")
 
 
 def test_digest_reports_what_could_not_be_scanned(session):
@@ -345,13 +353,47 @@ def test_digest_reports_what_could_not_be_scanned(session):
     assert "Taranamadı" not in build_digest(digest_counts(session, NOW + dt.timedelta(hours=1), images=False, servers=False))["body"]
 
 
+def test_digest_warns_only_about_scans_still_failing_and_names_them_right(session):
+    """Lab bulgusu (2026-12-09): yeniden baslatmada yarida kalan sunucu eslestirmesi (repo_id bos ScanRun) "1 repo
+    taramasi basarisiz" diye yaziliyordu ve 3 dakika sonra basariyla tekrarlandigi halde uyari olarak kaliyordu."""
+    from core.models import ScanRun
+
+    host = _host(session)
+    session.add(Repository(github_repo_id=5, owner="acme", name="web", full_name="acme/web", default_branch="main",
+                           visibility="private"))
+    session.flush()
+    runs = [ScanRun(repo_id=None, run_type="host_scan", status="failed", started_at=NOW - dt.timedelta(hours=2)),
+            ScanRun(repo_id=5, run_type="extraction", status="failed", started_at=NOW - dt.timedelta(hours=3)),
+            ScanRun(repo_id=5, run_type="extraction", status="success", started_at=NOW - dt.timedelta(hours=1))]
+    session.add_all(runs)
+    session.add_all([HostScan(host_id=host.id, status="failed", started_at=NOW - dt.timedelta(hours=2)),
+                     HostScan(host_id=host.id, status="success", started_at=NOW - dt.timedelta(hours=1))])
+    session.commit()
+    try:
+        since = NOW - dt.timedelta(hours=24)
+        counts = digest_counts(session, since, images=False, servers=True)
+        assert counts["not_scanned"] == {"repo_scans": 0, "host_collections": 0, "host_matches": 0}
+        assert "Taranamadı" not in build_digest(counts)["body"]
+        session.add(HostScan(host_id=host.id, status="failed", started_at=NOW - dt.timedelta(minutes=5)))
+        session.add(ScanRun(repo_id=5, run_type="extraction", status="partial", started_at=NOW - dt.timedelta(minutes=5)))
+        session.commit()
+        body = build_digest(digest_counts(session, since, images=False, servers=True))["body"]
+        assert "Taranamadı (temiz sayılmaz): 1 repo taraması başarısız, 1 sunucu açık eşleştirmesi başarısız" in body
+    finally:
+        session.rollback()
+        session.execute(text("DELETE FROM scan_runs WHERE repo_id = 5 OR (repo_id IS NULL AND run_type = 'host_scan' "
+                             "AND started_at = :t)"), {"t": NOW - dt.timedelta(hours=2)})
+        session.commit()
+
+
 def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session, monkeypatch):
     from core import notifications
     from orchestrator import main as orchestrator_main
 
     mails, teams_msgs = [], []
     monkeypatch.setattr(notifications, "send_email",
-                        lambda smtp, to, subject, body, attachments=None: mails.append((to, subject, body, attachments)))
+                        lambda smtp, to, subject, body, attachments=None, html=None:
+                        mails.append((to, subject, body, attachments, html)))
     monkeypatch.setattr(notifications, "send_teams_message", lambda url, title, body: teams_msgs.append((title, body)))
     for name, value in (("image_scan_enabled", True), ("host_scan_enabled", True), ("panel_base_url", "https://panel.corp.example")):
         monkeypatch.setattr(orchestrator_main.settings, name, value)
@@ -362,12 +404,23 @@ def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session
     send()
     send()
     assert len(mails) == 1 and len(teams_msgs) == 1
-    # Teams: yalniz sayilar. E-posta (varsayilan bicim): ayni metin + tek .md ayrinti listesi eki.
+    # Teams: yalniz sayilar. E-posta (varsayilan bicim): isimli metin + tek Excel ayrinti listesi eki.
     assert "Repolar\n  Hâlâ açık: 1\n" in teams_msgs[0][1] and "GHSA-1" not in teams_msgs[0][1]
+    assert "acme/web" not in teams_msgs[0][1]
     assert teams_msgs[0][1].rstrip().endswith("Panel: https://panel.corp.example/")
     (name, listing), = mails[0][3]
-    assert mails[0][2] == teams_msgs[0][1] + f"\n\nAyrıntılı liste ekte: {name}"
-    assert name.startswith("guvenlik-ozeti-") and name.endswith(".md") and "| GHSA-1 |" in listing
+    assert "GHSA-1 · acme/web · CVSS 9.8" in mails[0][2]
+    assert f"Tüm açıklar ekteki Excel dosyasında: {name}" in mails[0][2]
+    assert "Panel: https://panel.corp.example/" in mails[0][2]
+    page = mails[0][4]  # HTML surumu: ayni icerik, ayni ek adi
+    assert page.startswith("<!DOCTYPE html>") and "GHSA-1" in page and name in page
+    assert 'href="https://panel.corp.example/"' in page
+    assert name.startswith("guvenlik-ozeti-") and name.endswith(".xlsx") and isinstance(listing, bytes)
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+    sheet = load_workbook(BytesIO(listing))["Açık bulgular (1)"]
+    assert sheet.cell(2, 5).value == "GHSA-1" and sheet.cell(2, 4).value == "acme/web"
     send(force=True)
     send(force=True)
     assert len(mails) == 3 and len(teams_msgs) == 3  # elle gonderim her seferinde ayri mesaj
