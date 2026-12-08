@@ -6,7 +6,6 @@ makinesinde atlanir."""
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -143,16 +142,3 @@ def test_collector_ignores_arguments_and_original_command():
     assert injected.stdout.startswith("SCANNER-COLLECT 2") and injected.stdout.rstrip().endswith("[end]")
     assert plain.stdout.split("[packages-")[1].splitlines()[:20] == injected.stdout.split("[packages-")[1].splitlines()[:20]
     assert "uid=" not in injected.stdout
-
-
-# --- kabul matrisi: referans verilen her test gercekten var -------------------------------------------
-
-
-def test_acceptance_matrix_references_existing_tests():
-    matrix = ROOT / "docs" / "ACCEPTANCE.md"
-    referenced = set(re.findall(r"`(test_[A-Za-z0-9_]+)`", matrix.read_text(encoding="utf-8")))
-    defined = set()
-    for path in (ROOT / "tests").rglob("test_*.py"):
-        defined |= set(re.findall(r"^def (test_[A-Za-z0-9_]+)", path.read_text(encoding="utf-8"), re.MULTILINE))
-    assert len(referenced) >= 40
-    assert sorted(referenced - defined) == []

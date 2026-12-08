@@ -29,4 +29,7 @@ docker compose -f deploy/docker-compose.yml run --rm --build test-runner pytest 
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Kurulum, işletim, güncelleme |
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Tehditler ve savunmalar |
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | Bilinen sınırlar |
-| [docs/REVIEW_2026-12.md](docs/REVIEW_2026-12.md) | Şartname denetimi ve açık işler |
+| [docs/VERIFIED_FACTS.md](docs/VERIFIED_FACTS.md) | Dış araçlar hakkında doğrulanmış teknik bilgiler |
+| [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md) | Tasarım kararları ve gerekçeleri |
+
+Geliştirme dönemi raporları (faz raporları A0–A5, spike'lar, performans / doğruluk ölçümleri, lab raporu) 2026-12-09'da depodan kaldırıldı. Kodda ya da belgelerde adı geçenler git geçmişinde: `git show 6ebdab0:docs/<AD>.md`.

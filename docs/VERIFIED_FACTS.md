@@ -1,5 +1,7 @@
 # VERIFIED_FACTS.md
 
+> Kanıt sütunlarında adı geçen spike / ölçüm raporları (MATCHING_SPIKE, IMAGE_SPIKE, ACCURACY, PERF, A0–A5 raporları) 2026-12-09'da depodan kaldırıldı; git geçmişinde duruyor: `git show 6ebdab0:docs/<AD>.md`.
+
 Bu belge master_prompt.md kural 2'nin gereğidir: belgedeki araç bayrakları,
 API uç noktaları ve şemalar hafızadan yazılmış ve doğrulanmamıştı. Aşağıdaki
 her madde **resmi kaynaktan** (WebSearch/WebFetch ile) doğrulanmıştır;
@@ -241,8 +243,8 @@ Ortam: izole compose projesi; hedefler konteyner (Debian 12 + Docker deposundan 
 | A5-2 | Host betikleri argüman ve ortam değişkeni enjeksiyonunu yok sayıyor; sarmalayıcı yalnız `--version`/`ps`/`container`/`image` çağırıyor | AMPİRİK (root test konteyneri, sahte docker) | `tests/unit/test_a5_acceptance.py` |
 | A5-3 | Debian Security Tracker JSON: sürümler `bookworm`, `trixie`, `forky`, `sid` (`bullseye` yok); durumlar `resolved` / `open` / `undetermined` | AMPİRİK (indirilen dosya) | https://security-tracker.debian.org/tracker/data/json |
 | A5-4 | Canonical OVAL `oscap` 1.3.9 ile `OSCAP_PROBE_ROOT` altında dpkg paketlerini hedef dosya sisteminden değerlendiriyor; `uname` denetimi çevrimdışı desteklenmiyor ve çekirdek tanımları `not applicable` iken `true` görünüyor | AMPİRİK | https://security-metadata.canonical.com/oval/ |
-| A5-5 | Kesinlik/yakalama tablosu (8 açık imaj) | AMPİRİK | [ACCURACY.md](ACCURACY.md) |
-| A5-6 | Ubuntu 20.04'te `esm-infra` düzeltmeli 56 kaydın tamamını yalnız Grype raporluyor; Trivy 0.76.2 yalnız standart depo kayıtlarını (27) | AMPİRİK | [ACCURACY.md](ACCURACY.md) |
+| A5-5 | Kesinlik/yakalama tablosu (8 açık imaj) | AMPİRİK | ACCURACY (git geçmişi) |
+| A5-6 | Ubuntu 20.04'te `esm-infra` düzeltmeli 56 kaydın tamamını yalnız Grype raporluyor; Trivy 0.76.2 yalnız standart depo kayıtlarını (27) | AMPİRİK | ACCURACY (git geçmişi) |
 | A5-7 | `docker events` yalnız son 256 olayı döndürür | DOKÜMAN (web araması) | https://docs.docker.com/reference/cli/docker/system/events/ |
 | A5-8 | `docker ps` / `docker inspect` olay üretmiyor; `docker exec` `exec_create`/`exec_start` üretiyor | AMPİRİK (Docker Desktop) | |
 | A5-9 | `pilot-check.sh` Debian konteynerinde: temiz toplamada süreç/dosya satırı yok; kasıtlı bırakılan süreç ve dosyalar yakalanıyor | AMPİRİK | |

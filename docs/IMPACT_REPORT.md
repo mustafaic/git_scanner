@@ -3,7 +3,7 @@
 ## Durum: yalnız VirtualBox lab ölçümü; gerçek sunucu pilotu YAPILMADI
 
 Aşağıdaki satırlar kullanıcının bilgisayarındaki boş sayılabilecek 1 CPU'lu VM'lerdendir
-([LAB_REPORT.md](LAB_REPORT.md)). **Gerçek sunucu etkisini temsil etmez.** Her VM'de tek toplama ölçüldü;
+(lab raporu; git geçmişinde `docs/LAB_REPORT.md`). **Gerçek sunucu etkisini temsil etmez.** Her VM'de tek toplama ölçüldü;
 toplama örnekleme aralığından kısa olduğu için "sırasında" sütunu tek örnektir.
 
 | Sunucu | Ortam | Paket | Toplama süresi | load1 önce / sırasında / sonra | iowait % önce / sırasında / sonra | İz |

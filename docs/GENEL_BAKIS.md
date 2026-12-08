@@ -535,5 +535,4 @@ metrikleri. Ayrıca veri bayatladığında sistem yanlış sonuç üretmek yerin
 | `docs/LIMITATIONS.md` | Bilinen kör noktaların ve doğrulanmamış varsayımların tam listesi |
 | `docs/EGRESS_REPORT.md` | Gerçek sistemde ölçülmüş giden ağ trafiği denetimi |
 | `docs/ASSUMPTIONS.md` | Tasarım kararları ve gerekçeleri |
-| `docs/PERF.md` | Ölçülmüş performans/zamanlama verileri |
 | `docs/VERIFIED_FACTS.md` | Dış araçlar/API'ler hakkında doğrulanmış teknik gerçekler |

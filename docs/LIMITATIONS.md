@@ -9,7 +9,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 
 1. **Webhook alıcısı (Aşama 2b) hiç açılmadı.** Sistem SADECE hızlı yoklama
    (60 sn varsayılan) + elle tetikleme + günlük uzlaştırma ile çalışır.
-   Commit→bulgu gecikmesi yoklama aralığına bağlıdır (bkz. PERF.md bölüm 3:
+   Commit→bulgu gecikmesi yoklama aralığına bağlıdır (ölçüm:
    tipik 30-90 sn, en kötü durum ~150 sn). Kullanıcı kararı: VERIFIED_FACTS.md
    sonundaki "KULLANICI KARARLARI" notu.
 2. **TOTP (2FA) tamamen kaldırıldı** (2026-11-09, ASSUMPTIONS.md #14).
@@ -96,7 +96,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     seçimi yok.
 19. **Şifreli yedek Fernet ile TEK parça halinde şifrelenir** (chunked/
     streaming değil) — bkz. `core/backup_crypto.py` docstring'i. Bu
-    projenin ölçeğinde (bkz. PERF.md) sorun değil; çok büyük bir
+    projenin ölçeğinde sorun değil; çok büyük bir
     veritabanında bellek kullanımı artar.
 20. **Yedekleme otomatik zamanlanmış değil** — `tools/backup.py` host
     cron/Task Scheduler ile manuel tetiklenmesi gerekir (bkz. RUNBOOK.md);
@@ -165,8 +165,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     tetiklenir (v2 davranışı korundu).
 31. **R1 ikinci eşleştirme motoru (Trivy) etkin DEĞİL.** Trivy yalnız envanter için
     kullanılıyor; iki motorun birleştirilmesi (`scan_sources.engine`, confidence,
-    çelişki gösterimi) gerçek repo ölçümü ve onay beklediği için yazılmadı
-    (`tools/engine_union.py` ölçüm aracı hazır).
+    çelişki gösterimi) gerçek repo ölçümü ve onay beklediği için yazılmadı.
 32. **NuGet/Packagist ad normalizasyonu (küçük harf) gerçek OSV çıktısıyla DOĞRULANMADI**
     (yalnız PyPI için B2 deneyle yeniden üretildi); `unmatched_vulnerable_packages` güvenlik
     ağı herhangi bir uyuşmazlığı Coverage'da gösterir.
@@ -291,7 +290,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 
 86. **Pilot yapılmadı:** gerçek sunucuda etki, iz ve doğruluk ölçülmedi ([IMPACT_REPORT.md](IMPACT_REPORT.md)).
 87. **Doğruluk ölçümü** açık Debian/Ubuntu konteyner imajları ve dağıtım verisiyle sınırlıdır: çekirdek,
-    RHEL ailesi, Alpine, dil paketleri, 3. parti depolar ölçülmedi ([ACCURACY.md](ACCURACY.md)).
+    RHEL ailesi, Alpine, dil paketleri, 3. parti depolar ölçülmedi.
 88. **Ubuntu 20.04:** yalnız genişletilmiş destekte (ESM) düzeltilen kayıtlar panelde "düzeltilmeyecek" ya da
     yamasız görünür; düzeltme Ubuntu Pro ile alınabilir. Bu kayıtları yalnız ikinci motor (Grype) bulur
     (ölçümde 83'ün 56'sı).
@@ -309,7 +308,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 93. **containerd imaj deposu** (Docker 29+ varsayılanı): yerel build imajın da `RepoDigests` kaydı vardır ve
     registry imajından ayırt edilemez. İzinli listede `docker.io` varsa öneksiz yerel imaj adı Docker Hub'a
     sorulur (lab'da gözlendi). **Şirket kurulumunda `docker.io` ya da başka bir genel registry eklemeyin.**
-    Yerel build yalnız klasik depoda (boş `RepoDigests`) kesin ayrılır ([IMAGE_SPIKE.md](IMAGE_SPIKE.md) §3).
+    Yerel build yalnız klasik depoda (boş `RepoDigests`) kesin ayrılır.
     İzinli listede yalnız iç registry varsa dışarı ad gitmez. **Karar (2026-12-01):** yalnız iç registry
     kullanılacak; kod değişikliği yapılmadı. Genel registry eklenecekse önce koruma yazılmalı.
 94. **Ubuntu 25.10+ `coreutils-from` geçiş paketleri:** Grype, `coreutils` ikili adını GNU coreutils
