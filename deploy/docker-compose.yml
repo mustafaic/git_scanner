@@ -97,6 +97,9 @@ services:
       # ortaminda kapatilir (bkz. app/main.py, core/config.py).
       SESSION_COOKIE_SECURE: "false"
     volumes:
+      # Depo kokunun TAMAMI: testler orchestrator imajinda olmayan dosyalari da okur (pytest.ini, executor/,
+      # deploy/). Uretim imajina executor kodu konmaz; yalniz test kabi depoyu baglar.
+      - ..:/srv
       - staging-test:/staging
       - git_mirrors_test:/mirrors
     depends_on:
