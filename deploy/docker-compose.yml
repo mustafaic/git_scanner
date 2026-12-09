@@ -176,6 +176,8 @@ services:
       # kullanir (bkz. deploy/secrets/README.md "repo_token_encryption_key").
       REPO_TOKEN_ENCRYPTION_KEY_PATH: ${REPO_TOKEN_ENCRYPTION_KEY_PATH:-/run/secrets/repo_token_encryption_key}
       PANEL_BASE_URL: ${PANEL_BASE_URL:-}
+      # Bildirimlerdeki saatler panelle AYNI dilimde (app servisiyle ayni deger).
+      DISPLAY_TIMEZONE: ${DISPLAY_TIMEZONE:-Europe/Istanbul}
       # Kurum ici e-posta (VARSAYILAN KAPALI: host/gonderen/izinli alan adi bos). Bkz. docs/RUNBOOK.md 17.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

@@ -164,6 +164,13 @@ def test_compose_wires_smtp_to_orchestrator_without_a_plaintext_password():
     assert "SMTP_PASSWORD:" not in compose
     app = compose.split("\n  app:\n", 1)[1].split("\n  watchdog:\n", 1)[0]
     assert "SMTP_ALLOWED_RECIPIENT_DOMAINS:" in app and "SMTP_PASSWORD_FILE:" not in app
+    # Bildirim saatleri panelle ayni dilimde: iki servis de ayni degiskeni alir; .env.example kurulumu yapana gosterir.
+    for part in (orchestrator, app):
+        assert "DISPLAY_TIMEZONE: ${DISPLAY_TIMEZONE:-Europe/Istanbul}" in part
+        assert "PANEL_BASE_URL: ${PANEL_BASE_URL:-}" in part
+    example = (Path(__file__).resolve().parents[2] / "deploy" / ".env.example").read_text(encoding="utf-8")
+    for name in ("PANEL_BASE_URL=", "DISPLAY_TIMEZONE=", "SESSION_COOKIE_SECURE=", "SMTP_HOST="):
+        assert name in example, name
 
 
 def test_send_teams_message_posts_messagecard_payload():
