@@ -4,7 +4,7 @@
 <div class="page-header">
   <h2>{{ _("Bulgular") }}</h2>
   <div class="page-actions">
-    {{ export_menu("/findings/export.csv?status=" ~ status_filter, "/findings/export.json?status=" ~ status_filter) }}
+    {{ export_menu("/findings/export.csv?status=" ~ status_filter, "/findings/export.json?status=" ~ status_filter, brief_href="/remediation-brief.md?source=repo") }}
   </div>
 </div>
 {{ findings_nav("/findings") }}

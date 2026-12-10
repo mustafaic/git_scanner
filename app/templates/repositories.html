@@ -127,14 +127,16 @@
             <button class="btn" type="submit">{{ _("Taramaya dahil et") }}</button>
           </form>
           {% endif %}
+          {% endif %}
           {# Ikincil/yikici aksiyonlar tek bir kompakt menude: menu SADECE
              secenek adlarini gosterir, secilen islem ekranin ortasinda bir
-             onay penceresi acar (bkz. _macros.html confirm_action). #}
-          {% if not r.scan_excluded or r.github_repo_id in manual_repo_ids %}
+             onay penceresi acar (bkz. _macros.html confirm_action). Yapay zeka
+             brifi herkese acik; diger secenekler yalniz yonetici. #}
           <details class="popover row-menu">
             <summary class="btn-icon" title="{{ _('Diğer işlemler') }}" aria-label="{{ _('Diğer işlemler') }}">&ctdot;</summary>
             <div class="popover-panel" role="menu">
-              {% if not r.scan_excluded %}
+              <a class="menu-option" href="/remediation-brief.md?source=repo&repo={{ r.github_repo_id }}" title="{{ _('Açıkların nasıl kapatılacağını planlaması için bir yapay zeka aracına verilecek Markdown dosyası') }}">{{ _("Yapay zeka brifi (.md)") }}</a>
+              {% if user.role == "admin" and not r.scan_excluded %}
               {% call confirm_action(
                    id="exclude-repo-" ~ r.github_repo_id,
                    action="/repositories/" ~ r.github_repo_id ~ "/exclude",
@@ -149,7 +151,7 @@
                        placeholder="{{ _('örn. arşivlendi, artık geliştirilmiyor') }}" required>
               {% endcall %}
               {% endif %}
-              {% if r.github_repo_id in manual_repo_ids %}
+              {% if user.role == "admin" and r.github_repo_id in manual_repo_ids %}
               {{ confirm_action(
                    id="remove-cred-" ~ r.github_repo_id,
                    action="/repositories/" ~ r.github_repo_id ~ "/remove-credential",
@@ -162,8 +164,6 @@
               {% endif %}
             </div>
           </details>
-          {% endif %}
-          {% endif %}
         </div>
       </td>
     </tr>

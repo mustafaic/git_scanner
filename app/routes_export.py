@@ -8,18 +8,24 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from typing import Any, Iterable
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from app import remediation_brief
+from app.auth_service import record_audit
+from app.health_queries import build_health
 from app.deps import get_db, get_repo_names, require_admin, require_user
 from core.access import AccessScope, FULL_ACCESS, scope_for_user
-from core.models import AuditLog, Finding, SecretFinding, User
+from core.config import load_settings
+from core.models import AuditLog, Finding, Host, SecretFinding, User
 
 router = APIRouter()
+_settings = load_settings()
 
 _FINDING_FIELDS = [
     "id", "repo", "lockfile_path", "ecosystem", "purl", "package_name", "version",
@@ -152,3 +158,51 @@ def export_audit_log_csv(db: DbSession = Depends(get_db), user: User = Depends(r
     entries = db.execute(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(5000)).scalars().all()
     rows = [_audit_row(a) for a in entries]
     return csv_response(_AUDIT_FIELDS, rows, "audit_log.csv")
+
+
+_ALL_LABEL = {"repo": "tüm repolar", "image": "tüm imajlar", "host": "tüm sunucular"}
+_OWN_LABEL = {"repo": "sorumlu olduğunuz repolar", "image": "sorumlu olduğunuz imajlar",
+              "host": "sorumlu olduğunuz sunucular"}
+
+
+@router.get("/remediation-brief.md")
+def export_remediation_brief(
+    source: str = "repo", repo: int | None = None, host: int | None = None, image: str = "", mask: str = "",
+    db: DbSession = Depends(get_db), user: User = Depends(require_user),
+):
+    """Yapay zeka icin giderme brifi (app/remediation_brief.py). Kapsam disi hedef -> 404 (varlik sizdirilmaz)."""
+    if source not in remediation_brief.SOURCES:
+        raise HTTPException(status_code=404, detail="bilinmeyen kaynak")
+    scope = scope_for_user(db, user)
+    masked = mask == "1"
+    target: dict[str, Any] = {}
+    label = _ALL_LABEL[source] if scope.unrestricted else _OWN_LABEL[source]
+    suffix = ""
+    if source == "repo" and repo is not None:
+        if not scope.can_repo(repo):
+            raise HTTPException(status_code=404, detail="repo bulunamadi")
+        target["repo_id"] = repo
+        label = "repo " + ("(gizli ad)" if masked else get_repo_names(db, [repo]).get(repo, str(repo)))
+        suffix = f"-{repo}"
+    elif source == "host" and host is not None:
+        row = db.get(Host, host)
+        if row is None or not scope.can_host(host):
+            raise HTTPException(status_code=404, detail="sunucu bulunamadi")
+        target["host_id"] = host
+        label = "sunucu " + ("(gizli ad)" if masked else row.hostname)
+        suffix = f"-{host}"
+    elif source == "image" and image:
+        if not scope.can_image(image):
+            raise HTTPException(status_code=404, detail="imaj bulunamadi")
+        target["digest"] = image
+        label = "imaj " + ("(gizli ad)" if masked else image[:19])
+        suffix = "-" + re.sub(r"[^0-9A-Za-z]", "", image.split(":")[-1])[:12]
+    # Sistem sagligi sorunlari (bayat advisory verisi, canary, erisilemeyen sunucu...) brife uyari olarak girer.
+    problems = build_health(db, _settings, scope=scope)["problems"]
+    content, brief = remediation_brief.build(db, source, scope, scope_label=label, mask=masked,
+                                             generated_by=user.username, system_problems=problems, **target)
+    record_audit(db, user, "remediation_brief_exported", source, suffix.lstrip("-") or None,
+                 {"masked": masked, "findings": brief.finding_count, "actions": len(brief.actions)})
+    name = remediation_brief.filename(source, suffix=suffix)
+    return Response(content, media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})

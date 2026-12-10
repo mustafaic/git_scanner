@@ -410,6 +410,25 @@ yanlış bulgu ekleyebilir veya (yalnız Grype'ın bildirdiği bulguları) kald�
 Kalan risk: API token'ları kapsam (scope) ayrımı yapmaz; repo bulgularını okuyabilen token artık imaj ve
 sunucu bulgularını da (sunucu adları dahil) okur.
 
+## Yapay zeka giderme brifi (2026-12-10)
+
+Bulgu verisi kullanıcı tarafından dış bir yapay zeka aracına verilmek üzere Markdown olarak indirilir.
+
+| Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |
+|---|---|---|---|
+| Veri sızıntısı | Kurum varlık adlarının, secret'ların dış araca gitmesi | Panel hiçbir şey göndermez (kullanıcı kararı); secret değeri ve hash'i dosyada yok; `mask=1` repo/sunucu/imaj adlarını takma adla değiştirir; IP, SSH ve kimlik bilgisi hiç yazılmaz | `test_admin_repo_brief_*`, `test_mask_hides_asset_names` |
+| Yetki | Başkasının kaynaklarının brifi | `AccessScope`; kapsam dışı hedef 404; denetim kaydı | `test_viewer_brief_covers_only_owned_resources` |
+| Prompt injection | Paket adı, dosya yolu, imaj adı gibi tarayıcı metinleriyle yapay zekaya talimat sokma | Tek satıra indirme, `` ` | < > `` ve kontrol karakterleri temizlenir, uzunluk sınırı; prompt veri bölümünün yalnız veri olduğunu söyler | `test_untrusted_scanner_text_is_neutralised`, `test_clean_strips_markdown_html_and_newlines` |
+| Yanlış öneri | Yapay zekanın var olmayan sürüm uydurması; yanlış hedef sürüm | Hedef sürüm tarayıcı verisinden, ekosistemin kendi kuralıyla (univers: Debian/RPM/Alpine/semver/PyPI...) seçilir; karşılaştırılamıyorsa tahmin edilmez, satır "DOĞRULANAMADI" olur; hedef mevcut sürümden büyük değilse yazılmaz; sürüm/kısıt metni birebir (kod parçası) | `test_needed_version_*`, `test_versions_are_kept_verbatim` |
+| Kesin olmayan veri | Belirsiz eşleşmenin kesin gibi sunulması | Panelde de işaretli durumlar satıra ⚠ ile taşınır: manifest eşleşmesi (NEEDS_REVIEW), motor ayrışması, geçiş paketi/üst sınırsız advisory | `test_uncertain_data_is_flagged_not_hidden` |
+| Bayat / eksik veri | Eski veriyle güncel gibi plan yapılması | Sistem sağlığı sorunları (bayat advisory, canary, erişilemeyen sunucu), envanteri başarısız sunucular, eşleştirmesi başarısız imajlar ve satır sınırı aşımı brifin başında uyarı olarak | `test_reliability_section_*`, `test_truncated_brief_says_so` |
+| Tutarsızlık | Brifin paneldeki açık bulgulardan farklı olması | Her açık bulgu tam bir işleme girer (fazla/eksik yok), sayı panelin dışa aktarmasıyla aynı, aynı veri aynı dosyayı üretir | `test_brief_is_consistent_with_panel_data_and_deterministic` |
+
+Kalan risk: yapay zekanın ürettiği plan doğrulanmış değildir; brif bunu taslak olarak işaretler, uygulama
+değişiklik yönetimi onayına ve panelde yeniden taramaya bağlıdır. Tarama motorlarının kendisi yanlışsa
+(advisory hatası) brif de yanlıştır; motor ayrışması görünür kılınır ama tek motorlu hata yakalanamaz.
+Dış araca verilen veri, o aracın saklama politikasına tabidir.
+
 ## A5: denetim ve pilot araçları (2026-12-01)
 
 | Bileşen | Saldırı yüzeyi | Savunma | Doğrulama |

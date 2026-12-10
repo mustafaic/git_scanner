@@ -581,6 +581,11 @@ salt-okunur görünüm ekler). A2/A3 kurulduysa panel açılmıyordu; bu sürüm
 - **API:** `GET /api/image-findings`, `/api/host-findings`, `/api/all-findings?source_type=repo|image|host&status=`
   (`Authorization: Bearer <token>`).
 - **Durum:** bulgu detayında (yalnız admin). RESOLVED elle verilemez.
+- **Yapay zeka giderme brifi:** `GET /remediation-brief.md?source=repo|image|host` (isteğe bağlı
+  `&repo=<github_repo_id>`, `&host=<id>`, `&image=<digest>`, `&mask=1`). Panelde "Dışa aktar" menüsünde ve
+  sunucu/imaj detayında. Yalnız açık bulgular; kullanıcının kapsamı uygulanır; her indirme
+  `remediation_brief_exported` olarak denetim kaydına yazılır. Dosya dış bir yapay zeka aracına verilecekse
+  kurum politikasına göre "Adları gizleyerek indir" seçeneğini önerin.
 
 ## 16. Pilot ve denetim (A5)
 

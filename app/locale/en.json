@@ -1329,5 +1329,12 @@
  "— hiçbir bulgu kapatılmadı": "— no findings were closed",
  "— sonuçlar bu imajlar için eksik olabilir": "— results for these images may be incomplete",
  "— üst sürüm": "— upstream",
- "— şema": "— schema"
+ "— şema": "— schema",
+ "Yapay zeka için giderme brifi": "AI remediation brief",
+ "Açıkların nasıl kapatılacağını planlaması için bir yapay zeka aracına verilecek Markdown dosyası": "Markdown file to give an AI tool so it can plan how to fix the vulnerabilities",
+ "Markdown indir (.md)": "Download Markdown (.md)",
+ "Adları gizleyerek indir (.md)": "Download with names hidden (.md)",
+ "Repo, sunucu ve imaj adları takma adla değiştirilir": "Repository, server and image names are replaced with aliases",
+ "Yapay zeka brifi": "AI brief",
+ "Yapay zeka brifi (.md)": "AI brief (.md)"
 }

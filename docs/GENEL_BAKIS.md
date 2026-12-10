@@ -447,6 +447,24 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
   (kodda sabit değer yok). Gecikenler ayrıca listelenir. SLA hiçbir bulguyu
   otomatik kapatmaz, yalnızca önceliklendirme göstergesidir.
 
+- **Yapay zeka giderme brifi** — Bulgu listelerindeki "Dışa aktar" menüsü,
+  sunucu/imaj detayındaki "Yapay zeka brifi" butonu ve repo satırının `⋯`
+  menüsü tek bir Markdown dosyası indirir: başta yapay zekaya görev, kurallar
+  ve beklenen çıktı (sıralı iş listesi, uygulama süreci, geri alma, geçici
+  önlemler, doğrulama); altta açık bulgular **düzeltme işlemine göre
+  gruplanmış** hâlde ("lodash 4.17.15 → 4.17.21: 2 açık kapanır, KEV, SLA 9
+  gün gecikmiş"). Sunucularda komutlar kurulu ikili paket adlarıyla yazılır
+  (kaynak paket `glibc` → `libc6`); aynı paketin yükseltmeyle kapanmayan
+  açıkları ayrıca bağlanır; düzeltmesi olmayanlarda dağıtımın kararı
+  (etkileniyor / erteledi / düzeltmeyecek / yalnız ESM) yazılır; prompt
+  ortama göre (prod/nonprod, bakım penceresi, paket yöneticisi) üretilir ve
+  önce simülasyon, sonra hedefli yükseltme, sonra doğrulama ister. Dosyayı
+  kişi kendi seçtiği yapay zeka aracına verir; panel
+  hiçbir dış servise veri göndermez. Hedef sürüm tarayıcının bildirdiği
+  düzeltme sürümlerinden hesaplanır, secret değeri dosyada yoktur, kişi
+  yalnız sorumlu olduğu kaynakların brifini alır; isteğe bağlı olarak repo,
+  sunucu ve imaj adları takma adla gizlenir.
+
 ### Önem derecesi renk kodu (uygulamanın her yerinde aynı)
 
 | Seviye | Renk | CVSS |
