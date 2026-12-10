@@ -1,0 +1,406 @@
+"""Kaynak sahipligi (2026-12-10): goruntuleyici yalniz sahibi oldugu repo / sunucu / imajlari gorur ve yalniz
+onlar icin bildirim alir; yonetici her seyi gorur."""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.orm import sessionmaker
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL ayarli degil (gercek Postgres gerekir)")
+
+if DATABASE_URL:
+    os.environ.setdefault("SESSION_COOKIE_SECURE", "false")
+    from fastapi.testclient import TestClient
+
+    from app.csrf import CSRF_COOKIE_NAME
+    from app.main import app
+    from core import auth, infra_notifications
+    from core.access import (
+        Audience, KIND_HOST, KIND_IMAGE, KIND_REPO, OwnerRecipient, image_owner_name, owner_recipients, recipients_for,
+        scope_for_user, set_owned,
+    )
+    from core.digest import digest_counts
+    from core.infra_notifications import notify_infra
+    from core.models import (
+        ApiToken, AuditLog, Finding, Host, HostFinding, Image, ImageFinding, ImageInstance, RepoImageRef, Repository,
+        ResourceOwner, ScanRun, SecretFinding, User,
+    )
+    from core.notifications import SmtpSettings
+
+PASSWORD = "Str0ng!Passw0rd#2026"
+D_OWN = "sha256:" + "1" * 64     # imaj adiyla sahiplenilen
+D_HOST = "sha256:" + "2" * 64    # sahip olunan sunucuda calisan
+D_OTHER = "sha256:" + "3" * 64   # baskasinin
+NOW = dt.datetime.now(dt.timezone.utc)
+
+
+@pytest.fixture()
+def engine():
+    eng = create_engine(DATABASE_URL, future=True)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean(engine):
+    with engine.begin() as conn:
+        for t in ("notification_log", "resource_owners", "host_finding_events", "host_findings", "host_scans", "image_instances",
+                  "hosts", "image_finding_events", "image_findings", "images", "repo_image_refs", "secret_findings",
+                  "finding_events", "finding_sources", "findings", "scan_runs", "scan_triggers", "api_tokens", "audit_log",
+                  "sessions", "users", "repositories", "settings"):
+            conn.execute(text(f"DELETE FROM {t}"))
+    yield
+
+
+@pytest.fixture()
+def db(engine):
+    s = sessionmaker(bind=engine, future=True, expire_on_commit=False)()
+    yield s
+    s.close()
+
+
+def _user(db, name, role="viewer", email=None):
+    u = User(username=name, password_hash=auth.hash_password(PASSWORD), role=role, is_active=True, email=email)
+    db.add(u)
+    db.commit()
+    return u
+
+
+def _login(name):
+    c = TestClient(app)
+    c.get("/login")
+    r = c.post("/login", data={"username": name, "password": PASSWORD, "csrf_token": c.cookies.get(CSRF_COOKIE_NAME)},
+               follow_redirects=False)
+    assert r.status_code in (302, 303)
+    return c
+
+
+def _csrf(c):
+    c.get("/")
+    return c.cookies.get(CSRF_COOKIE_NAME)
+
+
+def _finding(repo_id, vuln, score=9.8):
+    return Finding(repo_id=repo_id, lockfile_path="package-lock.json", ecosystem="npm", purl=f"pkg:npm/p{repo_id}@1",
+                   package_name=f"pkg-{repo_id}", version="1.0.0", canonical_vulnerability_id=vuln, aliases=[],
+                   severity_cvss_score=score, fix_status="PATCH_AVAILABLE", fix_version="2.0.0",
+                   verification_status="VERIFIED", lifecycle_status="OPEN")
+
+
+def _host(name):
+    return Host(hostname=name, ip="10.0.0.9", ssh_port=22, ssh_user="scanner", credential_ref="prod-x", host_key="k",
+                host_key_fingerprint="SHA256:x", environment="prod")
+
+
+def _image_finding(digest, vuln):
+    return ImageFinding(image_digest=digest, pkg_key=f"k-{vuln}", pkg_class="os-pkgs", pkg_type="debian", package_name="openssl",
+                        version="1", canonical_vulnerability_id=vuln, aliases=[], severity_cvss_score=9.8,
+                        fix_status="PATCH_AVAILABLE", fix_version="2", lifecycle_status="OPEN")
+
+
+def _host_finding(host_id, vuln):
+    return HostFinding(host_id=host_id, source_package="bash", pkg_key=f"h-{vuln}", pkg_class="os-pkgs", pkg_type="debian",
+                       package_name="bash", version="1", canonical_vulnerability_id=vuln, aliases=[], severity_cvss_score=9.8,
+                       fix_status="PATCH_AVAILABLE", fix_version="2", lifecycle_status="OPEN")
+
+
+def _seed(db):
+    """Iki repo, iki sunucu, uc imaj (biri adla, biri sunucu uzerinden sahiplenilecek), her birinde bir bulgu."""
+    for rid, name in ((1, "acme/mine"), (2, "acme/theirs")):
+        db.add(Repository(github_repo_id=rid, full_name=name, owner="acme", name=name.split("/")[1], default_branch="main",
+                          visibility="private", archived=False, fork=False, is_active=True))
+    db.add_all([_finding(1, "CVE-2099-0101"), _finding(2, "CVE-2099-0202")])
+    db.add_all([
+        SecretFinding(repo_id=1, rule_id="aws-key", file_path="mine.env", custom_fingerprint="f1", secret_content_hash="h1"),
+        SecretFinding(repo_id=2, rule_id="aws-key", file_path="theirs.env", custom_fingerprint="f2", secret_content_hash="h2"),
+    ])
+    mine, theirs = _host("web-mine"), _host("web-theirs")
+    db.add_all([mine, theirs])
+    db.flush()
+    db.add_all([_host_finding(mine.id, "CVE-2099-0303"), _host_finding(theirs.id, "CVE-2099-0404")])
+    for d in (D_OWN, D_HOST, D_OTHER):
+        db.add(Image(digest=d, status="ready", last_matched_at=NOW, last_match_status="success"))
+    db.add_all([_image_finding(D_OWN, "CVE-2099-0505"), _image_finding(D_HOST, "CVE-2099-0606"),
+                _image_finding(D_OTHER, "CVE-2099-0707")])
+    # D_OWN: baskasinin reposunda referansli ama adi sahiplenilecek; D_OTHER: baskasinin sunucusunda calisiyor.
+    db.add(RepoImageRef(repo_id=2, path="Dockerfile", blob_sha="x", kind="dockerfile", line_no=1, raw_ref="reg.corp/team/api:1.2",
+                        image_name="reg.corp/team/api:1.2", status="resolved", digest=D_OWN, platform_digest=D_OWN))
+    db.add(ImageInstance(host_id=mine.id, container_name="cache", runtime="docker", image_ref="reg.corp/infra/redis:7",
+                         image_id=D_HOST, platform_digest=D_HOST, origin="registry_verified", repo_digests=[], running=True))
+    db.add(ImageInstance(host_id=theirs.id, container_name="other", runtime="docker", image_ref="reg.corp/x/other:1",
+                         image_id=D_OTHER, platform_digest=D_OTHER, origin="registry_verified", repo_digests=[], running=True))
+    db.add(ScanRun(run_type="host_scan", status="success", scanner_name="trivy", details={"host_id": theirs.id}, started_at=NOW))
+    db.add(ScanRun(run_type="host_scan", status="success", scanner_name="trivy", details={"host_id": mine.id}, started_at=NOW))
+    db.commit()
+    return mine.id, theirs.id
+
+
+def _assign(db, user, mine_host):
+    set_owned(db, user.id, KIND_REPO, ["1"])
+    set_owned(db, user.id, KIND_HOST, [str(mine_host)])
+    set_owned(db, user.id, KIND_IMAGE, ["reg.corp/team/api"])
+    db.commit()
+
+
+# --- kapsam cekirdegi ------------------------------------------------------------------------------------------
+
+
+def test_image_owner_name_strips_tag_and_digest():
+    assert image_owner_name("reg.corp/team/api:1.2") == "reg.corp/team/api"
+    assert image_owner_name(f"reg.corp:5000/team/api@{D_OWN}") == "reg.corp:5000/team/api"
+    assert image_owner_name("nginx") == "docker.io/library/nginx"
+    assert image_owner_name("bad ref") is None and image_owner_name(None) is None
+
+
+def test_scope_covers_owned_names_repos_and_images_running_on_owned_hosts(db):
+    mine, theirs = _seed(db)
+    viewer, admin = _user(db, "v"), _user(db, "a", "admin")
+    assert scope_for_user(db, viewer).empty
+    _assign(db, viewer, mine)
+    scope = scope_for_user(db, viewer)
+    assert scope.repo_ids == {1} and scope.host_ids == {mine}
+    assert scope.image_digests == {D_OWN, D_HOST}
+    assert scope_for_user(db, admin).unrestricted
+
+
+# --- panel -----------------------------------------------------------------------------------------------------
+
+
+def test_viewer_without_assignment_sees_nothing_and_is_told_why(db):
+    _seed(db)
+    _user(db, "v")
+    c = _login("v")
+    page = c.get("/").text
+    assert 'id="no-resources"' in page
+    for path in ("/findings?view=all", "/secrets", "/repositories", "/infra/servers", "/infra/images", "/infra/findings?view=all",
+                 "/infra/host-findings?view=all", "/scan-history"):
+        body = c.get(path).text
+        for name in ("CVE-2099-0", "acme/mine", "acme/theirs", "web-mine", "web-theirs", D_OWN[:19], D_OTHER[:19]):
+            assert name not in body, (path, name)
+
+
+def test_viewer_sees_only_owned_resources_everywhere(db):
+    mine, theirs = _seed(db)
+    viewer = _user(db, "v")
+    _assign(db, viewer, mine)
+    c = _login("v")
+    assert 'id="no-resources"' not in c.get("/").text
+
+    def shows(path, present, absent):
+        body = c.get(path).text
+        for p in present:
+            assert p in body, (path, p)
+        for a in absent:
+            assert a not in body, (path, a)
+
+    shows("/findings?view=all", ["CVE-2099-0101"], ["CVE-2099-0202"])
+    shows("/secrets", ["mine.env"], ["theirs.env"])
+    shows("/repositories", ["acme/mine"], ["acme/theirs"])
+    shows("/infra/servers", ["web-mine"], ["web-theirs"])
+    shows("/infra/host-findings?view=all", ["CVE-2099-0303"], ["CVE-2099-0404"])
+    shows("/infra/images", [D_OWN[:19], D_HOST[:19]], [D_OTHER[:19]])
+    shows("/infra/findings?view=all", ["CVE-2099-0505", "CVE-2099-0606"], ["CVE-2099-0707"])
+    shows("/blast-radius?q=CVE-2099", ["CVE-2099-0101", "CVE-2099-0303", "CVE-2099-0505"],
+          ["CVE-2099-0202", "CVE-2099-0404", "CVE-2099-0707"])
+    # D_OWN baskasinin reposunda referansli: imaj gorunur ama o repo adi gosterilmez.
+    shows(f"/infra/images/{D_OWN}", ["CVE-2099-0505"], ["acme/theirs"])
+    shows("/analytics/repos", [], ["acme/theirs"])
+    shows("/analytics/servers", ["web-mine"], ["web-theirs"])
+
+    ids = {r[0]: r[1] for r in db.execute(select(Finding.canonical_vulnerability_id, Finding.id))}
+    host_ids = {r[0]: r[1] for r in db.execute(select(HostFinding.canonical_vulnerability_id, HostFinding.id))}
+    img_ids = {r[0]: r[1] for r in db.execute(select(ImageFinding.canonical_vulnerability_id, ImageFinding.id))}
+    secret_other = db.execute(select(SecretFinding.id).where(SecretFinding.repo_id == 2)).scalar_one()
+    assert c.get(f"/findings/{ids['CVE-2099-0101']}").status_code == 200
+    for path in (f"/findings/{ids['CVE-2099-0202']}", f"/secrets/{secret_other}", f"/infra/servers/{theirs}",
+                 f"/infra/host-findings/{host_ids['CVE-2099-0404']}", f"/infra/images/{D_OTHER}",
+                 f"/infra/findings/{img_ids['CVE-2099-0707']}"):
+        assert c.get(path).status_code == 404, path
+    run_other = db.execute(select(ScanRun.id).where(ScanRun.details["host_id"].astext == str(theirs))).scalar_one()
+    run_mine = db.execute(select(ScanRun.id).where(ScanRun.details["host_id"].astext == str(mine))).scalar_one()
+    assert c.get(f"/scan-history/{run_mine}").status_code == 200
+    assert c.get(f"/scan-history/{run_other}").status_code == 404
+
+    for path in ("/findings/export.csv", "/secrets/export.csv", "/infra/host-findings/export.csv", "/infra/findings/export.csv",
+                 "/infra/all-findings/export.csv"):
+        body = c.get(path).text
+        assert "theirs" not in body and "CVE-2099-0202" not in body and "CVE-2099-0404" not in body \
+            and "CVE-2099-0707" not in body, path
+    unified = c.get("/infra/all-findings/export.json").json()
+    assert {r["vulnerability_id"] for r in unified} == {"CVE-2099-0101", "CVE-2099-0303", "CVE-2099-0505", "CVE-2099-0606"}
+
+
+def test_viewer_cannot_trigger_a_repo_it_does_not_own(db):
+    from core.settings_store import VIEWER_TRIGGER_KEY, set_setting
+
+    mine, _theirs = _seed(db)
+    viewer = _user(db, "v")
+    _assign(db, viewer, mine)
+    set_setting(db, VIEWER_TRIGGER_KEY, {"enabled": True, "max_per_hour": 5})
+    db.commit()
+    c = _login("v")
+    tok = _csrf(c)
+    assert c.post("/repositories/2/trigger", data={"csrf_token": tok}, follow_redirects=False).status_code == 404
+    assert c.post("/repositories/1/trigger", data={"csrf_token": tok}, follow_redirects=False).status_code == 303
+
+
+def test_api_token_carries_its_owners_scope(db):
+    mine, _theirs = _seed(db)
+    viewer = _user(db, "v")
+    _assign(db, viewer, mine)
+    raw = "tok-" + "x" * 40
+    db.add(ApiToken(user_id=viewer.id, name="ci", token_hash=auth.hash_api_token(raw)))
+    db.commit()
+    c = TestClient(app)
+    h = {"Authorization": f"Bearer {raw}"}
+    assert {f["canonical_vulnerability_id"] for f in c.get("/api/findings", headers=h).json()} == {"CVE-2099-0101"}
+    assert {f["canonical_vulnerability_id"] for f in c.get("/api/host-findings", headers=h).json()} == {"CVE-2099-0303"}
+    assert {f["canonical_vulnerability_id"] for f in c.get("/api/image-findings", headers=h).json()} == {
+        "CVE-2099-0505", "CVE-2099-0606"}
+    assert len(c.get("/api/secret-findings", headers=h).json()) == 1
+
+
+def test_admin_sees_everything_and_assigns_resources_with_audit(db):
+    mine, theirs = _seed(db)
+    _user(db, "a", "admin")
+    viewer = _user(db, "v")
+    c = _login("a")
+    assert "CVE-2099-0202" in c.get("/findings?view=all").text and "web-theirs" in c.get("/infra/servers").text
+    assert "Atanmadı" in c.get("/users").text
+    page = c.get(f"/users/{viewer.id}/resources")
+    assert page.status_code == 200 and "acme/theirs" in page.text and "reg.corp/team/api" in page.text \
+        and "reg.corp/infra/redis" in page.text
+    tok = _csrf(c)
+    r = c.post(f"/users/{viewer.id}/resources", data={
+        "csrf_token": tok, "email": "dev@corp.example", "repo": ["1", "999"], "host": [str(mine)],
+        "image": ["reg.corp/team/api", "evil/unknown"]}, follow_redirects=False)
+    assert r.status_code == 303
+    rows = {(k, v) for k, v in db.execute(select(ResourceOwner.resource_type, ResourceOwner.resource_key)
+                                          .where(ResourceOwner.user_id == viewer.id))}
+    assert rows == {("repo", "1"), ("host", str(mine)), ("image", "reg.corp/team/api")}  # bilinmeyenler eklenmez
+    db.expire_all()
+    assert db.get(User, viewer.id).email == "dev@corp.example"
+    audit = db.execute(select(AuditLog).where(AuditLog.action == "user_resources_updated")).scalar_one()
+    assert audit.detail["repo_added"] == ["1"]
+    # Viewer bu sayfaya giremez; gecersiz adres reddedilir.
+    assert _login("v").get(f"/users/{viewer.id}/resources", follow_redirects=False).status_code in (302, 303, 401, 403)
+    bad = c.post(f"/users/{viewer.id}/resources", data={"csrf_token": tok, "email": "not-an-email"})
+    assert bad.status_code == 400
+    # Sunucu silinince sahiplik kaydi da silinir; kullanici silinince hepsi.
+    assert c.post(f"/infra/servers/{mine}/delete", data={"csrf_token": tok}, follow_redirects=False).status_code == 303
+    assert db.execute(select(ResourceOwner).where(ResourceOwner.resource_type == "host")).first() is None
+    assert c.post(f"/users/{viewer.id}/delete", data={"csrf_token": tok}, follow_redirects=False).status_code == 303
+    assert db.execute(select(ResourceOwner)).first() is None
+
+
+def test_viewer_notifications_page_shows_own_preview_and_saves_preference(db):
+    mine, _theirs = _seed(db)
+    viewer = _user(db, "v", email="dev@corp.example")
+    _assign(db, viewer, mine)
+    c = _login("v")
+    page = c.get("/notifications").text
+    assert 'id="my-notifications"' in page and "dev@corp.example" in page and 'id="owner-recipients"' not in page
+    assert "acme/theirs" not in page and "web-theirs" not in page
+    r = c.post("/notifications/me", data={"csrf_token": _csrf(c)})  # kutu isaretsiz -> kapali
+    assert r.status_code == 200
+    db.expire_all()
+    assert db.get(User, viewer.id).notify_email is False
+    _user(db, "a", "admin")
+    assert 'id="owner-recipients"' in _login("a").get("/notifications").text
+
+
+# --- bildirimler ---------------------------------------------------------------------------------------------
+
+
+def test_recipients_for_adds_only_owners_of_the_resource():
+    from core.access import AccessScope
+
+    own = OwnerRecipient(1, "v", "v@corp.example", AccessScope(False, repo_ids=frozenset({1})))
+    audience = Audience(["sec@corp.example"], [own])
+    assert recipients_for(audience, KIND_REPO, 1) == ["sec@corp.example", "v@corp.example"]
+    assert recipients_for(audience, KIND_REPO, 2) == ["sec@corp.example"]
+    assert recipients_for(["x@corp.example"], KIND_REPO, 1) == ["x@corp.example"]
+    assert bool(Audience([], [own])) and not bool(Audience([], []))
+
+
+def test_owner_recipients_need_email_preference_domain_and_resources(db, monkeypatch):
+    mine, _ = _seed(db)
+    ok = _user(db, "ok", email="ok@corp.example")
+    _assign(db, ok, mine)
+    off = _user(db, "off", email="off@corp.example")
+    off.notify_email = False
+    _assign(db, off, mine)
+    _user(db, "empty", email="empty@corp.example")  # kaynak yok
+    foreign = _user(db, "foreign", email="x@other.example")
+    _assign(db, foreign, mine)
+    db.commit()
+    assert [o.email for o in owner_recipients(db, ["corp.example"])] == ["ok@corp.example"]
+
+
+def test_owner_digest_covers_only_owned_resources(db):
+    mine, _ = _seed(db)
+    viewer = _user(db, "v")
+    _assign(db, viewer, mine)
+    scope = scope_for_user(db, viewer)
+    since = NOW - dt.timedelta(days=1)
+    full = digest_counts(db, since, images=True, servers=True)
+    own = digest_counts(db, since, images=True, servers=True, access=scope)
+    assert full["repos"]["open"] == 2 and own["repos"]["open"] == 1
+    assert full["servers"]["open"] == 2 and own["servers"]["open"] == 1
+    assert full["images"]["open"] == 3 and own["images"]["open"] == 2
+    assert [s["name"] for s in own["sources"]["repos"]] == ["acme/mine"]
+    assert [s["name"] for s in own["sources"]["servers"]] == ["web-mine"]
+    assert own["scanned"]["repos"]["total"] == 1 and own["owner_scope"]
+
+
+def test_infra_alerts_go_to_owners_only_for_their_resources(db, monkeypatch):
+    mine, theirs = _seed(db)
+    viewer = _user(db, "v", email="v@corp.example")
+    _assign(db, viewer, mine)
+    db.query(ImageFinding).update({"baseline": False})
+    db.query(HostFinding).update({"baseline": False})
+    db.commit()
+    box = []
+    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body: box.append((to, body)))
+    smtp = SmtpSettings("smtp.corp.example", 25, False, "scanner@corp.example")
+    audience = Audience(["sec@corp.example"], owner_recipients(db, ["corp.example"]))
+    notify_infra(db, smtp, audience, None, "https://panel.corp.example")
+    db.commit()
+    by = {to: body for to, body in box}
+    assert set(by) == {"sec@corp.example", "v@corp.example"}
+    assert "CVE-2099-0404" in by["sec@corp.example"] and "CVE-2099-0707" in by["sec@corp.example"]
+    assert "CVE-2099-0303" in by["v@corp.example"] and "CVE-2099-0505" in by["v@corp.example"] \
+        and "CVE-2099-0606" in by["v@corp.example"]
+    assert "CVE-2099-0404" not in by["v@corp.example"] and "CVE-2099-0707" not in by["v@corp.example"]
+
+
+def test_daily_digest_sends_a_scoped_digest_to_each_owner(db, monkeypatch):
+    from core import notifications
+    from orchestrator import main as orchestrator_main
+
+    mine, _ = _seed(db)
+    viewer = _user(db, "v", email="v@corp.example")
+    _assign(db, viewer, mine)
+    mails = []
+    monkeypatch.setattr(notifications, "send_email",
+                        lambda smtp, to, subject, body, attachments=None, html=None: mails.append((to, body)))
+    for name, value in (("image_scan_enabled", True), ("host_scan_enabled", True)):
+        monkeypatch.setattr(orchestrator_main.settings, name, value)
+    smtp = SmtpSettings("smtp.corp.example", 25, False, "scanner@corp.example")
+    audience = Audience(["sec@corp.example"], owner_recipients(db, ["corp.example"]))
+    orchestrator_main._send_daily_digest(db, smtp, audience, None)
+    db.commit()
+    by = dict(mails)
+    assert set(by) == {"sec@corp.example", "v@corp.example"}
+    assert "acme/theirs" in by["sec@corp.example"]
+    assert "acme/mine" in by["v@corp.example"] and "acme/theirs" not in by["v@corp.example"]
+    assert "web-theirs" not in by["v@corp.example"] and "sorumlu olduğunuz kaynaklar" in by["v@corp.example"]

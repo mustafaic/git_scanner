@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from app.deps import get_db, get_repo_names, require_admin, require_user
+from core.access import AccessScope, FULL_ACCESS, scope_for_user
 from core.models import AuditLog, Finding, SecretFinding, User
 
 router = APIRouter()
@@ -96,8 +97,8 @@ def _audit_row(a: AuditLog) -> dict[str, Any]:
     }
 
 
-def _findings_query(status: str):
-    query = select(Finding)
+def _findings_query(status: str, scope: AccessScope = FULL_ACCESS):
+    query = select(Finding).where(scope.clause(Finding))
     if status:
         query = query.where(Finding.lifecycle_status == status)
     else:
@@ -105,8 +106,8 @@ def _findings_query(status: str):
     return query.order_by(Finding.first_seen_at.desc()).limit(5000)
 
 
-def _secrets_query(status: str):
-    query = select(SecretFinding)
+def _secrets_query(status: str, scope: AccessScope = FULL_ACCESS):
+    query = select(SecretFinding).where(scope.clause(SecretFinding))
     if status:
         query = query.where(SecretFinding.lifecycle_status == status)
     else:
@@ -116,7 +117,7 @@ def _secrets_query(status: str):
 
 @router.get("/findings/export.csv")
 def export_findings_csv(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    findings = db.execute(_findings_query(status)).scalars().all()
+    findings = db.execute(_findings_query(status, scope_for_user(db, user))).scalars().all()
     repo_names = get_repo_names(db, [f.repo_id for f in findings])
     rows = [_finding_row(f, repo_names) for f in findings]
     return csv_response(_FINDING_FIELDS, rows, "findings.csv")
@@ -124,7 +125,7 @@ def export_findings_csv(status: str = "", db: DbSession = Depends(get_db), user:
 
 @router.get("/findings/export.json")
 def export_findings_json(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    findings = db.execute(_findings_query(status)).scalars().all()
+    findings = db.execute(_findings_query(status, scope_for_user(db, user))).scalars().all()
     repo_names = get_repo_names(db, [f.repo_id for f in findings])
     rows = [_finding_row(f, repo_names) for f in findings]
     return JSONResponse([{k: (str(v) if v is not None else None) for k, v in r.items()} for r in rows])
@@ -132,7 +133,7 @@ def export_findings_json(status: str = "", db: DbSession = Depends(get_db), user
 
 @router.get("/secrets/export.csv")
 def export_secrets_csv(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    secrets_list = db.execute(_secrets_query(status)).scalars().all()
+    secrets_list = db.execute(_secrets_query(status, scope_for_user(db, user))).scalars().all()
     repo_names = get_repo_names(db, [s.repo_id for s in secrets_list])
     rows = [_secret_row(s, repo_names) for s in secrets_list]
     return csv_response(_SECRET_FIELDS, rows, "secret_findings.csv")
@@ -140,7 +141,7 @@ def export_secrets_csv(status: str = "", db: DbSession = Depends(get_db), user: 
 
 @router.get("/secrets/export.json")
 def export_secrets_json(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    secrets_list = db.execute(_secrets_query(status)).scalars().all()
+    secrets_list = db.execute(_secrets_query(status, scope_for_user(db, user))).scalars().all()
     repo_names = get_repo_names(db, [s.repo_id for s in secrets_list])
     rows = [_secret_row(s, repo_names) for s in secrets_list]
     return JSONResponse([{k: (str(v) if v is not None else None) for k, v in r.items()} for r in rows])

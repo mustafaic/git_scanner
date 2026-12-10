@@ -19,6 +19,7 @@ from starlette.requests import Request
 from app.i18n import N_
 from app.deps import get_db, get_repo_names, render_page, require_user
 from app.infra_queries import host_coverage, image_coverage
+from core.access import scope_for_user
 from core.config import load_settings
 from core.models import DEFAULT_REF, Repository, ScanRun, ScanTrigger, User
 
@@ -43,9 +44,11 @@ BLIND_SPOT_LABELS = {
 
 @router.get("/coverage")
 def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    scope = scope_for_user(db, user)
     latest_ids_subq = (
         select(ScanRun.repo_id, func.max(ScanRun.id).label("max_id"))
-        .where(ScanRun.run_type == "extraction", ScanRun.repo_id.is_not(None), ScanRun.ref == DEFAULT_REF)
+        .where(ScanRun.run_type == "extraction", ScanRun.repo_id.is_not(None), ScanRun.ref == DEFAULT_REF,
+               scope.repo_clause(ScanRun.repo_id))
         .group_by(ScanRun.repo_id)
         .subquery()
     )
@@ -53,7 +56,7 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
         select(ScanRun).join(latest_ids_subq, ScanRun.id == latest_ids_subq.c.max_id)
     ).scalars().all()
 
-    repos = db.execute(select(Repository)).scalars().all()
+    repos = db.execute(select(Repository).where(scope.clause(Repository))).scalars().all()
     repo_by_id = {r.github_repo_id: r for r in repos}
     latest_by_repo = {r.repo_id: r for r in latest_runs}
 
@@ -77,7 +80,8 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
     stale_trigger_cutoff = now - dt.timedelta(minutes=STALE_TRIGGER_MINUTES)
     lagging_triggers = db.execute(
         select(ScanTrigger)
-        .where(ScanTrigger.consumed_at.is_(None), ScanTrigger.created_at < stale_trigger_cutoff)
+        .where(ScanTrigger.consumed_at.is_(None), ScanTrigger.created_at < stale_trigger_cutoff,
+               scope.repo_clause(ScanTrigger.repo_id))
         .order_by(ScanTrigger.created_at)
         .limit(200)
     ).scalars().all()
@@ -101,7 +105,8 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
     unmatched_cutoff = now - dt.timedelta(days=UNMATCHED_LOOKBACK_DAYS)
     unmatched_runs = [
         r for r in db.execute(
-            select(ScanRun).where(ScanRun.run_type.in_(["immediate_match", "daily_match"]), ScanRun.started_at >= unmatched_cutoff)
+            select(ScanRun).where(ScanRun.run_type.in_(["immediate_match", "daily_match"]), ScanRun.started_at >= unmatched_cutoff,
+                                  scope.repo_clause(ScanRun.repo_id))
             .order_by(ScanRun.id.desc()).limit(500)
         ).scalars().all()
         if (r.details or {}).get("unmatched_vulnerable_packages")
@@ -121,7 +126,8 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
             "archived_or_fork": archived_or_fork, "repo_names": repo_names,
             "stale_days_threshold": STALE_DAYS_THRESHOLD, "stale_trigger_minutes": STALE_TRIGGER_MINUTES,
             "blind_spots": blind_spots, "blind_spot_labels": BLIND_SPOT_LABELS, "unmatched_runs": unmatched_runs,
-            "img": image_coverage(db, _settings.host_image_scan_enabled), "hcov": host_coverage(db, _settings.rhel_validated),
+            "img": image_coverage(db, _settings.host_image_scan_enabled, scope=scope),
+            "hcov": host_coverage(db, _settings.rhel_validated, scope=scope),
         },
         user=user,
     )

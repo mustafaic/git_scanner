@@ -41,6 +41,7 @@ from core.config import load_settings
 from core.infra_notifications import sca_email_text
 from core.settings_store import effective_panel_url
 from core.models import DEFAULT_REF, AdvisoryMirrorSync, ComponentSnapshot, Finding, Repository, ScanRun
+from core.access import KIND_REPO, recipients_for
 from core.notifications import (
     CHANNEL_EMAIL,
     EVENT_CRITICAL_SCA_FINDING,
@@ -155,7 +156,8 @@ def _notify_critical_sca_findings(
                                            tz_name=config.display_timezone)
             record_and_maybe_send(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}",
-                channel=CHANNEL_EMAIL, recipients=notify_recipients, subject=subject, body=body, smtp_settings=smtp_settings,
+                channel=CHANNEL_EMAIL, recipients=recipients_for(notify_recipients, KIND_REPO, finding.repo_id),
+                subject=subject, body=body, smtp_settings=smtp_settings,
             )
         if teams_settings and teams_settings.wants_fix(finding.fix_status):
             teams_text = build_minimal_teams_text(EVENT_CRITICAL_SCA_FINDING)

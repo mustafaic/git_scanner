@@ -14,6 +14,25 @@
 <p class="hint">{{ _("Hangi olayda hangi kanala ne gittiği. Teams'e yalnız sayı ve panel linki gider; repo, paket, CVE ya da sunucu adı yalnız kurum içi e-postada yer alır.") }}{% if not is_admin %} {{ _("Ayarları yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
 {% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
 
+{% if not is_admin %}
+{# ---- Kisisel: sahip olunan kaynaklarin bildirimleri (2026-12-10) ---- #}
+<div class="card" id="my-notifications">
+  <h3>{{ _("Kişisel bildirimleriniz") }}</h3>
+  <p>{{ _("Sorumlu olduğunuz kaynaklar: %(r)d repo, %(h)d sunucu, %(i)d Docker imajı.", r=my_counts.repo, h=my_counts.host, i=my_counts.image) }}</p>
+  {% if user.email %}
+  <p>{{ _("Bildirim adresiniz:") }} <code>{{ user.email }}</code></p>
+  <form method="post" action="/notifications/me" class="inline-fields">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="checkbox-row"><input type="checkbox" name="notify_email" value="true" {% if user.notify_email %}checked{% endif %}> {{ _("Kaynaklarımla ilgili kritik bulguları ve günlük özeti e-postayla al") }}</label>
+    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
+  </form>
+  {% else %}
+  <p class="muted">{{ _("Hesabınızda e-posta adresi tanımlı değil: kişisel bildirim gönderilmez. Adresi yönetici ekler.") }}</p>
+  {% endif %}
+  <p class="hint">{{ _("Kişisel e-postalar yalnız sizin kaynaklarınızı kapsar; hangi olayların gideceğini aşağıdaki tablo belirler. Teams kanalı ekip geneline gider.") }}</p>
+</div>
+{% endif %}
+
 {# ---- 1) Kanallar ---- #}
 <div class="channel-grid" id="channels">
   {% set email = channels.email %}
@@ -125,6 +144,32 @@
   <p class="hint">{{ _("Kanal kapalıysa (—) o kanaldan hiçbir olay gitmez. Aynı olay aynı kanala bir kez gönderilir.") }}</p>
 </div>
 
+{% if is_admin %}
+{# ---- Kaynak sahipleri: kisisel bildirim alicilari (2026-12-10) ---- #}
+<div class="card" id="owner-recipients">
+  <h3>{{ _("Kaynak sahipleri") }}</h3>
+  <p class="hint">{{ _("Görüntüleyiciler, sahibi oldukları kaynaklarla ilgili olayları ve yalnız kendi kaynaklarını kapsayan günlük özeti e-postayla alır (yukarıdaki olay seçimi ve kapsam geçerlidir). Yukarıdaki alıcı listesi her şeyi almaya devam eder. Adres ve kaynaklar Kullanıcılar sayfasından atanır.") }}</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı") }}</th><th>{{ _("E-posta") }}</th><th>{{ _("Kaynaklar") }}</th><th>{{ _("Durum") }}</th></tr></thead>
+    <tbody>
+      {% for row in owner_rows %}
+      <tr class="row-link" data-href="/users/{{ row.user.id }}/resources">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="/users/{{ row.user.id }}/resources">{{ row.user.username }}</a></td>
+        <td>{% if row.user.email %}{{ row.user.email }}{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td>{{ _("%(r)d repo, %(h)d sunucu, %(i)d imaj", r=row.counts.repo, h=row.counts.host, i=row.counts.image) }}</td>
+        <td>{% if row.problems %}<span class="badge badge-neutral">{{ _("Gönderilmez") }}</span> <span class="hint">{% for p in row.problems %}{{ tr(p) }}{% if not loop.last %} {% endif %}{% endfor %}</span>{% else %}<span class="badge badge-success">{{ _("Alır") }}</span>{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">{{ _("Görüntüleyici hesabı yok.") }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+
 {# ---- 3) Gunluk ozet ---- #}
 <div class="card" id="digest-preview">
   <h3>{{ _("Günlük özet") }}</h3>
@@ -185,12 +230,14 @@
   {% endif %}
 
   <details class="inline-disclosure">
-    <summary>{{ _("Şimdiki verilerle önizleme") }}</summary>
+    <summary>{% if is_admin %}{{ _("Şimdiki verilerle önizleme") }}{% else %}{{ _("Size gidecek özetin önizlemesi (yalnız sizin kaynaklarınız)") }}{% endif %}</summary>
     <p><strong>{{ digest_preview.subject }}</strong></p>
     <p class="hint">{{ _("E-posta metni") }}</p>
     <pre class="digest-preview">{{ digest_preview.body }}</pre>
+    {% if is_admin %}
     <p class="hint">{{ _("Teams mesajı (yalnız sayılar)") }}</p>
     <pre class="digest-preview">{{ digest_preview.teams }}</pre>
+    {% endif %}
     {% if is_admin %}
     <p><a class="btn" href="/notifications/digest-list.xlsx">{{ _("Açık listesini indir (Excel)") }}</a></p>
     {% endif %}

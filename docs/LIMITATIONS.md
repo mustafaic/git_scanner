@@ -32,10 +32,13 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
    otomatik varsayılan YOK.** Admin her repoyu tek tek hariç tutmalı
    (`app/routes_repos.py`); "arşiv/fork'lar varsayılan olarak hariç" kuralı
    master_prompt.md 6 A3'te istenmişti ama uygulanmadı.
-6. **Viewer'a repo bazlı erişim kapsamı yok** (master_prompt.md 6: "repo
-   bazlı kapsam v1.1" — kasıtlı olarak v1 dışı). Her viewer TÜM repoların
-   bulgularını görür; bu yüzden viewer hesapları "yalnızca gerektiği kadar"
-   açılmalı (madde zaten master_prompt'ta uyarılmıştı).
+6. **Kaynak sahipliği (2026-12-10) yalnız kullanıcı bazlı; ekip/grup yok.**
+   Görüntüleyici yalnız kendisine atanan repo, sunucu ve imaj adlarını görür
+   (`core/access.py`); aynı kaynağı birden çok kişiye atamak mümkün ama
+   "ekip" tanımı ve CODEOWNERS/NetBox'tan otomatik atama yok. İmaj sahipliği
+   ada bağlıdır: adı bilinmeyen (hiçbir repoda referansı olmayan, hiçbir
+   sunucuda çalışmayan) imaj yalnız yöneticide görünür. Teams kanalı ekip
+   geneline gider, kişiye göre ayrılmaz.
 7. **GitHub yazma izni (PR yorumu, check/status) yok.** App SADECE okuma
    izinleriyle kuruldu; commit anında GitHub'a geri bildirim madde 6
    İletişim modeli'nde açıkça "MVP'de yok, v1.1" olarak işaretlenmişti.

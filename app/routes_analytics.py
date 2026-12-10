@@ -23,6 +23,7 @@ from app.category_stats import (
 )
 from app.deps import get_db, get_repo_names, render_page, require_user
 from app.infra_queries import container_assessments, referenced_by_digest, running_by_digest
+from core.access import scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
 from core.image_usage import digests_in_use
@@ -48,8 +49,9 @@ def analytics_index(user: User = Depends(require_user)):
 
 @router.get("/analytics/repos")
 def repo_analytics(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    where: tuple = ()
-    secret_where: tuple = ()
+    scope = scope_for_user(db, user)
+    where: tuple = (scope.clause(Finding),)
+    secret_where: tuple = (scope.clause(SecretFinding),)
     data = totals(db, Finding, _sla_days(db), *where)
     open_secrets = db.execute(
         select(func.count()).select_from(SecretFinding).where(SecretFinding.lifecycle_status == "OPEN", *secret_where)
@@ -96,7 +98,8 @@ def repo_analytics(request: Request, db: DbSession = Depends(get_db), user: User
 
 
 def _image_labels(db: DbSession, digests: list) -> dict:
-    """digest -> okunur ad (registry deposu ya da repo referansi) + kisa digest."""
+    """digest -> okunur ad (registry deposu ya da repo referansi) + kisa digest. Yalniz imaj adi doner (sunucu /
+    repo adi degil); kapsamli digest'ler icin cagrilir."""
     if not digests:
         return {}
     running = running_by_digest(db, digests)
@@ -113,24 +116,26 @@ def _image_labels(db: DbSession, digests: list) -> dict:
 
 @router.get("/analytics/images")
 def image_analytics(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    data = totals(db, ImageFinding, _sla_days(db))
-    in_use = list(digests_in_use(db))
+    scope = scope_for_user(db, user)
+    in_scope = scope.clause(ImageFinding)
+    data = totals(db, ImageFinding, _sla_days(db), in_scope)
+    in_use = [d for d in digests_in_use(db) if scope.can_image(d)]
     images = db.execute(select(Image).where(Image.digest.in_(in_use))).scalars().all() if in_use else []
-    containers = container_assessments(db, _settings.host_image_scan_enabled)
+    containers = container_assessments(db, _settings.host_image_scan_enabled, scope=scope)
     not_assessed = [c for c in containers if c["reason"]]
     trend = trend_chart([{"label": N_("İmaj bulguları"), "css": "trend-sca", "color": "var(--chart-sca)",
-                          "data": open_series(db, ImageFinding, ImageFinding.resolved_at)}])
+                          "data": open_series(db, ImageFinding, ImageFinding.resolved_at, in_scope)}])
     risky = db.execute(
         select(
             ImageFinding.image_digest,
             func.count().filter(or_(ImageFinding.kev.is_(True), ImageFinding.severity_cvss_score >= 7)),
             func.count(), func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
             func.count().filter(ImageFinding.kev.is_(True)),
-        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES)).group_by(ImageFinding.image_digest)
+        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope).group_by(ImageFinding.image_digest)
         .order_by(func.count().filter(or_(ImageFinding.kev.is_(True), ImageFinding.severity_cvss_score >= 7)).desc(),
                   func.count().desc()).limit(_TOP)
     ).all()
-    running = running_by_digest(db, [r[0] for r in risky])
+    running = running_by_digest(db, [r[0] for r in risky], scope)
     labels = _image_labels(db, [r[0] for r in risky])
     image_rows = [
         {"digest": digest, "label": labels.get(digest, digest[:19]), "high": high, "open": total, "patch": patch, "kev": kev,
@@ -145,19 +150,21 @@ def image_analytics(request: Request, db: DbSession = Depends(get_db), user: Use
          "eosl": sum(1 for i in images if i.eosl), "containers": len(containers), "not_assessed": len(not_assessed),
          "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
          "image_rows": image_rows,
-         "packages": top_values(db, ImageFinding, ImageFinding.package_name, _TOP),
+         "packages": top_values(db, ImageFinding, ImageFinding.package_name, _TOP, in_scope),
          "os_dist": bars([{"label": k, "count": v} for k, v in os_counts.most_common(_TOP)]),
          "reasons": bars([{"label": k, "count": v} for k, v in reasons.most_common()]),
-         "engines": engine_split(db, ImageFinding),
-         "priority": priority_findings(db, ImageFinding, _PRIORITY_LIMIT)},
+         "engines": engine_split(db, ImageFinding, in_scope),
+         "priority": priority_findings(db, ImageFinding, _PRIORITY_LIMIT, in_scope)},
         user=user,
     )
 
 
 @router.get("/analytics/servers")
 def server_analytics(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    data = totals(db, HostFinding, _sla_days(db))
-    hosts = db.execute(select(Host).order_by(Host.hostname)).scalars().all()
+    scope = scope_for_user(db, user)
+    in_scope = scope.clause(HostFinding)
+    data = totals(db, HostFinding, _sla_days(db), in_scope)
+    hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.hostname)).scalars().all()
     per_host = {
         row[0]: row[1:] for row in db.execute(
             select(
@@ -166,7 +173,7 @@ def server_analytics(request: Request, db: DbSession = Depends(get_db), user: Us
                 func.count().filter(HostFinding.severity_cvss_score >= 7.0, HostFinding.severity_cvss_score < 9.0),
                 func.count().filter(HostFinding.kev.is_(True)),
                 func.count().filter(HostFinding.fix_status == "PATCH_AVAILABLE"),
-            ).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES)).group_by(HostFinding.host_id)
+            ).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope).group_by(HostFinding.host_id)
         ).all()
     }
     host_rows = []
@@ -182,13 +189,13 @@ def server_analytics(request: Request, db: DbSession = Depends(get_db), user: Us
     kernel_clause = or_(HostFinding.source_package == "linux", HostFinding.source_package.like("linux-%"))
     kernel = db.execute(
         select(func.count().filter(kernel_clause), func.count().filter(not_(func.coalesce(kernel_clause, False))))
-        .select_from(HostFinding).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES))
+        .select_from(HostFinding).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope)
     ).one()
     os_counts = Counter(
         (f"{h.os_id} {h.os_version_id or ''}".strip() if h.os_id else N_("bilinmiyor")) for h in hosts)
     trend = trend_chart([{"label": N_("Sunucu bulguları"), "css": "trend-sca", "color": "var(--chart-sca)",
-                          "data": open_series(db, HostFinding, HostFinding.resolved_at)}])
-    priority = priority_findings(db, HostFinding, _PRIORITY_LIMIT)
+                          "data": open_series(db, HostFinding, HostFinding.resolved_at, in_scope)}])
+    priority = priority_findings(db, HostFinding, _PRIORITY_LIMIT, in_scope)
     return render_page(
         request, "analytics_servers.html",
         {"data": data, "host_count": len(hosts),
@@ -200,9 +207,9 @@ def server_analytics(request: Request, db: DbSession = Depends(get_db), user: Us
                                {"kernel": "var(--chart-secret)", "other": "var(--chart-sca)"},
                                {"kernel": N_("Çekirdek (linux*) paketleri"), "other": N_("Diğer paketler")}),
          "top_hosts": top_hosts, "host_rows": host_rows,
-         "packages": top_values(db, HostFinding, HostFinding.source_package, _TOP),
+         "packages": top_values(db, HostFinding, HostFinding.source_package, _TOP, in_scope),
          "os_dist": bars([{"label": k, "count": v} for k, v in os_counts.most_common(_TOP)]),
-         "engines": engine_split(db, HostFinding),
+         "engines": engine_split(db, HostFinding, in_scope),
          "priority": priority, "host_names": {h.id: h.hostname for h in hosts}},
         user=user,
     )

@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.deps import get_db, render_page, require_user
-from app.scan_history import CATEGORY_LABELS, CATEGORY_RUN_TYPES, annotate, list_runs, run_category
+from app.scan_history import CATEGORY_LABELS, CATEGORY_RUN_TYPES, annotate, list_runs, run_allowed, run_category
+from core.access import scope_for_user
 from core.models import Finding, FindingSource, HostFinding, ImageFinding, ScanRun, User
 
 router = APIRouter()
@@ -26,7 +27,7 @@ def scan_history(
 ):
     page = max(page, 1)
     category = category if category in CATEGORY_RUN_TYPES else ""
-    rows, total = list_runs(db, category, page, PAGE_SIZE)
+    rows, total = list_runs(db, category, page, PAGE_SIZE, scope=scope_for_user(db, user))
     extra_qs = f"category={category}" if category else ""
     return render_page(
         request, "scan_history.html",
@@ -39,7 +40,8 @@ def scan_history(
 @router.get("/scan-history/{run_id}")
 def scan_history_detail(request: Request, run_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     run = db.get(ScanRun, run_id)
-    if run is None:
+    scope = scope_for_user(db, user)
+    if run is None or not run_allowed(run, scope):
         raise HTTPException(status_code=404, detail="tarama bulunamadi")
     [row] = annotate(db, [run])
     category = run_category(run.run_type)

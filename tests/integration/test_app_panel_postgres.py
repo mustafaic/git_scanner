@@ -30,6 +30,7 @@ if DATABASE_URL:
     from app.csrf import CSRF_COOKIE_NAME
     from app.main import app
     from core import auth
+    from tests.integration.ownership import grant_everything
     from core.models import (
         AuditLog,
         Finding,
@@ -415,6 +416,7 @@ def test_viewer_can_only_reach_own_token_write_endpoints_all_other_writes_blocke
         session.add_all([finding, sf])
         session.commit()
         finding_id, secret_id = finding.id, sf.id
+    grant_everything(engine, "viewer")  # sahibi oldugu kaynakta bile yazamaz
 
     _login(client, "viewer", VIEWER_PASSWORD)
     csrf = _csrf_token(client)
@@ -1007,6 +1009,7 @@ def test_viewer_trigger_blocked_by_default_then_allowed_then_rate_limited(client
     with Session() as session:
         session.add(Repository(github_repo_id=71, full_name="acme/viewer-trigger-check", owner="acme", name="viewer-trigger-check", default_branch="main", visibility="private"))
         session.commit()
+    grant_everything(engine, "viewer")  # yalniz sahibi oldugu repoyu tetikleyebilir
 
     _login(client, "viewer", VIEWER_PASSWORD)
     csrf = _csrf_token(client)

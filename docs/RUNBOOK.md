@@ -234,6 +234,12 @@ Parola terminalde `getpass` ile (gizli) istenir. **İlk admin dışındaki**
 tüm kullanıcılar (admin veya viewer) panelden (`/users`, admin girişi
 gerekir) oluşturulabilir.
 
+**Kaynak sahipliği:** viewer hesabı oluşturulunca "Kaynaklar" sayfası açılır;
+kullanıcının sorumlu olduğu repo, sunucu ve imaj adlarını işaretleyin ve
+bildirim için e-posta adresini girin (izinli alan adlarından biri olmalı).
+Kaynak atanmamış viewer panelde hiçbir veri görmez. Kimin bildirim alıp
+alamadığı Bildirimler → "Kaynak sahipleri" tablosunda nedenleriyle görünür.
+
 ## 4. Parola sıfırlama
 
 - **Panelden** (admin başka bir kullanıcının parolasını unuttuğunda):

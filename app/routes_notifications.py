@@ -25,6 +25,7 @@ from app.deps import get_db, render_page, require_admin, require_user
 from app.i18n import N_, gettext as _
 from app.routes_settings import _settings
 from app.time_display import local_hour_to_utc, utc_hour_to_local
+from core.access import AccessScope, FULL_ACCESS, owner_counts, owner_recipients, scope_for_user
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.digest import build_digest, digest_counts
 from core.digest_report import XLSX_MEDIA_TYPE, digest_list_filename, digest_list_xlsx
@@ -142,17 +143,43 @@ def _panel_url(db: DbSession) -> Optional[str]:
     return effective_panel_url(db, _settings.panel_base_url)
 
 
-def _preview_counts(db: DbSession, digest_hours: float) -> dict:
+def _preview_counts(db: DbSession, digest_hours: float, access: AccessScope = FULL_ACCESS) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     return digest_counts(
         db, now - dt.timedelta(hours=digest_hours), images=_settings.image_scan_enabled or _settings.host_image_scan_enabled,
-        servers=_settings.host_scan_enabled, scope=notification_rules(db)["scope"], now=now)
+        servers=_settings.host_scan_enabled, scope=notification_rules(db)["scope"], now=now, access=access)
 
 
-def _digest_preview(db: DbSession, digest_hours: float) -> dict:
-    """Gunluk ozetin SIMDI gonderilseydi nasil gorunecegi (orchestrator ile ayni core/digest.py ve kurallar)."""
-    counts = _preview_counts(db, digest_hours)
+def _digest_preview(db: DbSession, digest_hours: float, access: AccessScope = FULL_ACCESS) -> dict:
+    """Gunluk ozetin SIMDI gonderilseydi nasil gorunecegi (orchestrator ile ayni core/digest.py ve kurallar).
+    Goruntuleyici kendi kaynaklarini kapsayan (kendisine gidecek) ozeti gorur."""
+    counts = _preview_counts(db, digest_hours, access)
     return build_digest(counts, panel_url=_panel_url(db), tz_name=_settings.display_timezone)
+
+
+def _owner_rows(db: DbSession, email_on: bool) -> List[Dict[str, Any]]:
+    """Kaynak sahipleri (goruntuleyiciler): adres, kendi tercihi, kaynak sayilari ve bildirim alip alamayacagi."""
+    domains = parse_domains(_settings.smtp_allowed_recipient_domains)
+    reachable = {o.user_id for o in owner_recipients(db, domains)} if domains else set()
+    counts = owner_counts(db)
+    rows = []
+    for u in db.execute(select(User).where(User.role == "viewer").order_by(User.username)).scalars():
+        c = counts.get(u.id, {"repo": 0, "host": 0, "image": 0})
+        problems: List[str] = []
+        if not u.is_active:
+            problems.append(N_("Hesap devre dışı."))
+        if not (c["repo"] or c["host"] or c["image"]):
+            problems.append(N_("Kaynak atanmadı."))
+        if not u.email:
+            problems.append(N_("E-posta adresi yok."))
+        elif not u.notify_email:
+            problems.append(N_("Kullanıcı kişisel bildirimleri kapattı."))
+        elif u.id not in reachable and not problems:
+            problems.append(N_("Adres izinli alan adlarında değil."))
+        if not email_on:
+            problems.append(N_("E-posta kanalı kapalı."))
+        rows.append({"user": u, "counts": c, "problems": problems})
+    return rows
 
 
 def next_digest_at(last: Optional[dt.datetime], interval_hours: float, send_hour_utc: Optional[int],
@@ -198,8 +225,10 @@ def _channel_states(db: DbSession, notifications: dict, teams: dict) -> Dict[str
     }
 
 
-def _notifications_context(db: DbSession) -> dict:
+def _notifications_context(db: DbSession, user: Optional[User] = None) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
+    is_admin = user is None or user.role == "admin"
+    access = FULL_ACCESS if is_admin else scope_for_user(db, user)
     notifications = {**DEFAULT_NOTIFICATIONS, **(get_setting(db, NOTIFICATIONS_KEY) or {})}
     email_events = {**DEFAULT_NOTIFICATIONS["events"], **(notifications.get("events") or {})}
     teams = {**DEFAULT_TEAMS, **(get_setting(db, TEAMS_KEY) or {})}
@@ -235,7 +264,10 @@ def _notifications_context(db: DbSession) -> dict:
         "digest_last": last_digest,
         "digest_next": next_digest_at(last_digest, digest_hours, None if send_hour_utc is None else int(send_hour_utc), now),
         "digest_schedule": digest_schedule,
-        "digest_preview": _digest_preview(db, digest_hours),
+        "digest_preview": _digest_preview(db, digest_hours, access),
+        "owner_rows": _owner_rows(db, bool(notifications.get("email_enabled"))) if is_admin else [],
+        "my_counts": None if is_admin else {
+            "repo": len(access.repo_ids), "host": len(access.host_ids), "image": len(access.image_names)},
         "panel_url": _panel_url(db),
         "panel_url_stored": (get_setting(db, PANEL_URL_KEY) or {}).get("url"),
         "panel_url_env": _settings.panel_base_url or None,
@@ -247,13 +279,27 @@ def _page(request: Request, db: DbSession, user: User, *, status_code: int = 200
     # Yoneticinin bu sayfayi actigi adres: panel adresi bos ise oneri olarak gosterilir.
     suggested = str(request.base_url).rstrip("/")
     return render_page(request, "notifications.html",
-                       {**_notifications_context(db), "panel_url_suggested": suggested, **extra}, user=user,
+                       {**_notifications_context(db, user), "panel_url_suggested": suggested, **extra}, user=user,
                        status_code=status_code)
 
 
 @router.get("/notifications")
 def notifications_page(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     return _page(request, db, user)
+
+
+@router.post("/notifications/me")
+def update_my_notifications(
+    request: Request,
+    notify_email: bool = Form(False),
+    db: DbSession = Depends(get_db),
+    user: User = Depends(require_user),
+    _csrf: None = Depends(require_csrf),
+):
+    """Kullanicinin KENDI tercihi: sahibi oldugu kaynaklarin e-posta bildirimlerini al / alma. Adresi yonetici girer."""
+    user.notify_email = notify_email
+    record_audit(db, user, "user_notify_email_updated", "user", str(user.id), {"notify_email": notify_email})
+    return _page(request, db, user, flash_ok=_("Kişisel bildirim tercihiniz kaydedildi."))
 
 
 @router.post("/settings/notifications")

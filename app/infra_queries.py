@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.deps import get_repo_names
+from core.access import AccessScope, FULL_ACCESS
 from core.eol import eol_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.image_usage import digests_in_use, repo_digest_expr
@@ -26,13 +27,13 @@ def _age_hours(ts: dt.datetime, now: dt.datetime) -> float:
     return round((now - ts).total_seconds() / 3600, 1)
 
 
-def referenced_by_digest(db: DbSession, digests: List[str]) -> Dict[str, List[RepoImageRef]]:
-    """digest -> guncel repo referanslari (kaynak: repo / YAKLASIK)."""
+def referenced_by_digest(db: DbSession, digests: List[str], scope: AccessScope = FULL_ACCESS) -> Dict[str, List[RepoImageRef]]:
+    """digest -> guncel repo referanslari (kaynak: repo / YAKLASIK). Goruntuleyici yalniz kendi repolarini gorur."""
     if not digests:
         return {}
     expr = repo_digest_expr()
     rows = db.execute(
-        select(RepoImageRef, expr).where(expr.in_(digests), RepoImageRef.is_current.is_(True))
+        select(RepoImageRef, expr).where(expr.in_(digests), RepoImageRef.is_current.is_(True), scope.clause(RepoImageRef))
         .order_by(RepoImageRef.repo_id, RepoImageRef.path)
     ).all()
     out: Dict[str, List[RepoImageRef]] = {}
@@ -41,13 +42,14 @@ def referenced_by_digest(db: DbSession, digests: List[str]) -> Dict[str, List[Re
     return out
 
 
-def running_by_digest(db: DbSession, digests: List[str]) -> Dict[str, List[Tuple[ImageInstance, Host]]]:
-    """digest -> o imaji CALISTIRAN (sunucu, container) listesi (kaynak: sunucuda calisan / KESIN)."""
+def running_by_digest(db: DbSession, digests: List[str], scope: AccessScope = FULL_ACCESS) -> Dict[str, List[Tuple[ImageInstance, Host]]]:
+    """digest -> o imaji CALISTIRAN (sunucu, container) listesi (kaynak: sunucuda calisan / KESIN). Goruntuleyici
+    yalniz kendi sunucularini gorur."""
     if not digests:
         return {}
     rows = db.execute(
         select(ImageInstance, Host).join(Host, Host.id == ImageInstance.host_id)
-        .where(ImageInstance.platform_digest.in_(digests), ImageInstance.running.is_(True))
+        .where(ImageInstance.platform_digest.in_(digests), ImageInstance.running.is_(True), scope.clause(Host))
         .order_by(Host.hostname, ImageInstance.container_name)
     ).all()
     out: Dict[str, List[Tuple[ImageInstance, Host]]] = {}
@@ -82,13 +84,15 @@ def assessment_reason(inst: ImageInstance, image: Optional[Image], host_scan_ena
 
 
 def container_assessments(
-    db: DbSession, host_scan_enabled: bool, host_id: Optional[int] = None,
+    db: DbSession, host_scan_enabled: bool, host_id: Optional[int] = None, scope: AccessScope = FULL_ACCESS,
 ) -> List[Dict[str, Any]]:
-    """Calisan her container: {inst, host, image, reason}."""
+    """Calisan her container: {inst, host, image, reason}. Goruntuleyici: kendi sunuculari + kendi imajlari."""
     query = (
         select(ImageInstance, Host).join(Host, Host.id == ImageInstance.host_id)
         .where(ImageInstance.running.is_(True)).order_by(Host.hostname, ImageInstance.container_name)
     )
+    if not scope.unrestricted:
+        query = query.where(scope.clause(Host) | scope.image_clause(ImageInstance.platform_digest))
     if host_id is not None:
         query = query.where(ImageInstance.host_id == host_id)
     rows = db.execute(query).all()
@@ -117,15 +121,16 @@ def open_counts_by_digest(db: DbSession) -> Dict[str, Dict[str, int]]:
     return {d: {"open": o, "patch": p, "no_fix": n, "kev": k, "actionable": a} for d, o, p, n, k, a in rows}
 
 
-def image_coverage(db: DbSession, host_scan_enabled: bool = False) -> Dict[str, Any]:
+def image_coverage(db: DbSession, host_scan_enabled: bool = False, scope: AccessScope = FULL_ACCESS) -> Dict[str, Any]:
     """Coverage'a eklenen yeni siniflar: UNRESOLVED_REF, NOT_ASSESSED imajlar, EOL tabanli imajlar, tarama yasi."""
     now = dt.datetime.now(dt.timezone.utc)
-    current_refs = db.execute(select(RepoImageRef).where(RepoImageRef.is_current.is_(True))).scalars().all()
+    current_refs = db.execute(
+        select(RepoImageRef).where(RepoImageRef.is_current.is_(True), scope.clause(RepoImageRef))).scalars().all()
     unresolved = [r for r in current_refs if r.status == "unresolved"]
     unreachable = [r for r in current_refs if r.status == "resolved" and r.digest is None and r.resolve_error]
-    refd = digests_in_use(db)
+    refd = {d for d in digests_in_use(db) if scope.can_image(d)}
     images = db.execute(select(Image).where(Image.digest.in_(refd))).scalars().all() if refd else []
-    refs_by_digest = referenced_by_digest(db, list(refd))
+    refs_by_digest = referenced_by_digest(db, list(refd), scope)
     not_assessed = [i for i in images if i.status in ("not_assessed", "failed")]
     eosl = [i for i in images if i.eosl]
     stale = [
@@ -139,12 +144,12 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False) -> Dict[str, 
     names = get_repo_names(db, list(repo_ids))
     db_detail = (hb["mirror_trivy"].detail or {}) if "mirror_trivy" in hb else {}
     updated_at = db_detail.get("updated_at")
-    containers = container_assessments(db, host_scan_enabled)
+    containers = container_assessments(db, host_scan_enabled, scope=scope)
     return {
         "partial": [i for i in images if i.last_match_status in ("partial", "failed")],
         "containers_total": len(containers),
         "containers_not_assessed": [c for c in containers if c["reason"]],
-        "running_by_digest": running_by_digest(db, list(refd)),
+        "running_by_digest": running_by_digest(db, list(refd), scope),
         "enabled_seen": "image_scan" in hb or "mirror_trivy" in hb,
         "unresolved": unresolved, "unreachable": unreachable, "not_assessed": not_assessed, "eosl": eosl, "stale": stale,
         "refs_by_digest": refs_by_digest, "repo_names": names,
@@ -157,11 +162,11 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False) -> Dict[str, 
     }
 
 
-def host_coverage(db: DbSession, rhel_validated: bool = False) -> Dict[str, Any]:
+def host_coverage(db: DbSession, rhel_validated: bool = False, scope: AccessScope = FULL_ACCESS) -> Dict[str, Any]:
     """Coverage'a eklenen sunucu siniflari: EOL host, desteklenmeyen OS, 3. parti (NOT_ASSESSED) paketler,
     toplama hatalari (host anahtari uyusmazligi dahil), tarama yasi, PARTIAL taramalar."""
     now = dt.datetime.now(dt.timezone.utc)
-    hosts = db.execute(select(Host).order_by(Host.hostname)).scalars().all()
+    hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.hostname)).scalars().all()
     latest: Dict[int, HostScan] = {}
     for h in hosts:
         sc = db.execute(
@@ -183,7 +188,8 @@ def host_coverage(db: DbSession, rhel_validated: bool = False) -> Dict[str, Any]
     outdated = [h for h in hosts if h.collector_version is not None and h.collector_version < CURRENT_COLLECTOR_VERSION]
     no_images = [h for h in hosts if h.image_inventory_status in ("no_docker_access", "no_runtime", "partial", "error")]
     origin_rows = db.execute(
-        select(ImageInstance.origin, func.count()).where(ImageInstance.running.is_(True), ImageInstance.origin != "registry_verified")
+        select(ImageInstance.origin, func.count()).where(
+            ImageInstance.running.is_(True), ImageInstance.origin != "registry_verified", scope.clause(ImageInstance))
         .group_by(ImageInstance.origin).order_by(ImageInstance.origin)
     ).all()
     rhel_gated = [h for h in hosts if rhel_blocked(h.os_id, h.environment, rhel_validated)]

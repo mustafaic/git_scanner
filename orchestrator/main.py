@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
+from core.access import Audience, owner_recipients
 from core.digest import build_digest, digest_counts
 from core.digest_report import digest_list_filename, digest_list_xlsx
 from core.enrichment import enrich_findings
@@ -215,7 +216,7 @@ def _digest_due_after_hours(session: Any) -> float:
     return hours
 
 
-def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], List[str]]:
+def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Audience]:
     """master_prompt.md 5: 'SMTP sunucu parametreleri sunucu config'inde
     kalir' (core.config/env, BURADA) + 'kanallar admin tarafindan acilip
     kapatilir' (core.models.Setting, app/routes_settings.py'den yazilir).
@@ -227,11 +228,13 @@ def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Li
     smtp_settings = smtp_from_config(settings)
     if smtp_settings is None:
         return None, []
-    recipients, rejected = split_recipients(
-        [r for r in notif.get("recipients", []) if r], parse_domains(settings.smtp_allowed_recipient_domains))
+    domains = parse_domains(settings.smtp_allowed_recipient_domains)
+    recipients, rejected = split_recipients([r for r in notif.get("recipients", []) if r], domains)
     if rejected:
         LOG.warning(
             "%d e-posta alicisi SMTP_ALLOWED_RECIPIENT_DOMAINS disinda: gonderilmeyecek", len(rejected))
+    # Kaynak sahipleri (core/access.py): yalniz kendi kaynaklariyla ilgili bildirimleri alir.
+    recipients = Audience(recipients, owner_recipients(session, domains))
     if not recipients:
         return None, []
     smtp_settings.events = {**DEFAULT_NOTIFICATIONS["events"], **(notif.get("events") or {})}
@@ -594,17 +597,39 @@ def _send_daily_digest(
     # E-posta bicimi (Bildirimler sayfasi): yalniz ozet | ozet + ayrinti listesi eki (tek Excel dosyasi: sayilarin
     # arkasindaki bulgular, aciliyete gore sirali, core/digest_report.py). E-posta HTML + ayni icerikli duz metin;
     # Teams'e yalniz sayi giden metin.
-    attachments = None
-    if smtp_settings and notify_recipients and rules["email_format"] == "both":
-        filename = digest_list_filename(now, tz_name)
-        attachments = [(filename, digest_list_xlsx(session, counts, tz_name=tz_name, panel_url=panel_url))]
-    digest = build_digest(counts, panel_url=panel_url, tz_name=tz_name,
-                          attachment_name=attachments[0][0] if attachments else None)
-    record_and_maybe_send(
-        session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key, channel=CHANNEL_EMAIL,
-        recipients=notify_recipients, subject=digest["subject"], body=digest["body"], smtp_settings=smtp_settings,
-        attachments=attachments, html=digest["html"],
-    )
+    def send_email_digest(digest_counts_: dict, recipients: List[str]) -> dict:
+        attachments = None
+        if rules["email_format"] == "both":
+            filename = digest_list_filename(now, tz_name)
+            attachments = [(filename, digest_list_xlsx(session, digest_counts_, tz_name=tz_name, panel_url=panel_url))]
+        digest_ = build_digest(digest_counts_, panel_url=panel_url, tz_name=tz_name,
+                               attachment_name=attachments[0][0] if attachments else None)
+        record_and_maybe_send(
+            session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key, channel=CHANNEL_EMAIL,
+            recipients=recipients, subject=digest_["subject"], body=digest_["body"], smtp_settings=smtp_settings,
+            attachments=attachments, html=digest_["html"],
+        )
+        return digest_
+
+    digest = None
+    general = [r for r in notify_recipients or []]
+    if smtp_settings and general:
+        digest = send_email_digest(counts, general)
+    # Kaynak sahipleri: her biri YALNIZ kendi kaynaklarini kapsayan ayri bir ozet alir (genel listede de olan
+    # adres genel ozeti zaten aldi, tekrar gonderilmez).
+    if smtp_settings and smtp_settings.wants(EVENT_DAILY_DIGEST):
+        for owner in getattr(notify_recipients, "owners", ()):
+            if owner.email in general:
+                continue
+            try:
+                with session.begin_nested():
+                    owner_counts = digest_counts(session, window_start, images=images, servers=settings.host_scan_enabled,
+                                                 scope=rules["scope"], now=now, access=owner.scope)
+                    send_email_digest(owner_counts, [owner.email])
+            except Exception:  # noqa: BLE001 - bir sahibin ozeti digerlerini durdurmamali
+                LOG.exception("Kaynak sahibi ozeti gonderilemedi: user=%s", owner.username)
+    if digest is None:
+        digest = build_digest(counts, panel_url=panel_url, tz_name=tz_name)
     if teams_settings:
         # E-posta govdesi isim icerir; Teams'e AYRI, yalniz sayi iceren metin gider (docs/THREAT_MODEL.md 9).
         record_and_maybe_send_teams(

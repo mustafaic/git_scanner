@@ -36,10 +36,14 @@
 <div class="page-header">
   <div>
     <h2>{{ _("Özet") }}</h2>
-    <p class="page-sub">{{ _("Taranan tüm repo, imaj ve sunuculardaki açık bulguların durumu.") }}</p>
+    <p class="page-sub">{% if user.role == "admin" %}{{ _("Taranan tüm repo, imaj ve sunuculardaki açık bulguların durumu.") }}{% else %}{{ _("Sorumlu olduğunuz repo, imaj ve sunuculardaki açık bulguların durumu.") }}{% endif %}</p>
   </div>
   <div class="page-actions"><a class="btn" href="/scan-history">{{ _("Tarama geçmişi") }}</a></div>
 </div>
+
+{% if no_resources %}
+<div class="flash flash-info" role="status" id="no-resources">{{ i_info }}<div>{{ _("Size henüz kaynak atanmadı: panelde görebileceğiniz bir repo, sunucu ya da Docker imajı yok. Sorumlu olduğunuz kaynakların atanması için yöneticinize başvurun.") }}</div></div>
+{% endif %}
 
 {% if health.canary_failed %}
 <div class="flash flash-error" role="alert" id="canary-alert">{{ i_warn }}<div><strong>{{ _("Canary testi başarısız:") }}</strong> {{ _("sentetik advisory ile uçtan uca test bulgu üretemedi; hat yeni bulguları kaçırıyor olabilir.") }} <a href="/health">{{ _("Sistem sağlığı") }}</a></div></div>

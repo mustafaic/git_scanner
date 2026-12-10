@@ -31,6 +31,7 @@ from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
 from core.backup_crypto import encrypt_bytes, load_fernet_key
+from core.access import scope_for_user
 from core.config import load_settings
 from core.models import Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun, ScanTrigger, User
 from core.settings_store import DEFAULT_VIEWER_TRIGGER, VIEWER_TRIGGER_KEY, get_setting
@@ -114,7 +115,8 @@ def _parse_owner_repo(raw: str) -> Optional[tuple[str, str]]:
 
 
 def _repositories_context(db: DbSession, user: User) -> dict:
-    repos = db.execute(select(Repository).order_by(Repository.full_name)).scalars().all()
+    scope = scope_for_user(db, user)
+    repos = db.execute(select(Repository).where(scope.clause(Repository)).order_by(Repository.full_name)).scalars().all()
     viewer_trigger = {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})}
     can_trigger = user.role == "admin" or viewer_trigger.get("enabled", False)
     trigger_status = _trigger_status_by_repo(db, [r.github_repo_id for r in repos])
@@ -142,7 +144,7 @@ def list_repositories(
     context = _repositories_context(db, user)
     if checked is not None:
         repo = db.get(Repository, checked)
-        if repo is not None:
+        if repo is not None and scope_for_user(db, user).can_repo(repo.github_repo_id):
             context["flash_ok"] = _(
                 "{repo} için kontrol başlatıldı: GitHub'daki son commit'e bakılıyor. Yeni commit varsa taranır; "
                 "sonuç aşağıdaki \"Tarama durumu\" sütununda görünür."
@@ -238,7 +240,7 @@ def trigger_repository(
     _csrf: None = Depends(require_csrf),
 ):
     repo = db.get(Repository, repo_id)
-    if repo is None:
+    if repo is None or not scope_for_user(db, user).can_repo(repo_id):
         raise HTTPException(status_code=404, detail="repo bulunamadi")
     if repo.scan_excluded:
         raise HTTPException(status_code=400, detail="bu repo tarama politikasiyla haric tutulmus")

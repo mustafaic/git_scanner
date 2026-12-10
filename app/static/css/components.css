@@ -444,6 +444,8 @@ td code.secret, td .badge { font-variant-numeric: tabular-nums; }
 .digest-preview { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); font-family: var(--font-mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 40rem; }
 .checkbox-row { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0.2rem 0; }
 .checkbox-list { display: flex; flex-direction: column; gap: 0.15rem; margin: 0.3rem 0 0.5rem; }
+/* Kaynak atama listesi (Kullanicilar -> Kaynaklar): uzun liste kart icinde kayar. */
+.check-list { display: flex; flex-direction: column; gap: 0.15rem; max-height: 22rem; overflow-y: auto; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow-wrap: anywhere; }
 .input-sm { max-width: 120px; }
 .input-md { max-width: 480px; width: 100%; }
 

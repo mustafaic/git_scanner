@@ -32,6 +32,7 @@ from core.models import (  # noqa: E402
 )
 from core.notifications import SmtpSettings, TeamsSettings  # noqa: E402
 from cryptography.fernet import Fernet  # noqa: E402
+from tests.integration.ownership import grant_everything  # noqa: E402
 
 NOW = dt.datetime.now(dt.timezone.utc)
 DIGEST = "sha256:" + "d" * 64
@@ -153,6 +154,7 @@ def test_status_rules(session, kind, data, code):
 def test_viewer_and_missing_csrf_cannot_change_status(session, kind):
     base, model, _, f = kind
     viewer = _client(session, "viewer")
+    grant_everything(session, "a4-viewer")  # goruntuleyici yalniz sahibi oldugu kaynaklari gorur
     assert 'id="status-change"' not in viewer.get(f"{base}/{f.id}").text
     assert _post(viewer, base, f.id, new_status="IN_PROGRESS").status_code == 403
     admin = _client(session)
@@ -455,7 +457,7 @@ def _rows(response):
 
 def test_csv_exports_neutralise_spreadsheet_formulas(session):
     _seed_all(session)
-    client = _client(session, "viewer")
+    client = _client(session)
     host = _rows(client.get("/infra/host-findings/export.csv"))
     assert host[0]["host"] == "'" + EVIL and host[0]["owner"] == "'+takim" and host[0]["binary_packages"] == "openssl@3.0.1-1"
     image = _rows(client.get("/infra/findings/export.csv"))
@@ -467,7 +469,7 @@ def test_csv_exports_neutralise_spreadsheet_formulas(session):
 
 def test_json_exports_and_status_filter(session):
     _seed_all(session)
-    client = _client(session, "viewer")
+    client = _client(session)
     r = client.get("/infra/host-findings/export.json")
     assert "attachment" in r.headers["content-disposition"]
     row = r.json()[0]
@@ -613,7 +615,7 @@ def test_category_analytics_pages_show_their_own_findings_and_escape_names(sessi
     for row in [*session.execute(select(ImageFinding)).scalars(), *session.execute(select(HostFinding)).scalars()]:
         row.severity_cvss_score, row.fix_status, row.fix_version = 9.8, "PATCH_AVAILABLE", "9.9.9"
     session.commit()
-    client = _client(session, "viewer")
+    client = _client(session)
     # "Sahipler" (owner filtresi) 2026-12-06'da kaldirildi: eski parametre yok sayilir.
     redirect = client.get("/analytics?owner=a&b", follow_redirects=False)
     assert redirect.status_code == 303 and redirect.headers["location"] == "/analytics/repos"
@@ -629,7 +631,7 @@ def test_category_analytics_pages_show_their_own_findings_and_escape_names(sessi
 
 
 def test_empty_category_pages_render(session):
-    client = _client(session, "viewer")
+    client = _client(session)
     for path in ("/analytics/repos", "/analytics/images", "/analytics/servers", "/health"):
         assert client.get(path).status_code == 200, path
 
@@ -678,7 +680,7 @@ def test_health_page_flags_stale_failed_and_disabled_components(session, monkeyp
     for module in (routes_health, routes_dashboard):
         monkeypatch.setattr(module._settings, "host_scan_enabled", False)
         monkeypatch.setattr(module._settings, "image_scan_enabled", False)
-    client = _client(session, "viewer")
+    client = _client(session)
     page = client.get("/health").text
     assert 'id="canary-alert"' in page and "Repo tam eşleştirme gecikmiş." in page
     assert "1 sunucuda host anahtarı uyuşmuyor." in page and "Kapalı" in page and "db-01" in page
@@ -711,7 +713,7 @@ def test_package_search_lists_installed_hosts_and_images_without_any_finding(ses
                       platform_digest=DIGEST, origin="registry_verified", repo_digests=[], running=True),
     ])
     session.commit()
-    client = _client(session, "viewer")
+    client = _client(session)
     page = client.get("/blast-radius?q=OpenSSL").text
     section = page.split('id="inventory-search"')[1].split('id="repo-blast"')[0]
     assert "libssl3" in section and "3.0.2" in section and "openssl-vendor" in section and "3. parti" in section
@@ -740,7 +742,7 @@ def test_unsupported_runtime_appears_in_coverage_and_on_the_server_page(session)
     host = _host(session, "k8s-01")
     session.add(HostScan(host_id=host.id, status="success", details={"unsupported_runtime": "kubernetes_or_cri"}))
     session.commit()
-    client = _client(session, "viewer")
+    client = _client(session)
     for path in ("/coverage", f"/infra/servers/{host.id}"):
         assert "UNSUPPORTED_RUNTIME" in client.get(path).text, path
     assert "Kubernetes / CRI-O kurulu" in client.get("/coverage").text

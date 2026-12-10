@@ -16,6 +16,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     LargeBinary,
@@ -403,11 +404,38 @@ class User(Base):
     # olanlar rozetle". NULL = henuz hic ziyaret yok -> hicbir sey "yeni"
     # sayilmaz (ilk ziyarette tum gecmis bulgular yanlislikla yeni gorunmesin).
     last_dashboard_visit_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Kaynak sahipligi (2026-12-10): sahibi oldugu kaynaklarin bildirimleri bu adrese gider (core/access.py).
+    # NULL = kisisel bildirim yok. `notify_email` kullanicinin kendi tercihidir (Bildirimler sayfasi).
+    email: Mapped[Optional[str]] = mapped_column(String(254), nullable=True)
+    notify_email: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ResourceOwner(Base):
+    """Kaynak sahipligi (2026-12-10 kullanici istegi): kullanici <-> repo / imaj adi / sunucu. Goruntuleyici
+    yalniz sahibi oldugu kaynaklari gorur ve yalniz onlar icin bildirim alir (core/access.py). Anahtar
+    bicimleri: repo = github_repo_id, host = hosts.id, image = 'registry/depo' (etiketsiz)."""
+
+    __tablename__ = "resource_owners"
+    __table_args__ = (
+        UniqueConstraint("user_id", "resource_type", "resource_key", name="uq_resource_owners"),
+        CheckConstraint("resource_type in ('repo','image','host')", name="resource_owners_type_check"),
+        Index("ix_resource_owners_resource", "resource_type", "resource_key"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    resource_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    resource_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 

@@ -113,6 +113,11 @@ tam uygulanmadı — sadece sürüm pinleme var).
   dependency'si, UI gizleme değil) — `app/deps.py`.
 - Viewer HİÇBİR yazma uç noktasına erişemez (TEK istisna: kendi read-only
   API token'ı — ASSUMPTIONS.md #11, `tests/integration/test_app_panel_postgres.py::test_viewer_can_only_reach_own_token_write_endpoints_all_other_writes_blocked`).
+- Kaynak sahipliği (2026-12-10): viewer yalnız atanan kaynakları okur. Kapsam
+  tek yerde hesaplanır (`core/access.py::scope_for_user`) ve her liste, detay,
+  dışa aktarma, API (token sahibinin kapsamı) ve bildirimde uygulanır; kapsam
+  dışı detay/tarama kaydı 404 döner (varlığı sızdırılmaz). Testler:
+  `tests/integration/test_resource_owners_postgres.py`.
 - Her durum değişikliği/suppression/kullanıcı-rol-ayar/export audit
   log'a yazılır (`app/auth_service.py::record_audit`), append-only.
 - Suppression/FP/ACCEPTED_RISK SADECE admin + zorunlu gerekçe.

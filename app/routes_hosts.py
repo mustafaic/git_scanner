@@ -24,6 +24,7 @@ from app.finding_export import HOST_FIELDS, host_rows
 from app.list_sort import resolve_sort
 from app.routes_export import csv_response, json_response
 from app.infra_queries import container_assessments, open_counts_by_digest
+from core.access import KIND_HOST, delete_resource_owners, scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
@@ -82,12 +83,13 @@ def kill_switch_state(db: DbSession) -> dict:
 
 @router.get("/infra/servers")
 def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    hosts = db.execute(select(Host).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
+    scope = scope_for_user(db, user)
+    hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
     counts: Dict[int, Dict[str, int]] = {}
     for hid, total, patch, kev, actionable in db.execute(
         select(HostFinding.host_id, func.count(), func.count().filter(HostFinding.fix_status == "PATCH_AVAILABLE"),
                func.count().filter(HostFinding.kev.is_(True)), func.count().filter(actionable_clause(HostFinding)))
-        .where(HostFinding.lifecycle_status.in_(OPEN)).group_by(HostFinding.host_id)
+        .where(HostFinding.lifecycle_status.in_(OPEN), scope.clause(HostFinding)).group_by(HostFinding.host_id)
     ).all():
         counts[hid] = {"open": total, "patch": patch, "kev": kev, "actionable": actionable}
     latest = {}
@@ -205,6 +207,8 @@ def server_detail(
 ):
     page = max(page, 1)
     host = _host_or_404(db, host_id)
+    if not scope_for_user(db, user).can_host(host_id):
+        raise HTTPException(status_code=404, detail="sunucu bulunamadi")
     scans = db.execute(select(HostScan).where(HostScan.host_id == host_id).order_by(HostScan.id.desc()).limit(15)).scalars().all()
     latest = next((s for s in scans if s.status in ("success", "partial", "inventory")), None)
     containers = container_assessments(db, _settings.host_image_scan_enabled, host_id)[:500]
@@ -371,6 +375,7 @@ def server_delete(host_id: int, db: DbSession = Depends(get_db), user: User = De
     db.flush()
     orphaned = {d for row in used for d in row if d} - digests_in_use(db)
     detail["image_findings_closed"] = resolve_for_removed_host(db, orphaned)
+    detail["owners_removed"] = delete_resource_owners(db, KIND_HOST, host_id)
     db.delete(host)
     record_audit(db, user, "host_deleted", "host", str(host_id), detail)
     return RedirectResponse("/infra/servers", status_code=303)
@@ -405,7 +410,7 @@ def host_findings(
 ):
     page = max(page, 1)
     statuses = ["OPEN", "IN_PROGRESS", "REOPENED", "RESOLVED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK"]
-    query = select(HostFinding)
+    query = select(HostFinding).where(scope_for_user(db, user).clause(HostFinding))
     if status in statuses:
         query = query.where(HostFinding.lifecycle_status == status)
     else:
@@ -432,12 +437,12 @@ def host_findings(
 
 @router.get("/infra/host-findings/export.csv")
 def export_host_findings_csv(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    return csv_response(HOST_FIELDS, host_rows(db, status), "host_findings.csv")
+    return csv_response(HOST_FIELDS, host_rows(db, status, scope=scope_for_user(db, user)), "host_findings.csv")
 
 
 @router.get("/infra/host-findings/export.json")
 def export_host_findings_json(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    return json_response(host_rows(db, status), "host_findings.json")
+    return json_response(host_rows(db, status, scope=scope_for_user(db, user)), "host_findings.json")
 
 
 @router.post("/infra/host-findings/{finding_id}/status")
@@ -460,7 +465,7 @@ def update_host_finding_status(
 @router.get("/infra/host-findings/{finding_id}")
 def host_finding_detail(request: Request, finding_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     finding = db.get(HostFinding, finding_id)
-    if finding is None:
+    if finding is None or not scope_for_user(db, user).can_host(finding.host_id):
         raise HTTPException(status_code=404, detail="bulgu bulunamadi")
     host = db.get(Host, finding.host_id)
     events: List[HostFindingEvent] = db.execute(

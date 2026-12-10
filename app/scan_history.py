@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session as DbSession
 
 from app.i18n import N_
+from core.access import AccessScope, FULL_ACCESS
 from core.models import Host, Repository, ScanRun
 
 CATEGORY_RUN_TYPES: dict[str, tuple[str, ...]] = {
@@ -67,9 +68,38 @@ def annotate(db: DbSession, runs: list[ScanRun]) -> list[dict]:
     return out
 
 
-def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int = 50) -> tuple[list[dict], int]:
+def run_scope_clause(scope: AccessScope):
+    """Goruntuleyici yalniz kendi kaynaklarinin taramalarini gorur: repo kosulari `repo_id`, sunucu ve imaj
+    kosulari `details.host_id` / `details.digest` uzerinden. Kaynagi olmayan (toplu) kosular yalniz yoneticiye."""
+    if scope.unrestricted:
+        return true()
+    host_id = ScanRun.details["host_id"].astext
+    digest = ScanRun.details["digest"].astext
+    return or_(
+        scope.repo_clause(ScanRun.repo_id),
+        ScanRun.run_type.in_(CATEGORY_RUN_TYPES["host"]) & host_id.in_([str(h) for h in sorted(scope.host_ids)] or [""]),
+        ScanRun.run_type.in_(CATEGORY_RUN_TYPES["image"]) & digest.in_(sorted(scope.image_digests) or [""]),
+    )
+
+
+def run_allowed(run: ScanRun, scope: AccessScope) -> bool:
+    if scope.unrestricted:
+        return True
+    category = run_category(run.run_type)
+    details = run.details or {}
+    if category == "repo":
+        return run.repo_id is not None and scope.can_repo(run.repo_id)
+    if category == "host":
+        return scope.can_host(details.get("host_id"))
+    if category == "image":
+        return scope.can_image(details.get("digest"))
+    return False
+
+
+def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int = 50,
+              scope: AccessScope = FULL_ACCESS) -> tuple[list[dict], int]:
     run_types = CATEGORY_RUN_TYPES.get(category)
-    query = select(ScanRun)
+    query = select(ScanRun).where(run_scope_clause(scope))
     if run_types:
         query = query.where(ScanRun.run_type.in_(run_types))
     total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
@@ -79,8 +109,8 @@ def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int =
     return annotate(db, runs), total
 
 
-def last_run(db: DbSession, category: str) -> Optional[ScanRun]:
+def last_run(db: DbSession, category: str, scope: AccessScope = FULL_ACCESS) -> Optional[ScanRun]:
     run_types = CATEGORY_RUN_TYPES[category]
     return db.execute(
-        select(ScanRun).where(ScanRun.run_type.in_(run_types)).order_by(ScanRun.started_at.desc()).limit(1)
+        select(ScanRun).where(ScanRun.run_type.in_(run_types), run_scope_clause(scope)).order_by(ScanRun.started_at.desc()).limit(1)
     ).scalar_one_or_none()

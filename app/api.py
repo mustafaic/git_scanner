@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session as DbSession
 from app.finding_export import host_rows, image_rows, unified_rows
 from core import auth
 from core.db import session_scope
-from core.models import ApiToken, Finding, SecretFinding
+from core.access import AccessScope, scope_for_user
+from core.models import ApiToken, Finding, SecretFinding, User
 
 router = APIRouter(prefix="/api")
 
@@ -41,6 +42,15 @@ def require_api_token(request: Request, db: DbSession = Depends(_get_db)) -> Api
         raise HTTPException(status_code=401, detail="token suresi dolmus")
     token.last_used_at = now
     return token
+
+
+def _token_scope(db: DbSession, token: ApiToken) -> AccessScope:
+    """Token, sahibinin panel kapsamini tasir: goruntuleyici token'i yalniz kendi kaynaklarini doner. Sahibi
+    silinmis / pasif token hicbir sey gormez."""
+    owner = db.get(User, token.user_id)
+    if owner is None or not owner.is_active:
+        return AccessScope(unrestricted=False)
+    return scope_for_user(db, owner)
 
 
 def _finding_json(f: Finding) -> Dict[str, Any]:
@@ -72,7 +82,7 @@ def _secret_finding_json(s: SecretFinding) -> Dict[str, Any]:
 def api_list_findings(
     status: str = "", db: DbSession = Depends(_get_db), token: ApiToken = Depends(require_api_token)
 ) -> List[Dict[str, Any]]:
-    query = select(Finding)
+    query = select(Finding).where(_token_scope(db, token).clause(Finding))
     if status:
         query = query.where(Finding.lifecycle_status == status)
     else:
@@ -85,7 +95,7 @@ def api_list_findings(
 def api_list_secret_findings(
     status: str = "", db: DbSession = Depends(_get_db), token: ApiToken = Depends(require_api_token)
 ) -> List[Dict[str, Any]]:
-    query = select(SecretFinding)
+    query = select(SecretFinding).where(_token_scope(db, token).clause(SecretFinding))
     if status:
         query = query.where(SecretFinding.lifecycle_status == status)
     else:
@@ -101,14 +111,14 @@ API_LIMIT = 1000
 def api_list_image_findings(
     status: str = "", db: DbSession = Depends(_get_db), token: ApiToken = Depends(require_api_token)
 ) -> List[Dict[str, Any]]:
-    return image_rows(db, status, API_LIMIT)
+    return image_rows(db, status, API_LIMIT, _token_scope(db, token))
 
 
 @router.get("/host-findings")
 def api_list_host_findings(
     status: str = "", db: DbSession = Depends(_get_db), token: ApiToken = Depends(require_api_token)
 ) -> List[Dict[str, Any]]:
-    return host_rows(db, status, API_LIMIT)
+    return host_rows(db, status, API_LIMIT, _token_scope(db, token))
 
 
 @router.get("/all-findings")
@@ -116,4 +126,4 @@ def api_list_all_findings(
     status: str = "", source_type: str = "", db: DbSession = Depends(_get_db), token: ApiToken = Depends(require_api_token)
 ) -> List[Dict[str, Any]]:
     """Repo + imaj + sunucu birlesik gorunumu; `source_type` = repo | image | host."""
-    return unified_rows(db, status, source_type, API_LIMIT)
+    return unified_rows(db, status, source_type, API_LIMIT, _token_scope(db, token))

@@ -390,13 +390,23 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
 
 | | **viewer** | **admin** |
 |---|---|---|
-| Bulguları görmek | ✅ | ✅ |
-| Analitik / raporlar | ✅ | ✅ |
+| Bulguları görmek | ✅ yalnız sahibi olduğu kaynaklar | ✅ tümü |
+| Analitik / raporlar | ✅ yalnız sahibi olduğu kaynaklar | ✅ tümü |
+| E-posta bildirimi | ✅ yalnız sahibi olduğu kaynaklar | genel alıcı listesiyle |
 | Bulgu durumu değiştirmek | ❌ | ✅ (gerekçe zorunlu) |
 | Repo ekleme / taramadan çıkarma | ❌ | ✅ |
 | Kullanıcı / ayar yönetimi | ❌ | ✅ |
 | Kendi salt-okunur API token'ı | ✅ | ✅ |
 
+- **Kaynak sahipliği (2026-12-10):** yönetici her kullanıcıya sorumlu olduğu
+  repoları, sunucuları ve Docker imajlarını (imaj adıyla, etiketsiz) atar
+  (`/users` → "Kaynaklar"). Görüntüleyici panelde, dışa aktarmada ve API'de
+  yalnız bunları görür; atanan repoların Dockerfile/compose'undaki ve atanan
+  sunucularda çalışan imajlar otomatik dahildir. Hiç kaynak atanmamış
+  görüntüleyici hiçbir veri görmez. E-posta adresi girilen görüntüleyici,
+  kendi kaynaklarındaki kritik bulguları ve yalnız kendi kaynaklarını
+  kapsayan günlük özeti alır (Bildirimler sayfasındaki olay seçimi ve kapsam
+  geçerlidir; kişi kendi sayfasından kapatabilir).
 - Yetki kontrolü **sunucu tarafında** zorlanır; arayüzde bir düğmeyi
   saklamakla yetinilmez (doğrudan istek atmak da 403 döner, bu testlerle
   doğrulanmıştır).

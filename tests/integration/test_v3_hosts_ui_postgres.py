@@ -26,6 +26,7 @@ if DATABASE_URL:
     from app.main import app
     from core import auth
     from core.host_validation import parse_host_key
+    from tests.integration.ownership import grant_everything
     from core.models import (
         AuditLog, CollectionJob, Host, HostFinding, HostScan, ImageInstance, RawCollection, Setting, SystemHeartbeat, User,
     )
@@ -114,7 +115,9 @@ def test_pages_require_login():
 def test_viewer_can_read_but_cannot_modify(engine):
     hid = _seed_host(engine)
     c = _client(engine, "viewer")
+    grant_everything(engine, "viewer1")  # goruntuleyici yalniz sahibi oldugu sunuculari gorur
     assert c.get("/infra/servers").status_code == 200 and c.get(f"/infra/servers/{hid}").status_code == 200
+    assert "web-01" in c.get("/infra/servers").text
     assert c.get("/infra/servers/new", follow_redirects=False).status_code in (302, 303, 401, 403)
     for path in (f"/infra/servers/{hid}/toggle", f"/infra/servers/{hid}/delete", f"/infra/servers/{hid}/scan-now", "/infra/servers/kill-switch"):
         assert _post(c, path, {"stopped": "1"}).status_code in (302, 303, 401, 403), path
@@ -172,7 +175,7 @@ def test_duplicate_hostname_is_rejected_cleanly(engine):
 
 def test_detail_shows_pinned_fingerprint_eol_third_party_and_hides_low_severity(engine):
     hid = _seed_host(engine)
-    c = _client(engine, "viewer")
+    c = _client(engine)
     r = c.get(f"/infra/servers/{hid}")
     assert r.status_code == 200
     assert parse_host_key(_key())[2] in r.text and "EOL" in r.text and "docker-ce" in r.text
@@ -187,7 +190,7 @@ def test_server_detail_has_no_motor_column_and_supports_sort_and_severity_filter
     """Kullanici geri bildirimi: listelerde 'Motor' sutunu gereksiz -- kaldirildi, yerine
     sutun bazli siralama ve onem derecesi filtresi geldi."""
     hid = _seed_host(engine)
-    c = _client(engine, "viewer")
+    c = _client(engine)
     page = c.get(f"/infra/servers/{hid}?show=all").text
     assert "<th>Motor</th>" not in page and "Trivy + Grype" not in page
     assert "sort=severity" in page and "sort=package" in page
@@ -204,7 +207,7 @@ def test_untrusted_text_is_escaped_everywhere(engine):
     S = sessionmaker(bind=engine, future=True)
     with S() as s:
         fid = s.execute(select(HostFinding.id).where(HostFinding.canonical_vulnerability_id == "CVE-2099-0001")).scalar_one()
-    c = _client(engine, "viewer")
+    c = _client(engine)
     for p in (f"/infra/servers/{hid}", "/infra/host-findings", f"/infra/host-findings/{fid}", "/blast-radius?q=CVE-2099-0001", "/infra/servers"):
         r = c.get(p)
         assert r.status_code == 200 and XSS not in r.text, p
@@ -292,6 +295,7 @@ def test_viewer_and_missing_csrf_cannot_accept_inventory(engine):
     hid = _seed_host(engine)
     _, new_id = _gated_scan(engine, hid)
     viewer = _client(engine, "viewer")
+    grant_everything(engine, "viewer1")
     assert _post(viewer, f"/infra/servers/{hid}/accept-inventory", {"scan_id": str(new_id)}).status_code in (302, 303, 401, 403)
     assert "Envanteri taban olarak kabul et" not in viewer.get(f"/infra/servers/{hid}").text
     admin = _client(engine)
@@ -310,7 +314,7 @@ def test_containers_eol_and_new_coverage_classes_are_shown_and_escaped(engine):
         s.add(ImageInstance(host_id=hid, container_name=XSS, runtime="docker", image_ref=XSS, image_id="sha256:" + "a" * 64,
                             origin="registry_not_allowed", size_bytes=2097152))
         s.commit()
-    c = _client(engine, "viewer")
+    c = _client(engine)
     detail = c.get(f"/infra/servers/{hid}").text
     assert XSS not in detail and "registry_not_allowed" in detail and "2.0 MiB" in detail and "eski toplayıcı" in detail
     assert "EOL_UNKNOWN" in c.get("/infra/servers").text or "EOL" in c.get("/infra/servers").text
@@ -350,7 +354,7 @@ def test_kill_switch_toggle_banner_and_audit(engine):
 
 def test_host_findings_list_default_view_and_filters(engine):
     _seed_host(engine)
-    c = _client(engine, "viewer")
+    c = _client(engine)
     r = c.get("/infra/host-findings")
     assert "CVE-2099-0001" in r.text and "CVE-2099-0002" not in r.text and "bulgu bu görünümde gizli" in r.text
     assert "CVE-2099-0002" not in c.get("/infra/host-findings?view=risk").text  # CVSS 3.0, KEV degil
@@ -363,7 +367,7 @@ def test_host_findings_list_default_view_and_filters(engine):
 
 def test_host_findings_list_has_no_motor_column_and_supports_sort_and_severity_filter(engine):
     _seed_host(engine)
-    c = _client(engine, "viewer")
+    c = _client(engine)
     page = c.get("/infra/host-findings?show=all").text
     assert "<th>Motor</th>" not in page
     asc = c.get("/infra/host-findings?show=all&sort=severity&dir=asc").text
@@ -381,7 +385,7 @@ def test_coverage_shows_host_classes_and_key_mismatch_alert(engine):
                   last_collect_at=dt.datetime.now(dt.timezone.utc))
         s.add(h2)
         s.commit()
-    r = _client(engine, "viewer").get("/coverage")
+    r = _client(engine).get("/coverage")
     assert r.status_code == 200 and 'id="host-coverage"' in r.text
     assert "EOL işletim sistemi" in r.text and "docker-ce" in r.text and "HOST ANAHTARI UYUŞMUYOR" in r.text and "bad-key" in r.text
     ov = _client_overview(engine)
@@ -394,17 +398,17 @@ def _client_overview(engine):
         s.execute(text("DELETE FROM sessions"))
         s.execute(text("DELETE FROM users"))
         s.commit()
-    return _client(engine, "viewer").get("/infra").text
+    return _client(engine).get("/infra").text
 
 
 def test_blast_radius_includes_hosts(engine):
     _seed_host(engine)
-    r = _client(engine, "viewer").get("/blast-radius?q=CVE-2099-0002")
+    r = _client(engine).get("/blast-radius?q=CVE-2099-0002")
     assert r.status_code == 200 and 'id="host-blast"' in r.text and "web-01" in r.text and "1</strong> sunucu etkileniyor" in r.text
 
 
 def test_overview_without_hosts_renders(engine):
-    r = _client(engine, "viewer").get("/infra")
+    r = _client(engine).get("/infra")
     assert r.status_code == 200 and 'id="host-health"' in r.text
 
 

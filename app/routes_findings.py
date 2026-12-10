@@ -18,6 +18,7 @@ from app.csrf import require_csrf
 from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
 from app.list_filters import SCA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from app.list_sort import resolve_sort
+from core.access import scope_for_user
 from core.finding_actions import MANUAL_ALLOWED_STATUSES
 from core.models import Finding, FindingEvent, FindingSource, ScanRun, User
 from core.settings_store import SLA_DAYS_KEY, get_setting
@@ -53,7 +54,7 @@ def list_findings(
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
-    query = select(Finding)
+    query = select(Finding).where(scope_for_user(db, user).clause(Finding))
     if status:
         query = query.where(Finding.lifecycle_status == status)
     else:
@@ -86,7 +87,7 @@ def list_findings(
 @router.get("/findings/{finding_id}")
 def finding_detail(request: Request, finding_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     finding = db.get(Finding, finding_id)
-    if finding is None:
+    if finding is None or not scope_for_user(db, user).can_repo(finding.repo_id):
         raise HTTPException(status_code=404, detail="bulgu bulunamadi")
     repo_names = get_repo_names(db, [finding.repo_id])
     events = db.execute(

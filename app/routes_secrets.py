@@ -17,6 +17,7 @@ from starlette.requests import Request
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
+from core.access import scope_for_user
 from core.models import SecretFinding, SecretFindingEvent, User
 
 router = APIRouter()
@@ -26,7 +27,7 @@ _MANUAL_ALLOWED_STATUSES = {"OPEN", "ROTATED", "FALSE_POSITIVE", "ACCEPTED_RISK"
 
 @router.get("/secrets")
 def list_secrets(request: Request, status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    query = select(SecretFinding)
+    query = select(SecretFinding).where(scope_for_user(db, user).clause(SecretFinding))
     if status:
         query = query.where(SecretFinding.lifecycle_status == status)
     else:
@@ -45,7 +46,7 @@ def list_secrets(request: Request, status: str = "", db: DbSession = Depends(get
 @router.get("/secrets/{secret_id}")
 def secret_detail(request: Request, secret_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     secret = db.get(SecretFinding, secret_id)
-    if secret is None:
+    if secret is None or not scope_for_user(db, user).can_repo(secret.repo_id):
         raise HTTPException(status_code=404, detail="secret bulgusu bulunamadi")
     repo_names = get_repo_names(db, [secret.repo_id])
     events = db.execute(

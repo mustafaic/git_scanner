@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.i18n import N_, gettext as _
+from core.access import AccessScope, FULL_ACCESS
 from core.health import STATUS_NEVER, STATUS_OK, STATUS_STALE, component_status, components
 from core.models import AdvisoryMirrorSync, CollectionJob, Host, Job, SystemHeartbeat
 from core.schedule import effective_digest_interval_hours, effective_scan_schedule
@@ -21,8 +22,10 @@ def _age(now: dt.datetime, ts: Optional[dt.datetime]) -> Optional[int]:
     return None if ts is None else max(int((now - ts).total_seconds()), 0)
 
 
-def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None) -> Dict[str, Any]:
-    """`problems`: insan icin kisa sorun listesi; bos = bilinen sorun yok."""
+def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None,
+                 scope: AccessScope = FULL_ACCESS) -> Dict[str, Any]:
+    """`problems`: insan icin kisa sorun listesi; bos = bilinen sorun yok. Sunucu listesi kapsamla sinirli
+    (goruntuleyici yalniz kendi sunucularini gorur); bilesen/kuyruk sagligi sistem geneli ve isimsizdir."""
     now = now or dt.datetime.now(dt.timezone.utc)
     heartbeats = {h.component: h for h in db.execute(select(SystemHeartbeat)).scalars()}
     problems: List[str] = []
@@ -84,7 +87,8 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
 
     kill = get_setting(db, HOST_KILL_SWITCH_KEY, default={}) or {}
     failed_hosts = db.execute(
-        select(Host).where(Host.enabled.is_(True), Host.last_collect_status == "failed").order_by(Host.hostname)
+        select(Host).where(Host.enabled.is_(True), Host.last_collect_status == "failed", scope.clause(Host))
+        .order_by(Host.hostname)
     ).scalars().all()
     if kill.get("stopped"):
         problems.append(_("Kill-switch açık: sunucu taramaları durdurulmuş."))

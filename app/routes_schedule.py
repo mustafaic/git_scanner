@@ -21,6 +21,7 @@ from app.deps import get_db, render_page, require_admin, require_user
 from app.i18n import N_, gettext as _
 from app.routes_settings import _settings
 from app.time_display import local_window_to_utc, utc_window_to_local
+from core.access import AccessScope, FULL_ACCESS, scope_for_user
 from core.health import components
 from core.host_schedule import PERMANENT_ERRORS, PERMANENT_RETRY_HOURS, TRANSIENT_RETRY_MINUTES
 from core.digest import image_labels
@@ -61,9 +62,10 @@ def _job(key: str, title: str, desc: str, hours: float, *, beat: str, beats: Dic
             "next": _next(last, hours) if enabled else None, "enabled": enabled, "off_reason": off_reason}
 
 
-def _host_rows(db: DbSession, min_interval: float, default_window: str, kill_on: bool, now: dt.datetime) -> List[dict]:
+def _host_rows(db: DbSession, min_interval: float, default_window: str, kill_on: bool, now: dt.datetime,
+               scope: AccessScope = FULL_ACCESS) -> List[dict]:
     rows = []
-    for h in db.execute(select(Host).order_by(Host.environment.desc(), Host.hostname)).scalars():
+    for h in db.execute(select(Host).where(scope.clause(Host)).order_by(Host.environment.desc(), Host.hostname)).scalars():
         window_utc = h.maintenance_window or default_window
         window_source = "own" if h.maintenance_window else ("default" if default_window else "none")
         every = max(h.scan_frequency_hours, min_interval)
@@ -94,12 +96,15 @@ def _host_rows(db: DbSession, min_interval: float, default_window: str, kill_on:
     return rows
 
 
-def _scope_context(db: DbSession) -> Dict[str, Any]:
+def _scope_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> Dict[str, Any]:
     """"Taranacak kaynaklar" (2026-12-06): repo / imaj / sunucu icin taramadan muaf tutma tek yerde.
-    Mekanizmalar mevcut alanlar: repositories.scan_excluded, images.scan_excluded, hosts.enabled."""
-    repos = db.execute(select(Repository).order_by(Repository.is_active.desc(), Repository.full_name)).scalars().all()
-    images = db.execute(select(Image).order_by(Image.scan_excluded.desc(), Image.created_at.desc()).limit(500)).scalars().all()
-    hosts = db.execute(select(Host).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
+    Mekanizmalar mevcut alanlar: repositories.scan_excluded, images.scan_excluded, hosts.enabled.
+    Goruntuleyici yalniz kendi kaynaklarini gorur."""
+    repos = db.execute(select(Repository).where(scope.clause(Repository))
+                       .order_by(Repository.is_active.desc(), Repository.full_name)).scalars().all()
+    images = db.execute(select(Image).where(scope.clause(Image))
+                        .order_by(Image.scan_excluded.desc(), Image.created_at.desc()).limit(500)).scalars().all()
+    hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
     return {
         "repos": repos,
         "repos_excluded": sum(1 for r in repos if r.scan_excluded),
@@ -120,7 +125,7 @@ def _window_hours(local_window: str) -> tuple:
     return start, end
 
 
-def _schedule_context(db: DbSession) -> dict:
+def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     sched = effective_scan_schedule(db, _settings)
     beats = _beats(db)
@@ -193,7 +198,7 @@ def _schedule_context(db: DbSession) -> dict:
         "window_start": window_start,
         "window_end": window_end,
         "hour_options": sorted(hour_options),
-        "scope": _scope_context(db),
+        "scope": _scope_context(db, scope),
         "groups": groups,
         "technical": technical,
         "sched": sched,
@@ -201,7 +206,7 @@ def _schedule_context(db: DbSession) -> dict:
         "bounds": {k: field_bounds(k) for k in SCAN_SCHEDULE_FIELDS},
         "defaults": {k: v.value for k, v in effective_scan_schedule(None, _settings).items()},
         "SOURCE_PANEL": SOURCE_PANEL,
-        "host_rows": _host_rows(db, min_interval, default_window, kill_on, now),
+        "host_rows": _host_rows(db, min_interval, default_window, kill_on, now, scope),
         "host_scan_enabled": _settings.host_scan_enabled,
         "host_dry": _settings.host_dry_inventory,
         "kill": kill,
@@ -216,7 +221,8 @@ def _schedule_context(db: DbSession) -> dict:
 
 
 def _page(request: Request, db: DbSession, user: User, *, status_code: int = 200, **extra: Any):
-    return render_page(request, "schedule.html", {**_schedule_context(db), **extra}, user=user, status_code=status_code)
+    return render_page(request, "schedule.html", {**_schedule_context(db, scope_for_user(db, user)), **extra}, user=user,
+                       status_code=status_code)
 
 
 @router.get("/schedule")

@@ -21,6 +21,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from core.access import KIND_HOST, KIND_IMAGE, KIND_REPO, recipients_for
 from core.digest import fmt_time, tz_label
 from core.models import (
     Finding, FindingEvent, Host, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent, ImageInstance,
@@ -50,6 +51,9 @@ class Item:
     # "Yalniz yamasi yayimlanmislar" kapsami (Bildirimler sayfasi) kanal basina bu alana bakar; None = yama
     # kavrami yok (ör. host anahtari uyusmazligi) -> her zaman gonderilir.
     fix_status: Optional[str] = None
+    # Kaynak (core/access.py): kaynak sahipleri yalniz kendi kaynaklarinin ogelerini alir. None = yalniz genel alicilar.
+    kind: Optional[str] = None
+    resource: Any = None
 
 
 def _clean(value: Any, limit: int = 120) -> str:
@@ -90,7 +94,7 @@ def critical_items(session: Session, since: dt.datetime) -> List[Item]:
         items.append(Item(
             f"infra:host:{f.id}",
             f"[sunucu] {_clean(where)}: {_clean(f.canonical_vulnerability_id)} {_clean(f.source_package)} "
-            f"{_clean(f.version)} ({_severity(f)})", f.fix_status))
+            f"{_clean(f.version)} ({_severity(f)})", f.fix_status, KIND_HOST, f.host_id))
     image_rows = _critical_rows(session, ImageFinding, ImageFindingEvent, since)
     running: Dict[str, List[str]] = {}
     if image_rows:
@@ -108,7 +112,7 @@ def critical_items(session: Session, since: dt.datetime) -> List[Item]:
         items.append(Item(
             f"infra:image:{f.id}",
             f"[imaj] {f.image_digest[:19]} ({_clean(where, 300)}): {_clean(f.canonical_vulnerability_id)} "
-            f"{_clean(f.package_name)} {_clean(f.version)} ({_severity(f)})", f.fix_status))
+            f"{_clean(f.package_name)} {_clean(f.version)} ({_severity(f)})", f.fix_status, KIND_IMAGE, f.image_digest))
     return items
 
 
@@ -119,6 +123,7 @@ def host_key_items(session: Session) -> List[Item]:
     return [Item(
         f"hostkey:{h.id}:{(h.last_collect_at or dt.datetime.now(dt.timezone.utc)).date().isoformat()}",
         f"{_clean(h.hostname)} ({h.environment}, {_clean(h.ip, 64)}): host anahtarı pinli anahtarla uyuşmuyor",
+        kind=KIND_HOST, resource=h.id,
     ) for h in rows]
 
 
@@ -207,8 +212,16 @@ def send_batch(
     if smtp is not None and smtp.wants(event_type):
         email_items = _for_channel(items, smtp)
         if email_items:
-            for recipient in recipients:
+            general = list(recipients)
+            for recipient in general:
                 sent["email"] += _deliver(session, event_type, email_items, CHANNEL_EMAIL, recipient, email(recipient))
+            # Kaynak sahipleri: yalniz kendi kaynaklarinin ogeleri (genel listede olan adres zaten hepsini aldi).
+            for owner in getattr(recipients, "owners", ()):
+                if owner.email in general:
+                    continue
+                own = [i for i in email_items if i.kind is not None and owner.scope.allows(i.kind, i.resource)]
+                if own:
+                    sent["email"] += _deliver(session, event_type, own, CHANNEL_EMAIL, owner.email, email(owner.email))
     if teams is not None and teams.webhook_url and teams.events.get(event_type, False):
         def post(fresh: List[Item]) -> None:  # DIS HIZMET: varlik/paket/CVE adi YOK
             send_teams_message(teams.webhook_url, teams_title,
@@ -291,7 +304,8 @@ def notify_sca_fix_published(
                                            fix_published=True)
             sent += record_and_maybe_send(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}", channel=CHANNEL_EMAIL,
-                recipients=list(recipients), subject=subject, body=body, smtp_settings=smtp)
+                recipients=recipients_for(recipients, KIND_REPO, finding.repo_id), subject=subject, body=body,
+                smtp_settings=smtp)
         if teams:
             text = build_minimal_teams_text(EVENT_CRITICAL_SCA_FINDING, panel_base_url=panel_base_url)
             sent += record_and_maybe_send_teams(

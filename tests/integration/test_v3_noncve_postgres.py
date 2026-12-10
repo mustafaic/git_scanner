@@ -129,7 +129,7 @@ def test_non_cve_findings_visible_in_default_view_listing_export_and_search(engi
 
     sf, _ = _run(engine, tmp_path)
     with sf() as s:
-        s.add(User(username="v1", password_hash=auth.hash_password("Str0ng!Passw0rd#2026"), role="viewer", is_active=True))
+        s.add(User(username="v1", password_hash=auth.hash_password("Str0ng!Passw0rd#2026"), role="admin", is_active=True))  # sahiplikten bagimsiz: tum veri
         s.commit()
         scored_low = {f.canonical_vulnerability_id for f in s.query(Finding).all()
                       if f.severity_cvss_score is not None and float(f.severity_cvss_score) < 7}

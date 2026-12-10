@@ -35,6 +35,7 @@ from core.digest import (
     CATEGORY_LABELS, DUE_SOON_DAYS, PATCH_AVAILABLE, DigestItem, _aware, _scope_line, _tz, failed_host_scans,
     failed_repo_scans, fmt_time, scanned_sources, source_names, totals, tz_label, urgency_key,
 )
+from core.access import AccessScope, FULL_ACCESS
 from core.models import Host, HostScan, ImageInstance, Repository, ScanRun
 from core.sla import merged_sla_days
 
@@ -177,18 +178,20 @@ def _scanned_sources(session: Session, counts: Dict[str, Any], *, images: bool, 
     return rows
 
 
-def _not_scanned(session: Session, since: dt.datetime, *, images: bool, servers: bool) -> List[List[Any]]:
-    """Ozetteki "Taranamadi" satirinin ayrintisi: [ne, kaynak, zaman, durum]. IP yazilmaz."""
+def _not_scanned(session: Session, since: dt.datetime, *, images: bool, servers: bool,
+                 access: AccessScope = FULL_ACCESS) -> List[List[Any]]:
+    """Ozetteki "Taranamadi" satirinin ayrintisi: [ne, kaynak, zaman, durum]. IP yazilmaz. Sahip ozetinde yalniz
+    kendi kaynaklari."""
     rows: List[List[Any]] = []
     # Ozetle AYNI kural (core/digest.py): donemdeki SON denemesi basarisiz olan kaynaklar; sonradan duzelen yok.
-    failed_repos = failed_repo_scans(session, since)
+    failed_repos = {r: st for r, st in failed_repo_scans(session, since).items() if access.can_repo(r)}
     if failed_repos:
         for repo_id, name in session.execute(select(Repository.github_repo_id, Repository.full_name)
                                              .where(Repository.github_repo_id.in_(failed_repos))).all():
             last = session.execute(select(func.max(ScanRun.started_at)).where(ScanRun.repo_id == repo_id)).scalar_one()
             rows.append(["Repo taraması", name, last, "başarısız" if failed_repos[repo_id] == "failed" else "kısmi"])
     if servers:
-        failed_hosts = failed_host_scans(session, since)
+        failed_hosts = {h: st for h, st in failed_host_scans(session, since).items() if access.can_host(h)}
         if failed_hosts:
             for host_id, hostname in session.execute(select(Host.id, Host.hostname)
                                                      .where(Host.id.in_(failed_hosts))).all():
@@ -200,7 +203,7 @@ def _not_scanned(session: Session, since: dt.datetime, *, images: bool, servers:
         for hostname, container, ref in session.execute(
             select(Host.hostname, ImageInstance.container_name, ImageInstance.image_ref)
             .join(Host, Host.id == ImageInstance.host_id)
-            .where(ImageInstance.running.is_(True), ImageInstance.platform_digest.is_(None))
+            .where(ImageInstance.running.is_(True), ImageInstance.platform_digest.is_(None), access.clause(ImageInstance))
             .order_by(Host.hostname, ImageInstance.container_name)
         ).all():
             rows.append(["Çalışan container", f"{hostname} / {container}", None, f"imaj değerlendirilemedi: {ref}"])
@@ -226,7 +229,7 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
     _put(ws, 1, 1, "Günlük Güvenlik Özeti", font=_TITLE_FONT)
     _put(ws, 2, 1, f"Rapor zamanı: {fmt_time(now, tz_name)} ({tz_label(tz_name)})", font=_MUTED_FONT)
     _put(ws, 3, 1, f"Kapsanan dönem: {fmt_time(since, tz_name)} – {fmt_time(now, tz_name)}", font=_MUTED_FONT)
-    _put(ws, 4, 1, _scope_line(counts.get("scope", "all")), font=_MUTED_FONT)
+    _put(ws, 4, 1, _scope_line(counts.get("scope", "all"), bool(counts.get("owner_scope"))), font=_MUTED_FONT)
     row = 5
     if panel_url:
         link = f"{panel_url.rstrip('/')}/"
@@ -452,7 +455,8 @@ def digest_list_xlsx(session: Session, counts: Dict[str, Any], *, tz_name: str =
     _open_sheet(wb.create_sheet(f"Açık bulgular ({len(rows['open'])})"), rows["open"], tz_name)
     _closed_sheet(wb.create_sheet(f"Kapananlar ({len(rows['closed'])})"), rows["closed"], tz_name)
     _coverage_sheet(wb.create_sheet("Kapsam"), _scanned_sources(session, counts, images=images, servers=servers),
-                    _not_scanned(session, since, images=images, servers=servers), rows["stale"], tz_name)
+                    _not_scanned(session, since, images=images, servers=servers,
+                                 access=counts.get("access") or FULL_ACCESS), rows["stale"], tz_name)
     out = BytesIO()
     wb.save(out)
     return out.getvalue()

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<a class="back-link" href="/users">{{ _("&larr; Kullanıcılar") }}</a>
+<div class="page-header"><h2>{{ _("%(user)s: sahip olduğu kaynaklar", user=target.username) }}</h2></div>
+<p class="page-sub">{% if target.role == "admin" %}{{ _("Bu kullanıcı yönetici: tüm kaynakları görür; buradaki atama görünürlüğü değiştirmez.") }}{% else %}{{ _("Bu kullanıcı panelde yalnız burada işaretli kaynakların verilerini görür ve yalnız onlar için bildirim alır.") }}{% endif %}</p>
+{% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
+
+{% macro resource_card(kind, title, hint, rows) -%}
+<div class="card">
+  <h3>{{ title }} <span class="muted">({{ owned[kind] | length }} / {{ rows | length }})</span></h3>
+  <p class="hint">{{ hint }}</p>
+  {% if rows %}
+  <div class="check-list">
+    {% for r in rows %}
+    <label class="checkbox-row"><input type="checkbox" name="{{ kind }}" value="{{ r.key }}" {% if r.key in owned[kind] %}checked{% endif %}> {{ r.label }}{% if r.missing %} <span class="badge badge-neutral" title="{{ _('Kaynak artık bulunamıyor (silinmiş ya da artık kullanılmıyor). İşareti kaldırarak atamayı silebilirsiniz.') }}">{{ _("bulunamadı") }}</span>{% endif %}</label>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">{{ _("Henüz kayıtlı kaynak yok.") }}</p>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+<form method="post" action="/users/{{ target.id }}/resources">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="card">
+    <h3>{{ _("Bildirim adresi") }}</h3>
+    <label for="email">{{ _("E-posta") }}</label>
+    <input class="input-md" type="email" id="email" name="email" value="{{ target.email or '' }}" autocomplete="off">
+    <p class="hint">{{ _("Sahibi olduğu kaynaklardaki kritik bulgular ve kendi kaynaklarını kapsayan günlük özet bu adrese gider (Bildirimler sayfasında e-posta kanalı açıksa). Boş bırakılırsa kişisel bildirim gönderilmez.") }}{% if mail_domains %} {{ _("İzinli alan adları: %(d)s.", d=mail_domains | join(", ")) }}{% endif %}</p>
+  </div>
+  <div class="analytics-grid">
+    {{ resource_card("repo", _("Repolar"), _("SCA ve secret bulguları, tarama geçmişi."), choices.repo) }}
+    {{ resource_card("host", _("Sunucular"), _("Sunucu bulguları; sunucuda çalışan container imajları da dahildir."), choices.host) }}
+    {{ resource_card("image", _("Docker imajları"), _("İmaj adına göre atanır (etiketsiz): yeni sürümleri de bu kullanıcıya düşer."), choices.image) }}
+  </div>
+  <p class="hint">{% if target.role != "admin" %}{{ _("Şu an kapsamdaki imaj sürümü (digest) sayısı: %(n)d. Atanan repoların Dockerfile/compose dosyalarındaki ve atanan sunucularda çalışan imajlar otomatik dahil edilir.", n=image_digest_count) }}{% endif %}</p>
+  <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+</form>
+{% endblock %}

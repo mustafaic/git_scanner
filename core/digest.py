@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from core.access import AccessScope, FULL_ACCESS
 from core.models import (
     Finding, FindingEvent, Host, HostFinding, HostFindingEvent, HostScan, Image, ImageFinding, ImageFindingEvent,
     ImageInstance, Job, RepoImageRef, Repository, ScanRun, SystemHeartbeat,
@@ -222,13 +223,13 @@ def _scanned_source(key: str, model: Any) -> Any:
 
 def category_items(
     session: Session, key: str, since: dt.datetime, patchable: bool, *,
-    sla_days: Optional[Dict[str, int]] = None, today: Optional[dt.date] = None,
+    sla_days: Optional[Dict[str, int]] = None, today: Optional[dt.date] = None, access: AccessScope = FULL_ACCESS,
 ) -> Dict[str, List[DigestItem]]:
     """{'open': [...], 'closed': [...], 'stale': [...]}: ozet sayilari bu listelerden sayilir, ayrinti listesi de
     bunlari yazar. 'stale' = taramadan cikarilmis kaynaklarda kalan acik bulgular (sayilara girmez)."""
     model, event_model = _MODELS[key]
     sla_days = merged_sla_days(sla_days) if sla_days is not None else merged_sla_days(get_setting(session, SLA_DAYS_KEY))
-    conds = [model.severity_cvss_score >= HIGH_CVSS_MIN]
+    conds = [model.severity_cvss_score >= HIGH_CVSS_MIN, access.clause(model)]
     if patchable:
         conds.append(model.fix_status == PATCH_AVAILABLE)
     in_scope = _scanned_source(key, model)
@@ -337,6 +338,15 @@ def _scanned(session: Session, since: dt.datetime, *, images: bool, servers: boo
     return out
 
 
+def _scanned_keys(*, images: bool, servers: bool) -> Dict[str, Dict[str, Any]]:
+    keys: Dict[str, Dict[str, Any]] = {"repos": {}}
+    if images:
+        keys["images"] = {}
+    if servers:
+        keys["servers"] = {}
+    return keys
+
+
 def source_names(session: Session, key: str, sources: Any) -> Dict[Any, str]:
     """Kaynak kimligi -> okunur ad (repo: org/ad, imaj: referans + kisa digest, sunucu: host adi). IP yazilmaz."""
     sources = {s for s in sources if s is not None}
@@ -410,38 +420,61 @@ def failed_host_scans(session: Session, since: dt.datetime) -> Dict[int, str]:
     return {host_id: status for host_id, status in latest.items() if status in ("collect_failed", "failed")}
 
 
+_SOURCE_KIND = {"repos": "repo", "images": "image", "servers": "host"}
+
+
+def _scoped_scanned(sources: Dict[str, List[Dict[str, Any]]], full: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Sahip ozeti: "x / y tarandi" sayilari yalniz kendi kaynaklarindan (kaynak satirlariyla ayni kural)."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for key in full:
+        rows = sources.get(key, [])
+        lasts = [r["last"] for r in rows if r["last"] is not None]
+        out[key] = {"total": len(rows), "scanned": sum(1 for r in rows if r["checked"]),
+                    "last": max(lasts) if lasts else None}
+    return out
+
+
 def digest_counts(
     session: Session, since: dt.datetime, *, images: bool, servers: bool, scope: str = "all",
-    now: Optional[dt.datetime] = None,
+    now: Optional[dt.datetime] = None, access: AccessScope = FULL_ACCESS,
 ) -> Dict[str, Any]:
     """{'repos': {...}, 'images': {...}|None, 'servers': {...}|None, 'scanned': {...}, 'not_scanned': {...},
-    'since', 'now', 'scope'}. Kapali kategori None: taranmayan alan "0 acik" gibi gosterilmez ('taranamayan != temiz')."""
+    'since', 'now', 'scope'}. Kapali kategori None: taranmayan alan "0 acik" gibi gosterilmez ('taranamayan != temiz').
+    `access`: kaynak sahibine giden ozet yalniz onun kaynaklarini kapsar (core/access.py); varsayilan = her sey."""
     patchable = scope == "patchable"
     now = now or dt.datetime.now(dt.timezone.utc)
     sla_days = merged_sla_days(get_setting(session, SLA_DAYS_KEY))
     wanted = {"repos": True, "images": images, "servers": servers}
-    items = {key: category_items(session, key, since, patchable, sla_days=sla_days, today=now.date())
+    items = {key: category_items(session, key, since, patchable, sla_days=sla_days, today=now.date(), access=access)
              for key, on in wanted.items() if on}
     counts: Dict[str, Any] = {key: _high_counts(items[key]) if key in items else None for key in wanted}
     counts["items"] = items  # ayrinti listesi (core/digest_report.py) ayni kayitlari yazar: sayilar birebir tutar
-    not_scanned: Dict[str, int] = {"repo_scans": len(failed_repo_scans(session, since))}
+    failed_repos = failed_repo_scans(session, since)
+    not_scanned: Dict[str, int] = {"repo_scans": sum(1 for r in failed_repos if access.can_repo(r))}
     if servers:
-        failed_hosts = failed_host_scans(session, since)
+        failed_hosts = {h: st for h, st in failed_host_scans(session, since).items() if access.can_host(h)}
         not_scanned["host_collections"] = sum(1 for status in failed_hosts.values() if status == "collect_failed")
         not_scanned["host_matches"] = sum(1 for status in failed_hosts.values() if status == "failed")
     if images:
         not_scanned["containers"] = session.execute(
             select(func.count()).select_from(ImageInstance)
-            .where(ImageInstance.running.is_(True), ImageInstance.platform_digest.is_(None))
+            .where(ImageInstance.running.is_(True), ImageInstance.platform_digest.is_(None), access.clause(ImageInstance))
         ).scalar_one()
     counts["not_scanned"] = not_scanned
-    counts["scanned"] = _scanned(session, since, images=images, servers=servers)
     counts["since"] = since
     counts["now"] = now
     counts["scope"] = scope
     counts["sla_days"] = sla_days
+    counts["owner_scope"] = not access.unrestricted
+    counts["access"] = access  # ayrinti listesi (core/digest_report.py) ayni kapsami uygular
     # E-posta metni kaynak basina satir yazar: taranan her kaynak + bulgusu olup artik taranmayan kaynaklarin adlari.
-    counts["sources"] = scanned_sources(session, since, images=images, servers=servers)
+    sources = scanned_sources(session, since, images=images, servers=servers)
+    if access.unrestricted:
+        counts["scanned"] = _scanned(session, since, images=images, servers=servers)
+    else:
+        sources = {key: [r for r in rows if access.allows(_SOURCE_KIND[key], r["id"])] for key, rows in sources.items()}
+        counts["scanned"] = _scoped_scanned(sources, _scanned_keys(images=images, servers=servers))
+    counts["sources"] = sources
     names: Dict[str, Dict[Any, str]] = {}
     for key, parts in items.items():
         known = {src["id"]: src["name"] for src in counts["sources"].get(key, [])}
@@ -457,10 +490,14 @@ def digest_counts(
 _SCANNED_VERB = {"repos": "kontrol edildi", "images": "eşleştirildi", "servers": "toplandı"}
 
 
-def _scope_line(scope: str) -> str:
+OWNER_NOTE = "yalnız sorumlu olduğunuz kaynaklar"
+
+
+def _scope_line(scope: str, owner: bool = False) -> str:
+    note = f" ({OWNER_NOTE.capitalize()}.)" if owner else ""
     if scope == "patchable":
-        return f"Kapsam: CVSS {HIGH_CVSS_MIN:g} ve üzeri, yaması yayımlanmış açıklar."
-    return f"Kapsam: CVSS {HIGH_CVSS_MIN:g} ve üzeri açıklar."
+        return f"Kapsam: CVSS {HIGH_CVSS_MIN:g} ve üzeri, yaması yayımlanmış açıklar.{note}"
+    return f"Kapsam: CVSS {HIGH_CVSS_MIN:g} ve üzeri açıklar.{note}"
 
 
 def _header_lines(counts: Dict[str, Any], tz_name: str) -> List[str]:
@@ -470,7 +507,7 @@ def _header_lines(counts: Dict[str, Any], tz_name: str) -> List[str]:
         lines.append(f"Rapor zamanı: {fmt_time(now, tz_name)} ({tz_label(tz_name)})")
     if since is not None and now is not None:
         lines.append(f"Kapsanan dönem: {fmt_time(since, tz_name)} – {fmt_time(now, tz_name)}")
-    lines.append(_scope_line(counts.get("scope", "all")))
+    lines.append(_scope_line(counts.get("scope", "all"), bool(counts.get("owner_scope"))))
     return lines
 
 
@@ -690,10 +727,11 @@ def _period_text(counts: Dict[str, Any]) -> str:
     return f"son {hours} saat"
 
 
-def _scope_short(scope: str) -> str:
+def _scope_short(scope: str, owner: bool = False) -> str:
+    note = f" · {OWNER_NOTE}" if owner else ""
     if scope == "patchable":
-        return f"CVSS {HIGH_CVSS_MIN:g} ve üzeri, yaması yayımlanmış açıklar"
-    return f"CVSS {HIGH_CVSS_MIN:g} ve üzeri tüm açıklar"
+        return f"CVSS {HIGH_CVSS_MIN:g} ve üzeri, yaması yayımlanmış açıklar{note}"
+    return f"CVSS {HIGH_CVSS_MIN:g} ve üzeri tüm açıklar{note}"
 
 
 def _status_lines(counts: Dict[str, Any]) -> List[str]:
@@ -722,7 +760,7 @@ def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
     when = f"{fmt_time(now, tz_name)} ({tz_label(tz_name)})" if now is not None else ""
     period = _period_text(counts)
     lines = ["Günlük güvenlik özeti", " · ".join(p for p in (when, period) if p),
-             f"Kapsam: {_scope_short(counts.get('scope', 'all'))}", "", "DURUM"]
+             f"Kapsam: {_scope_short(counts.get('scope', 'all'), bool(counts.get('owner_scope')))}", "", "DURUM"]
     lines += _status_lines(counts)
     lines.append(f"Açık: {t['open']} · Yeni: {t['new']} · Kapanan: {t['closed']}")
 
@@ -878,7 +916,8 @@ def _email_html(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
     t = totals(counts)
     now = counts.get("now")
     when = f"{fmt_time(now, tz_name)} ({tz_label(tz_name)})" if now is not None else ""
-    sub = " · ".join(p for p in (when, _period_text(counts), _scope_short(counts.get("scope", "all"))) if p)
+    sub = " · ".join(p for p in (when, _period_text(counts),
+                                 _scope_short(counts.get("scope", "all"), bool(counts.get("owner_scope")))) if p)
     late_color, late_bg = (_C["red"], _C["red_bg"]) if t["overdue"] else (_C["green"], _C["green_bg"])
     parts = [
         # Masaustu Outlook max-width bilmez: sabit genislikli orta tablo (telefonda width:100% ile daralir).

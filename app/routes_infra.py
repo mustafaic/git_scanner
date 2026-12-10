@@ -16,7 +16,7 @@ from starlette.requests import Request
 
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.deps import get_db, render_page, require_admin, require_user, templates
+from app.deps import get_db, get_repo_names, render_page, require_admin, require_user, templates
 from app.finding_export import IMAGE_FIELDS, image_rows, unified_rows, UNIFIED_FIELDS
 from app.list_sort import resolve_sort
 from app.routes_export import csv_response, json_response
@@ -24,6 +24,7 @@ from app.infra_queries import (
     DIGEST_RE, OPEN_STATUSES, host_counts, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest,
     running_by_digest,
 )
+from core.access import scope_for_user
 from core.config import load_settings
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.models import Image, ImageFinding, ImageFindingEvent, User
@@ -93,35 +94,42 @@ _DETAIL_SORT_COLUMNS = {
 _LIST_SORT_COLUMNS = {**_DETAIL_SORT_COLUMNS, "status": ImageFinding.lifecycle_status}
 
 
+def _ref_repo_names(db: DbSession, refs: dict) -> dict:
+    """Gosterilen repo referanslarinin adlari (onceden tum Coverage hesaplanip yalniz bu sozluk aliniyordu)."""
+    return get_repo_names(db, list({r.repo_id for rows in refs.values() for r in rows}))
+
+
 @router.get("/infra")
 def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    cov = image_coverage(db, _settings.host_image_scan_enabled)
+    scope = scope_for_user(db, user)
+    cov = image_coverage(db, _settings.host_image_scan_enabled, scope=scope)
     totals = db.execute(
         select(
             func.count(), func.count().filter(image_default_view_clause()), func.count().filter(ImageFinding.kev.is_(True)),
             func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
-        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
+        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES), scope.clause(ImageFinding))
     ).one()
-    status_counts = dict(db.execute(select(Image.status, func.count()).group_by(Image.status)).all())
+    status_counts = dict(db.execute(
+        select(Image.status, func.count()).where(scope.clause(Image)).group_by(Image.status)).all())
     return render_page(
         request, "infra_overview.html",
         {"cov": cov, "open_total": totals[0], "open_default": totals[1], "kev": totals[2], "patchable": totals[3],
-         "status_counts": status_counts, "hcov": host_coverage(db, _settings.rhel_validated)},
+         "status_counts": status_counts, "hcov": host_coverage(db, _settings.rhel_validated, scope=scope)},
         user=user,
     )
 
 
 @router.get("/infra/images")
 def infra_images(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    images = db.execute(select(Image).order_by(Image.created_at.desc()).limit(500)).scalars().all()
+    scope = scope_for_user(db, user)
+    images = db.execute(select(Image).where(scope.clause(Image)).order_by(Image.created_at.desc()).limit(500)).scalars().all()
     digests = [i.digest for i in images]
-    refs = referenced_by_digest(db, digests)
+    refs = referenced_by_digest(db, digests, scope)
     counts = open_counts_by_digest(db)
-    cov = image_coverage(db)
     return render_page(
         request, "infra_images.html",
-        {"images": images, "refs": refs, "counts": counts, "repo_names": cov["repo_names"],
-         "running": host_counts(running_by_digest(db, digests))},
+        {"images": images, "refs": refs, "counts": counts, "repo_names": _ref_repo_names(db, refs),
+         "running": host_counts(running_by_digest(db, digests, scope))},
         user=user,
     )
 
@@ -136,9 +144,10 @@ def infra_image_detail(
     if not DIGEST_RE.match(digest):
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
     image = db.get(Image, digest)
-    if image is None:
+    scope = scope_for_user(db, user)
+    if image is None or not scope.can_image(digest):
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
-    refs = referenced_by_digest(db, [digest]).get(digest, [])
+    refs = referenced_by_digest(db, [digest], scope).get(digest, [])
     base = select(ImageFinding).where(ImageFinding.image_digest == digest, ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
     filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES)
     base = apply_filters(db, base, ImageFinding, filters)
@@ -149,11 +158,10 @@ def infra_image_detail(
     findings = db.execute(
         base.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
-    cov = image_coverage(db)
     return render_page(
         request, "infra_image_detail.html",
-        {"image": image, "refs": refs, "findings": findings, "repo_names": cov["repo_names"],
-         "running": running_by_digest(db, [digest]).get(digest, []), "filters": filters,
+        {"image": image, "refs": refs, "findings": findings, "repo_names": _ref_repo_names(db, {digest: refs}),
+         "running": running_by_digest(db, [digest], scope).get(digest, []), "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir,
          "counts": open_counts_by_digest(db).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0, "actionable": 0})},
         user=user,
@@ -200,7 +208,8 @@ def infra_findings(
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
-    query = select(ImageFinding)
+    scope = scope_for_user(db, user)
+    query = select(ImageFinding).where(scope.clause(ImageFinding))
     if status in _FINDING_STATUSES:
         query = query.where(ImageFinding.lifecycle_status == status)
     else:
@@ -216,12 +225,11 @@ def infra_findings(
         query.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
     digests = list({f.image_digest for f in findings})
-    refs = referenced_by_digest(db, digests)
-    cov = image_coverage(db)
+    refs = referenced_by_digest(db, digests, scope)
     return render_page(
         request, "infra_findings.html",
-        {"findings": findings, "refs": refs, "repo_names": cov["repo_names"], "status_filter": status,
-         "running": running_by_digest(db, digests), "statuses": _FINDING_STATUSES, "filters": filters,
+        {"findings": findings, "refs": refs, "repo_names": _ref_repo_names(db, refs), "status_filter": status,
+         "running": running_by_digest(db, digests, scope), "statuses": _FINDING_STATUSES, "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir},
         user=user,
     )
@@ -229,42 +237,43 @@ def infra_findings(
 
 @router.get("/infra/findings/export.csv")
 def export_image_findings_csv(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    return csv_response(IMAGE_FIELDS, image_rows(db, status), "image_findings.csv")
+    return csv_response(IMAGE_FIELDS, image_rows(db, status, scope=scope_for_user(db, user)), "image_findings.csv")
 
 
 @router.get("/infra/findings/export.json")
 def export_image_findings_json(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    return json_response(image_rows(db, status), "image_findings.json")
+    return json_response(image_rows(db, status, scope=scope_for_user(db, user)), "image_findings.json")
 
 
 @router.get("/infra/all-findings/export.csv")
 def export_all_findings_csv(
     status: str = "", source_type: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
 ):
-    return csv_response(UNIFIED_FIELDS, unified_rows(db, status, source_type), "all_findings.csv")
+    return csv_response(UNIFIED_FIELDS, unified_rows(db, status, source_type, scope=scope_for_user(db, user)),
+                        "all_findings.csv")
 
 
 @router.get("/infra/all-findings/export.json")
 def export_all_findings_json(
     status: str = "", source_type: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
 ):
-    return json_response(unified_rows(db, status, source_type), "all_findings.json")
+    return json_response(unified_rows(db, status, source_type, scope=scope_for_user(db, user)), "all_findings.json")
 
 
 @router.get("/infra/findings/{finding_id}")
 def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     finding = db.get(ImageFinding, finding_id)
-    if finding is None:
+    scope = scope_for_user(db, user)
+    if finding is None or not scope.can_image(finding.image_digest):
         raise HTTPException(status_code=404, detail="bulgu bulunamadi")
     events = db.execute(
         select(ImageFindingEvent).where(ImageFindingEvent.finding_id == finding_id).order_by(ImageFindingEvent.created_at.desc())
     ).scalars().all()
-    refs = referenced_by_digest(db, [finding.image_digest]).get(finding.image_digest, [])
-    cov = image_coverage(db)
+    refs = referenced_by_digest(db, [finding.image_digest], scope).get(finding.image_digest, [])
     return render_page(
         request, "infra_finding_detail.html",
-        {"finding": finding, "events": events, "refs": refs, "repo_names": cov["repo_names"],
-         "running": running_by_digest(db, [finding.image_digest]).get(finding.image_digest, []),
+        {"finding": finding, "events": events, "refs": refs, "repo_names": _ref_repo_names(db, {finding.image_digest: refs}),
+         "running": running_by_digest(db, [finding.image_digest], scope).get(finding.image_digest, []),
          "manual_statuses": sorted(MANUAL_ALLOWED_STATUSES)},
         user=user,
     )

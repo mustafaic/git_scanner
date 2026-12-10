@@ -21,6 +21,7 @@ from starlette.requests import Request
 from app.deps import get_db, render_page, require_user
 from app.infra_queries import referenced_by_digest, running_by_digest
 from app.inventory_search import search_inventory
+from core.access import scope_for_user
 from core.models import Finding, Host, HostFinding, ImageFinding, Repository, User
 
 router = APIRouter()
@@ -30,6 +31,7 @@ router = APIRouter()
 def blast_radius(
     request: Request, q: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
 ):
+    scope = scope_for_user(db, user)
     results = []
     if q.strip():
         term = f"%{q.strip()}%"
@@ -39,7 +41,8 @@ def blast_radius(
             .where(
                 Finding.canonical_vulnerability_id.ilike(term)
                 | Finding.package_name.ilike(term)
-                | cast(Finding.aliases, String).ilike(term)
+                | cast(Finding.aliases, String).ilike(term),
+                scope.clause(Finding),
             )
             .order_by(Finding.lifecycle_status, Finding.repo_id)
             .limit(500)
@@ -58,12 +61,13 @@ def blast_radius(
             select(ImageFinding).where(
                 ImageFinding.canonical_vulnerability_id.ilike(term)
                 | ImageFinding.package_name.ilike(term)
-                | cast(ImageFinding.aliases, String).ilike(term)
+                | cast(ImageFinding.aliases, String).ilike(term),
+                scope.clause(ImageFinding),
             ).order_by(ImageFinding.lifecycle_status, ImageFinding.image_digest).limit(500)
         ).scalars().all()
         digests = list({f.image_digest for f in img_rows})
-        refs = referenced_by_digest(db, digests)
-        running = running_by_digest(db, digests)
+        refs = referenced_by_digest(db, digests, scope)
+        running = running_by_digest(db, digests, scope)
         for f in img_rows:
             rs = refs.get(f.image_digest, [])
             hosts = sorted({(h.id, h.hostname) for _, h in running.get(f.image_digest, [])}, key=lambda x: x[1])
@@ -82,15 +86,16 @@ def blast_radius(
             select(HostFinding, Host).join(Host, Host.id == HostFinding.host_id, isouter=True).where(
                 HostFinding.canonical_vulnerability_id.ilike(term) | HostFinding.package_name.ilike(term)
                 | cast(HostFinding.aliases, String).ilike(term)
-                | cast(HostFinding.binary_packages, String).ilike(term)
+                | cast(HostFinding.binary_packages, String).ilike(term),
+                scope.clause(HostFinding),
             ).order_by(HostFinding.lifecycle_status, HostFinding.host_id).limit(500)
         ).all():
             host_results.append({"finding": f, "host": h})
-    inventory = search_inventory(db, q)
+    inventory = search_inventory(db, q, scope)
     inventory_names = {}
     if inventory and inventory["images"]:
         digests = list({r["digest"] for r in inventory["images"]})
-        running_inventory = running_by_digest(db, digests)
+        running_inventory = running_by_digest(db, digests, scope)
         inventory_names = {d: sorted({h.hostname for _, h in running_inventory.get(d, [])}) for d in digests}
     return render_page(
         request, "blast_radius.html",

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.infra_queries import referenced_by_digest, running_by_digest
 from app.deps import get_repo_names
+from core.access import AccessScope, FULL_ACCESS
 from core.models import Host, HostFinding, ImageFinding
 
 OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
@@ -51,8 +52,8 @@ def _common(f: Any) -> Dict[str, Any]:
     }
 
 
-def _select(model: Any, status: str, limit: int):
-    query = select(model)
+def _select(model: Any, status: str, limit: int, scope: AccessScope = FULL_ACCESS):
+    query = select(model).where(scope.clause(model))
     if status in ALL_STATUSES:
         query = query.where(model.lifecycle_status == status)
     else:
@@ -60,8 +61,9 @@ def _select(model: Any, status: str, limit: int):
     return query.order_by(model.first_seen_at.desc(), model.id).limit(limit)
 
 
-def host_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT) -> List[Dict[str, Any]]:
-    findings = db.execute(_select(HostFinding, status, limit)).scalars().all()
+def host_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT,
+              scope: AccessScope = FULL_ACCESS) -> List[Dict[str, Any]]:
+    findings = db.execute(_select(HostFinding, status, limit, scope)).scalars().all()
     ids = {f.host_id for f in findings}
     hosts = {h.id: h for h in db.execute(select(Host).where(Host.id.in_(ids))).scalars()} if ids else {}
     out = []
@@ -76,11 +78,12 @@ def host_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT) -> List[
     return out
 
 
-def image_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT) -> List[Dict[str, Any]]:
-    findings = db.execute(_select(ImageFinding, status, limit)).scalars().all()
+def image_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT,
+               scope: AccessScope = FULL_ACCESS) -> List[Dict[str, Any]]:
+    findings = db.execute(_select(ImageFinding, status, limit, scope)).scalars().all()
     digests = list({f.image_digest for f in findings})
-    running = running_by_digest(db, digests)
-    refs = referenced_by_digest(db, digests)
+    running = running_by_digest(db, digests, scope)
+    refs = referenced_by_digest(db, digests, scope)
     names = get_repo_names(db, list({r.repo_id for rows in refs.values() for r in rows}))
     return [{
         "id": f.id, "source_type": "image", "image_digest": f.image_digest,
@@ -90,14 +93,28 @@ def image_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT) -> List
     } for f in findings]
 
 
-def unified_rows(db: Session, status: str = "", source_type: str = "", limit: int = EXPORT_LIMIT) -> List[Dict[str, Any]]:
+# Goruntuleyici kapsami: her kaynak turu kendi bulgu tablosundaki kaynak kolonuyla suzulur (parametreli).
+_SCOPED_SQL = (
+    " AND ((source_type = 'repo' AND finding_id IN (SELECT id FROM findings WHERE repo_id = ANY(:repo_ids)))"
+    " OR (source_type = 'image' AND finding_id IN (SELECT id FROM image_findings WHERE image_digest = ANY(:digests)))"
+    " OR (source_type = 'host' AND finding_id IN (SELECT id FROM host_findings WHERE host_id = ANY(:host_ids))))"
+)
+
+
+def unified_rows(db: Session, status: str = "", source_type: str = "", limit: int = EXPORT_LIMIT,
+                 scope: AccessScope = FULL_ACCESS) -> List[Dict[str, Any]]:
     """`all_findings` gorunumu; suzgec degerleri beyaz listeden, sorgu parametreli."""
     statuses = [status] if status in ALL_STATUSES else list(OPEN_STATUSES)
     sources = [source_type] if source_type in SOURCE_TYPES else list(SOURCE_TYPES)
+    params: Dict[str, Any] = {"statuses": statuses, "sources": sources, "limit": limit}
+    scoped = ""
+    if not scope.unrestricted:
+        scoped = _SCOPED_SQL
+        params.update(repo_ids=sorted(scope.repo_ids), digests=sorted(scope.image_digests),
+                      host_ids=sorted(scope.host_ids))
     rows = db.execute(text(
-        "SELECT * FROM all_findings WHERE lifecycle_status = ANY(:statuses) AND source_type = ANY(:sources) "
-        "ORDER BY first_seen_at DESC, source_type, finding_id LIMIT :limit"),
-        {"statuses": statuses, "sources": sources, "limit": limit}).mappings().all()
+        "SELECT * FROM all_findings WHERE lifecycle_status = ANY(:statuses) AND source_type = ANY(:sources)"
+        + scoped + " ORDER BY first_seen_at DESC, source_type, finding_id LIMIT :limit"), params).mappings().all()
     out = []
     for r in rows:
         row = {k: r[k] for k in UNIFIED_FIELDS}

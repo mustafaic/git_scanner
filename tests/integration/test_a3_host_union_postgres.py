@@ -370,7 +370,7 @@ def _client(session):
 
     session.execute(text("DELETE FROM sessions"))
     session.execute(text("DELETE FROM users WHERE username = 'a3user'"))
-    session.add(User(username="a3user", password_hash=hash_password("Sifre-123456!"), role="viewer", is_active=True))
+    session.add(User(username="a3user", password_hash=hash_password("Sifre-123456!"), role="admin", is_active=True))
     session.commit()
     from app.main import app
 

@@ -49,7 +49,7 @@ def _clean(engine):
 def _client(engine):
     S = sessionmaker(bind=engine, future=True)
     with S() as s:
-        s.add(User(username="viewer1", password_hash=auth.hash_password(PASSWORD), role="viewer", is_active=True))
+        s.add(User(username="viewer1", password_hash=auth.hash_password(PASSWORD), role="admin", is_active=True))  # sahiplikten bagimsiz: tum veri
         s.commit()
     c = TestClient(app)
     c.get("/login")

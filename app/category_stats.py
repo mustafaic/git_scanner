@@ -174,10 +174,10 @@ def top_values(db: DbSession, model: Any, column: Any, limit: int, *where: Any) 
     return bars([{"label": value if value is not None else "-", "count": count} for value, count in rows])
 
 
-def engine_split(db: DbSession, model: Any) -> List[Dict[str, Any]]:
+def engine_split(db: DbSession, model: Any, *where: Any) -> List[Dict[str, Any]]:
     """Acik bulgulari bildiren motor birlesimine gore sayar."""
     rows = db.execute(
-        select(model.engines, func.count()).where(model.lifecycle_status.in_(OPEN_STATUSES)).group_by(model.engines)
+        select(model.engines, func.count()).where(model.lifecycle_status.in_(OPEN_STATUSES), *where).group_by(model.engines)
     ).all()
     counts: Dict[str, int] = {}
     for engines, count in rows:

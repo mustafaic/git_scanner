@@ -27,6 +27,7 @@ from adapters.gitleaks import parse as parse_gitleaks_output
 from core.config import load_settings
 from core.digest import fmt_time, tz_label
 from core.models import Repository, ScanRun
+from core.access import KIND_REPO, recipients_for
 from core.notifications import (
     CHANNEL_EMAIL,
     EVENT_NEW_SECRET_FINDING,
@@ -194,7 +195,8 @@ def _notify_new_secret_findings(
             ] + (["", f"Panel: {panel_url.rstrip('/')}/secrets/{finding.id}"] if panel_url else []))
             record_and_maybe_send(
                 session, event_type=EVENT_NEW_SECRET_FINDING, dedup_key=f"secret_finding:{finding.id}",
-                channel=CHANNEL_EMAIL, recipients=notify_recipients, subject=subject, body=body, smtp_settings=smtp_settings,
+                channel=CHANNEL_EMAIL, recipients=recipients_for(notify_recipients, KIND_REPO, finding.repo_id),
+                subject=subject, body=body, smtp_settings=smtp_settings,
             )
         if teams_settings:
             teams_text = build_minimal_teams_text(EVENT_NEW_SECRET_FINDING)

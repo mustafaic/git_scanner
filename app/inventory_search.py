@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from core.access import AccessScope, FULL_ACCESS
 from core.image_usage import digests_in_use
 from core.models import Host, HostScan, Image
 
@@ -53,7 +54,7 @@ def _components(blob: bytes) -> Optional[Iterator[Tuple[str, str, str]]]:
     return rows()
 
 
-def search_inventory(db: DbSession, query: str) -> Optional[Dict[str, Any]]:
+def search_inventory(db: DbSession, query: str, scope: AccessScope = FULL_ACCESS) -> Optional[Dict[str, Any]]:
     """Sorgu cok kisaysa ya da bir zafiyet kimligiyse None."""
     term = query.strip().lower()
     if len(term) < MIN_QUERY or term.startswith(("cve-", "ghsa-", "dsa-", "usn-", "rhsa-", "go-", "pysec-", "mal-")):
@@ -75,7 +76,7 @@ def search_inventory(db: DbSession, query: str) -> Optional[Dict[str, Any]]:
             .order_by(HostScan.host_id, HostScan.id.desc())
         ).scalars()
     }
-    for host in db.execute(select(Host).order_by(Host.hostname)).scalars():
+    for host in db.execute(select(Host).where(scope.clause(Host)).order_by(Host.hostname)).scalars():
         scan = latest.get(host.id)
         rows = _components(scan.sbom_gz) if scan is not None else None
         if rows is None:
@@ -95,7 +96,7 @@ def search_inventory(db: DbSession, query: str) -> Optional[Dict[str, Any]]:
                                    "third_party": True, "seen": scan.started_at})
         out["host_count"] += matched
 
-    digests = list(digests_in_use(db))
+    digests = [d for d in digests_in_use(db) if scope.can_image(d)]
     if digests:
         for image in db.execute(select(Image).where(Image.digest.in_(digests)).order_by(Image.digest)).scalars():
             if image.sbom_gz is None:
