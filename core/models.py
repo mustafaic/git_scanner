@@ -401,6 +401,10 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    full_name: Mapped[Optional[str]] = mapped_column(String(120))
+    avatar: Mapped[Optional[bytes]] = mapped_column(LargeBinary, deferred=True)
+    avatar_large: Mapped[Optional[bytes]] = mapped_column(LargeBinary, deferred=True)
+    avatar_version: Mapped[Optional[str]] = mapped_column(String(16))
     # argon2id hash (core.auth) -- DUZ METIN PAROLA ASLA TUTULMAZ.
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)

@@ -14,7 +14,6 @@ USERS = {"ali": user(1, "ali"), "veli": user(2, "veli"), "ayse": user(3, "ayse")
 
 
 def pick(rows, **kw):
-    kw.setdefault("min_commits", 5)
     kw.setdefault("fallback", True)
     return [(c.login, c.user.username) for c in pick_candidates(rows, USERS, **kw)]
 
@@ -34,9 +33,9 @@ def test_inactive_account_never_becomes_owner():
     assert pick([("eski", 90), ("ayse", 20)], fallback=False) == []
 
 
-def test_minimum_commit_threshold_applies_to_the_owner():
-    assert pick([("ali", 4), ("veli", 2)]) == []
-    assert pick([("ali", 4)], min_commits=3) == [("ali", "ali")]
+def test_one_commit_is_enough():
+    assert pick([("ali", 1)]) == [("ali", "ali")]
+    assert pick([("ghost", 1), ("veli", 1)], fallback=False) == [("veli", "veli")]
 
 
 def test_tie_gives_every_tied_person_up_to_three():
@@ -44,11 +43,8 @@ def test_tie_gives_every_tied_person_up_to_three():
     assert pick([("ali", 10), ("veli", 10), ("ayse", 9)]) == [("ali", "ali"), ("veli", "veli")]
 
 
-def test_current_owner_is_kept_while_within_80_percent_of_the_leader():
-    rows = [("veli", 100), ("ali", 85)]
-    assert pick(rows) == [("veli", "veli")], "mevcut sahip yok: lider"
-    assert pick(rows, current_auto_ids=[1]) == [("ali", "ali")], "ali %85: sallanma yok, sahip degismez"
-    assert pick([("veli", 100), ("ali", 70)], current_auto_ids=[1]) == [("veli", "veli")], "ali %70: lider devralir"
+def test_even_a_one_commit_lead_counts():
+    assert pick([("veli", 100), ("ali", 99)]) == [("veli", "veli")]
 
 
 def test_login_cleaning_accepts_profile_urls_and_rejects_garbage():
@@ -72,3 +68,46 @@ def test_contributor_payload_drops_bots_anonymous_and_bad_rows():
     ]
     assert parse_contributors(payload) == [("ayse", 30), ("ali", 12)]
     assert parse_contributors({"message": "Not Found"}) == []
+
+
+def test_sync_includes_contributors_after_first_page():
+    import httpx
+    from orchestrator.owner_sync import fetch_contributors
+
+    def respond(request):
+        assert request.url.host == "api.example"
+        if request.url.params["page"] == "1":
+            return httpx.Response(200, json=[{"login": f"member-{n}", "contributions": 110 - n} for n in range(100)],
+                                  headers={"Link": '<https://api.example/contributors?page=2>; rel="next"'})
+        return httpx.Response(200, json=[{"login": "last", "contributions": 1}])
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        rows = fetch_contributors("https://api.example", "test", "team/repo", client)
+    assert len(rows) == 101 and rows[-1] == ("last", 1)
+
+
+def test_renamed_repo_retries_only_the_known_github_id_on_the_same_api():
+    import httpx
+    import pytest
+    from orchestrator.owner_sync import fetch_contributors
+
+    base = "https://api.example"
+    expected = base + "/repositories/42/contributors"
+    for target in (expected, base + "/repositories/43/contributors", "https://other.example/repositories/42/contributors"):
+        calls = []
+
+        def respond(request):
+            calls.append(request.url)
+            if len(calls) == 1:
+                return httpx.Response(301, headers={"location": target + "?page=99"})
+            assert request.url.params["page"] == "1"
+            return httpx.Response(200, json=[{"login": "dev", "contributions": 4}])
+
+        with httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True) as client:
+            if target == expected:
+                assert fetch_contributors(base, "test", "org/old", client, repo_id=42) == [("dev", 4)]
+                assert len(calls) == 2 and calls[1].path == "/repositories/42/contributors"
+            else:
+                with pytest.raises(httpx.HTTPStatusError):
+                    fetch_contributors(base, "test", "org/old", client, repo_id=42)
+                assert len(calls) == 1

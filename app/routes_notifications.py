@@ -316,7 +316,7 @@ def update_my_notifications(
     user: User = Depends(require_user),
     _csrf: None = Depends(require_csrf),
 ):
-    """Kullanicinin KENDI tercihi: sahibi oldugu kaynaklarin e-posta bildirimlerini al / alma. Adresi yonetici girer."""
+    """Kullanicinin KENDI tercihi: sahibi oldugu kaynaklarin e-posta bildirimlerini al / alma."""
     user.notify_email = notify_email
     record_audit(db, user, "user_notify_email_updated", "user", str(user.id), {"notify_email": notify_email})
     return _page(request, db, user, flash_ok=_("Kişisel bildirim tercihiniz kaydedildi."))

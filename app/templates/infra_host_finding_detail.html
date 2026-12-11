@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <h2>{{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h2>
-  <div class="page-actions"><a class="btn" href="/infra/host-findings">{{ _("Sunucu bulguları") }}</a></div>
+  <div class="page-actions"><a class="btn" href="{{ detail_return("/infra/host-findings", "/infra/servers/[0-9]+") }}">{{ _("Listeye dön") }}</a></div>
 </div>
 <div class="card">
   <div class="table-wrap">
@@ -24,7 +24,7 @@
   </div>
 </div>
 {% if user.role == "admin" %}
-{{ status_form("/infra/host-findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token) }}
+{{ status_form("/infra/host-findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token, request.query_params.get('return_to', '')) }}
 {% endif %}
 <div class="card">
   <h3>{{ _("Olay geçmişi") }}</h3>

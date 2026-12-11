@@ -4,13 +4,13 @@
 <div class="page-header">
   <h2>{{ _("Bulgular") }}</h2>
   <div class="page-actions">
-    {{ export_menu("/findings/export.csv?status=" ~ status_filter, "/findings/export.json?status=" ~ status_filter, brief_href="/remediation-brief.md?source=repo") }}
+    {{ export_menu(5000, brief_href="/remediation-brief.md?source=repo") }}
   </div>
 </div>
 {{ findings_nav("/findings") }}
 {{ finding_filter_bar(filters, "/findings", allowed_statuses, status_filter, sort, dir) }}
 {{ view_tabs(filters) }}
-{{ active_filters(filters) }}
+{{ active_filters(filters, status_filter) }}
 <div class="table-wrap">
 <table>
   <thead>
@@ -25,9 +25,9 @@
   </thead>
   <tbody>
     {% for f in findings %}
-    <tr class="row-link" data-href="/findings/{{ f.id }}">
+    <tr class="row-link" data-href="{{ detail_href("/findings/" ~ f.id) }}">
       <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
-      <td><a class="row-link-target" href="/findings/{{ f.id }}">{{ repo_names.get(f.repo_id, f.repo_id) }}</a>{% if f.ref != '@default' %} <span class="badge" title="{{ _('Varsayılan dal dışı ref') }}">{{ f.ref }}</span>{% endif %}</td>
+      <td><a class="row-link-target" href="{{ detail_href("/findings/" ~ f.id) }}">{{ repo_names.get(f.repo_id, f.repo_id) }}</a>{% if f.ref != '@default' %} <span class="badge" title="{{ _('Varsayılan dal dışı ref') }}">{{ f.ref }}</span>{% endif %}</td>
       <td>{{ package_cell(f.package_name, f.version) }}</td>
       <td>{{ vuln_cell(f) }}</td>
       <td>{{ severity_cell(f) }}</td>

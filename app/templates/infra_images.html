@@ -1,39 +1,45 @@
 {% extends "base.html" %}
 {% from "_macros.html" import assets_nav %}
 {% block content %}
-<div class="page-header">
-  <h2>{{ _("Varlıklar") }}</h2>
-</div>
+<div class="page-header"><h2>{{ _("Varlıklar") }}</h2></div>
 {{ assets_nav("/infra/images") }}
-<p class="hint">{{ _("Aynı digest bir kez taranır; sonuç onu kullanan tüm sunucu ve repolara yansır.") }} <strong>{{ _("Sunucuda çalışan") }}</strong> {{ _("= kesin;") }} <strong>{{ _("repo") }}</strong> {{ _("= yaklaşık (etiket, üretimde çalışan digest olmayabilir). İmaj içeriği saklanmaz, yalnızca paket envanteri tutulur.") }} <strong>{{ _("Java arşivleri (JAR/WAR/EAR/PAR) taranmaz:") }}</strong> {{ _("imajdaki Java kütüphaneleri değerlendirilmez; bulgu olmaması temiz demek değildir.") }}</p>
 <div class="table-wrap">
 <table>
-  <thead>
-    <tr><th class="col-num">#</th><th>{{ _("Digest") }}</th><th>{{ _("Sunucuda çalışan (kesin)") }}</th><th>{{ _("Repo (yaklaşık)") }}</th><th>{{ _("İşletim sistemi") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Açık bulgu") }}</th><th title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}">{{ _("Aksiyon alınabilir") }}</th><th>{{ _("Yeniden build ile kapanır") }}</th><th>{{ _("Düzeltme yok") }}</th><th>{{ _("Son eşleştirme") }}</th></tr>
-  </thead>
+  <thead><tr>
+    <th>{{ _("İmaj") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Çalışan") }}</th>
+    <th>{{ _("Açık bulgu") }}</th><th>{{ _("Durum") }}</th>
+  </tr></thead>
   <tbody>
     {% for i in images %}
     {% set c = counts.get(i.digest) %}
+    {% set names = names_by_digest.get(i.digest, []) %}
+    {% set h = running.get(i.digest) %}
     <tr class="row-link" data-href="/infra/images/{{ i.digest }}">
-      <td class="col-num">{{ loop.index }}</td>
-      <td><a class="row-link-target" href="/infra/images/{{ i.digest }}"><code>{{ i.digest[:19] }}</code></a></td>
-      <td>{% set h = running.get(i.digest) %}{% if h %}<span class="badge badge-success">{{ h.hosts }} {{ _("sunucu /") }} {{ h.containers }} {{ _("container") }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
-      <td>{% for r in refs.get(i.digest, [])[:3] %}{{ repo_names.get(r.repo_id, r.repo_id) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">-</span>{% endfor %}{% if refs.get(i.digest, []) | length > 3 %} …{% endif %}</td>
-      <td>{% if i.os_family %}{{ i.os_family }} {{ i.os_name or '' }}{% if i.eosl %} <span class="badge badge-warning" title="{{ _('İşletim sistemi sürümü destek ömrünü doldurmuş: sonuçlar eksik olabilir') }}">{{ _("EOL") }}</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+      <td class="asset-image-name">
+        <a class="row-link-target" href="/infra/images/{{ i.digest }}" title="{{ names | join(', ') or i.digest }}">
+          {% if names %}{{ names[0] }}{% else %}<code>{{ i.digest[:19] }}</code>{% endif %}
+        </a>
+        {% if names | length > 1 %}<span class="muted">+{{ names | length - 1 }}</span>{% endif %}
+        {% if names and name_versions[names[0]] > 1 %}<div class="muted"><code>{{ i.digest[7:19] }}</code></div>{% endif %}
+      </td>
+      <td class="asset-owners">{{ owners.get(i.digest, []) | join(", ") or "—" }}</td>
+      <td>{% if h %}{{ h.hosts }} {{ _("sunucu /") }} {{ h.containers }} {{ _("container") }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{{ c.open | num if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
       <td><div class="cell-stack">
-        {% if i.scan_excluded %}<span class="badge badge-ACCEPTED_RISK" title="{{ i.scan_exclude_reason or '' }}">{{ _("hariç") }}</span>{% endif %}
-        {% if i.status == 'ready' %}<span class="badge badge-success">{{ _("hazır") }}</span>{% elif i.status == 'not_assessed' %}<span class="badge badge-warning" title="{{ i.not_assessed_reason | image_reason }}">{{ _("NOT_ASSESSED") }}</span>{% else %}<span class="badge badge-neutral">{{ i.status }}</span>{% endif %}
+        {% if i.scan_excluded %}<span class="badge badge-ACCEPTED_RISK" title="{{ i.scan_exclude_reason or '' }}">{{ _("hariç") }}</span>
+        {% elif i.status == 'not_assessed' %}<span class="badge badge-warning" title="{{ i.not_assessed_reason | image_reason }}">{{ _("Taranamadı") }}</span>
+        {% elif i.status == 'failed' %}{{ "failed" | run_status_badge }}
+        {% elif i.last_match_status %}{{ i.last_match_status | run_status_badge }}
+        {% else %}{{ "pending" | run_status_badge }}{% endif %}
+        {% if i.eosl %}<span class="badge badge-warning" title="{{ _('İşletim sistemi sürümü destek ömrünü doldurmuş: sonuçlar eksik olabilir') }}">{{ _("EOL") }}</span>{% endif %}
+        {% if i.last_matched_at %}<span class="muted ts">{{ i.last_matched_at | ts }}</span>{% endif %}
       </div></td>
-      <td>{{ c.open if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
-      <td>{% if c and c.actionable %}<span class="count-strong">{{ c.actionable | num }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
-      <td>{{ c.patch if c else 0 }}</td>
-      <td>{{ c.no_fix if c else 0 }}</td>
-      <td>{% if i.last_matched_at %}<span class="ts">{{ i.last_matched_at | ts }}</span>{% if i.last_match_status != 'success' %} <span class="badge badge-warning" title="{{ i.last_error or '' }}">{{ i.last_match_status }}</span>{% endif %}{% else %}-{% endif %}</td>
     </tr>
     {% else %}
-    <tr><td colspan="11">{{ _("Henüz imaj yok. Çalışan container imajları ya da Dockerfile/compose referansları registry'de doğrulanınca burada görünür.") }}</td></tr>
+    <tr><td colspan="5">{{ _("Henüz imaj yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>
 </div>
+<p class="hint">{{ _("Java arşivleri (JAR/WAR/EAR/PAR) taranmaz.") }} <a href="/coverage#image-coverage">{{ _("Kapsam") }}</a></p>
 {% endblock %}

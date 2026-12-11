@@ -15,10 +15,8 @@ from starlette.requests import Request
 
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
-from app.finding_sources import repo_source, source_clause
-from app.list_filters import SCA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
-from app.list_sort import resolve_sort
+from app.finding_queries import finding_query
+from app.deps import clamp_page, get_db, get_repo_names, render_page, require_admin, require_user, status_redirect
 from core.access import scope_for_user
 from core.finding_actions import MANUAL_ALLOWED_STATUSES
 from core.models import Finding, FindingEvent, FindingSource, ScanRun, User
@@ -41,40 +39,17 @@ _MANUAL_ALLOWED_STATUSES = set(MANUAL_ALLOWED_STATUSES)
 
 
 FINDINGS_PAGE_SIZE = 100
-_LIST_SORT_COLUMNS = {
-    "package": Finding.package_name, "cve": Finding.canonical_vulnerability_id,
-    "severity": Finding.severity_cvss_score, "status": Finding.lifecycle_status,
-    "fix": fix_sort_expr(Finding), "first_seen": Finding.first_seen_at,
-}
-
 
 @router.get("/findings")
 def list_findings(
-    request: Request, status: str = "", view: str = "", show: str = "", q: str = "", page: int = 1,
-    sev: str = "", fix: str = "", kev: str = "", cvss: str = "", repo: str = "", sort: str = "", dir: str = "desc",
-    db: DbSession = Depends(get_db), user: User = Depends(require_user),
+    request: Request, page: int = 1, db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
-    page = max(page, 1)
     scope = scope_for_user(db, user)
-    query = select(Finding).where(scope.clause(Finding))
-    if status:
-        query = query.where(Finding.lifecycle_status == status)
-    else:
-        # Varsayilan gorunum: sadece acik/aktif olanlar.
-        query = query.where(Finding.lifecycle_status.in_(["OPEN", "IN_PROGRESS", "REOPENED"]))
-    # Gorunum (varsayilan: aksiyon alinabilir) + sutun filtreleri: bkz. app/list_filters.py.
-    filters = parse_filters(view, show, sev, fix, kev, q, SCA_FIX_VALUES, cvss=cvss,
-                            source=repo_source(db, scope, repo))
-    chosen = source_clause(filters.source, Finding.repo_id)
-    if chosen is not None:
-        query = query.where(chosen)
-    query = apply_filters(db, query, Finding, filters)
+    query, filters, status, sort, dir = finding_query(db, Finding, scope, request.query_params)
     total = filters.counts[filters.view]
-    sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)
-    order_by = (order_expr, Finding.id) if order_expr is not None else (
-        Finding.kev.desc(), Finding.severity_cvss_score.desc().nullslast(), Finding.first_seen_at.desc())
+    page = clamp_page(page, FINDINGS_PAGE_SIZE, total)
     findings = db.execute(
-        query.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
+        query.offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
     repo_names = get_repo_names(db, [f.repo_id for f in findings])
     sla_days = merged_sla_days(get_setting(db, SLA_DAYS_KEY))
@@ -127,6 +102,7 @@ def update_finding_status(
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
+    return_to: str = Form(""),
 ):
     if new_status not in _MANUAL_ALLOWED_STATUSES:
         raise HTTPException(status_code=400, detail="bu durum panelden elle ayarlanamaz")
@@ -147,4 +123,4 @@ def update_finding_status(
         db, user, "finding_status_changed", "finding", str(finding.id),
         {"from": old_status, "to": new_status, "reason": reason or None},
     )
-    return RedirectResponse(f"/findings/{finding_id}", status_code=303)
+    return RedirectResponse(status_redirect(f"/findings/{finding_id}", return_to), status_code=303)

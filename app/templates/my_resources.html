@@ -14,13 +14,12 @@
 {% block content %}
 <div class="page-header"><h2>{{ _("Kaynaklarım") }}</h2></div>
 <p class="page-sub">
-  {% if everything %}{{ _("Size özel kaynak atanmamış; yönetici olarak tüm kaynakları görüyorsunuz. Bir kaynağın tüm bulgularını görmek için satıra tıklayın.") }}
-  {% else %}{{ _("Sorumlu olduğunuz repolar, sunucular ve Docker imajları. Bir kaynağın tüm bulgularını görmek için satıra tıklayın; bulgu listesinde CVSS, yama ve KEV'e göre daraltabilirsiniz.") }}{% endif %}
-  {% if user.role == "admin" %}<a href="/users">{{ _("Kaynak ataması: Kullanıcılar → Kaynaklar") }}</a>{% endif %}
+  {% if everything %}{{ _("Tüm kaynaklar") }}
+  {% else %}{{ _("Size atanan kaynaklar") }}{% endif %}
 </p>
 
 {% if not everything and not assigned and not images %}
-<div class="flash flash-info" role="status" id="no-resources"><div>{{ _("Size henüz kaynak atanmadı. Sorumlu olduğunuz repo, sunucu ve imajların atanması için yöneticinize başvurun.") }}</div></div>
+<div class="flash flash-info" role="status" id="no-resources"><div>{{ _("Size henüz kaynak atanmadı. Yöneticinize başvurun.") }}</div></div>
 {% else %}
 
 <div class="card" id="my-repos">

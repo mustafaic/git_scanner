@@ -30,6 +30,7 @@ document.addEventListener('DOMContentLoaded', function () {
   // 1) Tum modallari kapsayicilarindan (tablo hucresi, kapali <details>...) cikar.
   document.querySelectorAll('dialog.modal').forEach(function (dialog) {
     if (dialog.parentNode !== document.body) document.body.appendChild(dialog);
+    if (dialog.hasAttribute('data-show-modal')) dialog.showModal();
   });
 
   function dialogFor(el, attr) {
@@ -74,6 +75,28 @@ document.addEventListener('DOMContentLoaded', function () {
       if (!inside) dialog.close();
     });
   });
+
+  var viewer = document.getElementById('photo-viewer');
+  if (viewer && viewer.showModal) {
+    var photo = viewer.querySelector('img');
+    var error = viewer.querySelector('p');
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest('a.avatar-zoom');
+      if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      viewer.querySelector('#photo-caption').textContent = link.dataset.photoName;
+      error.hidden = true;
+      photo.hidden = false;
+      photo.src = link.href;
+      viewer.showModal();
+    });
+    photo.addEventListener('error', function () {
+      if (!viewer.open) return;
+      photo.hidden = true;
+      error.hidden = false;
+    });
+    viewer.addEventListener('close', function () { photo.removeAttribute('src'); });
+  }
 
   // 2) Ortak onay penceresi: <form data-confirm="...">.
   var generic = document.getElementById('confirm-generic');
@@ -121,5 +144,39 @@ document.addEventListener('DOMContentLoaded', function () {
       generic.showModal();
       gOk.focus();
     });
+  });
+});
+
+// Fetch the current team on demand. The same link and form work without JavaScript.
+document.addEventListener('DOMContentLoaded', function () {
+  var picker = document.getElementById('owner-picker');
+  if (!picker || !picker.showModal) return;
+  var content = picker.querySelector('.owner-content');
+  var latest = 0;
+  document.addEventListener('click', async function (event) {
+    var link = event.target.closest('a[data-owner-picker]');
+    if (!link || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    var ticket = ++latest;
+    try {
+      link.setAttribute('aria-busy', 'true');
+      var response = await fetch(link.href, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Owner-Picker': '1' } });
+      if (!response.ok || response.redirected) throw new Error();
+      var doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+      var form = doc.querySelector('form.owner-selection');
+      if (!form) throw new Error();
+      if (ticket !== latest) return;
+      form.classList.replace('card', 'modal-form');
+      form.elements.return_to.value = location.pathname + location.search;
+      var cancel = form.querySelector('[data-owner-close]');
+      cancel.hidden = false;
+      content.replaceChildren(form);
+      cancel.addEventListener('click', function () { picker.close(); });
+      picker.showModal();
+    } catch (error) {
+      if (ticket === latest) location.assign(link.href);
+    } finally {
+      link.removeAttribute('aria-busy');
+    }
   });
 });

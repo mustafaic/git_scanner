@@ -36,7 +36,7 @@
     </form>
     {% endif %}
   </div>
-  <p class="hint">{{ _("Veritabanları kendiliğinden düzenli aralıklarla güncellenir; bu düğme beklemeden hemen denetler. Yeni veri varsa indirilir ve repolar yeni veriyle hemen yeniden eşleştirilir; her şey güncelse bu söylenir.") }}</p>
+  <p class="hint">{{ _("Yeni zafiyet verisi varsa indirilir ve bulgular güncellenir.") }}</p>
   {% if update.busy %}
   <p><span class="badge badge-info">{{ _("Denetleniyor…") }}</span>
     <span class="hint">{% if update.status == "pending" %}{{ _("İstek sırada; orchestrator birkaç saniye içinde başlar.") }}{% else %}{{ _("Veritabanları indiriliyor; birkaç dakika sürebilir.") }}{% endif %}

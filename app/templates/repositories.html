@@ -10,7 +10,7 @@
     taranir (Tarama plani > Repo tarama politikasi). Panel GitHub'a baglanmaz; dogrulama orchestrator'dadir. -#}
 <div class="card" id="connections">
   <h3>{{ _("GitHub bağlantıları") }}</h3>
-  <p class="hint">{{ _("Bir bağlantı tek bir token ile birden çok repo ekler: token'ın gördüğü repolardan seçersiniz ya da repo listesi yapıştırırsınız. Repolar hangi yolla eklenirse eklensin aynı kurala göre taranır.") }}</p>
+  <p class="hint">{{ _("Tek token ile birden fazla repo ekleyin.") }}</p>
   {% if connections %}
   <div class="table-wrap">
   <table>
@@ -43,7 +43,7 @@
 </div>
 
 {% set f = connection_form or {} %}
-<details class="card disclosure" id="add-connection"{% if connection_error or not connections %} open{% endif %}>
+<details class="card disclosure" id="add-connection"{% if connection_error %} open{% endif %}>
   <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("GitHub bağlantısı ekle") }}</summary>
   {% if connection_error %}<div class="flash flash-error" role="alert">{{ tr(connection_error) }}</div>{% endif %}
   {% if not repo_token_crypto_ready %}
@@ -134,10 +134,10 @@
     <tr>
       <th class="col-num">#</th>
       <th>{{ _("Repo") }}</th>
+      <th>{{ _("Sorumlular") }}</th>
       <th>{{ _("Kaynak") }}</th>
       <th>{{ _("Görünürlük") }}</th>
       <th>{{ _("Varsayılan dal") }}</th>
-      <th>{{ _("HEAD SHA") }}</th>
       <th>{{ _("Tarama durumu") }}</th>
       <th>{{ _("Açık bulgu") }}</th>
       <th></th>
@@ -148,6 +148,7 @@
     <tr>
       <td class="col-num">{{ loop.index }}</td>
       <td>{{ r.full_name }}</td>
+      <td class="asset-owners" data-live="repo-owners-{{ r.github_repo_id }}">{{ owners.get(r.github_repo_id | string, []) | join(", ") or "—" }}</td>
       <td>
         {% if r.discovered_via == "connection" %}<span class="badge badge-neutral" title="{{ _('GitHub bağlantısıyla eklendi') }}">{{ connection_names.get(r.connection_id) or _("Bağlantı (silinmiş)") }}</span>
         {% elif r.discovered_via == "manual_pat" %}<span class="badge badge-neutral" title="{{ _('Eski yöntemle tek bir token ile eklendi. Aynı token ile bir GitHub bağlantısı kurup bu repoyu seçerseniz repo bağlantıya taşınır.') }}">{{ _("Manuel (PAT)") }}</span>
@@ -155,7 +156,6 @@
       </td>
       <td>{{ r.visibility }}</td>
       <td>{{ r.default_branch }}</td>
-      <td><code class="secret">{{ (r.last_seen_sha or "-")[:12] }}</code></td>
       <td data-live="repo-status-{{ r.github_repo_id }}">
         {# Tarama politikasi + canli tarama durumu AYNI konuya ait -- ayri
            sutunlara dagitmak yerine tek bir dikey yiginda. #}

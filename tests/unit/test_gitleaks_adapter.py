@@ -18,7 +18,7 @@ from adapters.gitleaks import NormalizedSecretFinding, ScanExecutionResult, pars
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "gitleaks"
 
-RAW_GITHUB_PAT = "ghp_1234567890abcdefghij1234567890ABCDEF"
+RAW_GITHUB_PAT = "GITHUB_PAT_TEST_FIXTURE_NOT_A_REAL_TOKEN"
 RAW_STRIPE_KEY = "NOT_A_REAL_SECRET_FAKE_VALUE_FOR_TESTING_ONLY_1234567890ABCDEFGHIJ"
 
 

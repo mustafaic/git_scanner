@@ -415,3 +415,18 @@ def test_overview_without_hosts_renders(engine):
 def test_servers_page_empty_state(engine):
     r = _client(engine).get("/infra/servers")
     assert r.status_code == 200 and "Henüz sunucu yok" in r.text and "İlk sunucuyu ekleyin" in r.text
+
+
+def test_server_form_shows_key_references_and_required_inputs(engine):
+    import re
+    c = _client(engine)
+    assert _post(c, "/infra/servers", _form()).status_code == 303
+    page = c.get("/infra/servers/new").text
+    assert 'list="ssh-refs"' in page and '<option value="prod-web">' in page
+    assert 'id="ssh_user" name="ssh_user" value="secscanner"' in page
+    assert 'type="password"' not in page
+    for field in ("hostname", "ip", "ssh_user", "ssh_port", "environment", "credential_ref", "host_key"):
+        assert re.search(rf'<label for="{field}">.*?\*</label>', page)
+        assert re.search(rf'name="{field}"[^>]* required', page)
+    invalid = _post(c, "/infra/servers", _form(credential_ref="-----BEGIN PRIVATE KEY-----"))
+    assert invalid.status_code == 400 and "BEGIN PRIVATE KEY" not in invalid.text

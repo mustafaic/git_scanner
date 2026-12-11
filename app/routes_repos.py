@@ -32,7 +32,7 @@ from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
 from app.time_display import utc_hour_to_local
 from core.backup_crypto import encrypt_bytes, load_fernet_key
-from core.access import scope_for_user
+from core.access import KIND_REPO, owner_names_by_key, scope_for_user
 from core.config import load_settings
 from core.github_connections import STATE_NOT_FOUND, STATE_VISIBLE, connection_busy, expires_soon
 from core.models import (
@@ -195,7 +195,8 @@ def _repositories_context(db: DbSession, user: User) -> dict:
     ).all()) if connection_ids else {}
     connection_pending = any(connection_busy(s["conn"]) for s in connections)
     return {
-        "repos": repos, "can_trigger": can_trigger, "trigger_status": trigger_status,
+        "repos": repos, "owners": owner_names_by_key(db, KIND_REPO, (r.github_repo_id for r in repos)),
+        "can_trigger": can_trigger, "trigger_status": trigger_status,
         "pending_requests": pending_requests, "manual_repo_ids": manual_repo_ids,
         "connections": connections, "connection_names": connection_names,
         "scan_policy": _scan_policy_summary(db, now),

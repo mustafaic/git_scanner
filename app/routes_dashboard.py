@@ -33,7 +33,7 @@ def _last_run_info(db: DbSession, category: str, scope: AccessScope = FULL_ACCES
     run = last_run(db, category, scope)
     if run is None:
         return None
-    return {"at": run.finished_at or run.started_at, "status": run.status}
+    return {"id": run.id, "at": run.finished_at or run.started_at, "status": run.status}
 
 
 def repo_summary(db: DbSession, sla_days: dict, scope: AccessScope = FULL_ACCESS) -> dict:
@@ -80,7 +80,7 @@ def host_summary(db: DbSession, sla_days: dict, scope: AccessScope = FULL_ACCESS
 def dashboard(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     scope = scope_for_user(db, user)
     sla_days = merged_sla_days(get_setting(db, SLA_DAYS_KEY))
-    recent_runs, _total = list_runs(db, "", page=1, page_size=5, scope=scope)
+    recent_runs, _total, _page = list_runs(db, "", page=1, page_size=5, scope=scope)
     return render_page(
         request, "dashboard.html",
         {"repos": repo_summary(db, sla_days, scope), "images": image_summary(db, sla_days, scope),

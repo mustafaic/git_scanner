@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>{{ _("Etki alanı (blast radius)") }}</h2>
-<p class="hint">{{ _("Bir CVE/GHSA/OSV kimliği veya paket adı girin: etkilenen repo, imaj ve sunucular listelenir. Paket adı ararken ayrıca, zafiyet bilgisinden bağımsız olarak paketin kurulu olduğu sunucu ve imajlar gösterilir.") }}</p>
+<p class="hint">{{ _("Etkilenen varlıkları CVE veya paket adıyla bulun.") }}</p>
 <form method="get" action="/blast-radius" class="filter-bar">
   <label for="q">{{ _("CVE / GHSA / OSV ID veya paket adı") }}</label>
   <input type="text" id="q" name="q" value="{{ q }}" placeholder="{{ _('örn. lodash veya GHSA-xxxx') }}">
@@ -12,7 +12,7 @@
 {% if inventory %}
 <section class="card" id="inventory-search">
   <h3>{{ _("Envanterde kurulu (zafiyet bilgisinden bağımsız)") }}</h3>
-  <p class="hint">{{ _("Son toplanan envanterlerde adı eşleşen paketler. Sürüm karşılaştırması yapılmaz: etkilenip etkilenmediğini sürüme bakarak doğrulayın.") }} <strong>{{ inventory.host_count }}</strong> {{ _("sunucu,") }} <strong>{{ inventory.image_count }}</strong> {{ _("imaj.") }}</p>
+  <p class="hint">{{ _("Kurulu paketler adla eşleştirilir. Etkiyi sürüme bakarak doğrulayın.") }} <strong>{{ inventory.host_count }}</strong> {{ _("sunucu,") }} <strong>{{ inventory.image_count }}</strong> {{ _("imaj.") }}</p>
   {% if inventory.hosts_without_inventory %}<p class="text-danger">{{ _("Envanteri olmayan (aranamayan) sunucu:") }} {% for h in inventory.hosts_without_inventory[:10] %}{{ h.hostname }}{% if not loop.last %}, {% endif %}{% endfor %}{% if inventory.hosts_without_inventory | length > 10 %} +{{ inventory.hosts_without_inventory | length - 10 }}{% endif %}</p>{% endif %}
   {% if inventory.unreadable %}<p class="text-danger">{{ _("Envanteri okunamayan imaj:") }} {{ inventory.unreadable }}</p>{% endif %}
   {% if inventory.truncated %}<p class="text-danger">{{ _("Sonuç kesildi: daha dar bir ad arayın.") }}</p>{% endif %}

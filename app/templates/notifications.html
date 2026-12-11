@@ -11,7 +11,7 @@
 {%- endmacro %}
 
 <div class="page-header"><h2>{{ _("Bildirim ayarları") }}</h2></div>
-<p class="hint">{{ _("Hangi olayda hangi kanala ne gittiği. Teams'e yalnız sayı ve panel linki gider; repo, paket, CVE ya da sunucu adı yalnız kurum içi e-postada yer alır.") }}{% if not is_admin %} {{ _("Ayarları yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
+<p class="hint">{{ _("Teams’e sayılar ve panel bağlantısı gider. Ayrıntılar e-postadadır.") }}{% if not is_admin %} {{ _("Ayarları yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
 {% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 {% if not is_admin %}
@@ -27,9 +27,9 @@
     <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
   </form>
   {% else %}
-  <p class="muted">{{ _("Hesabınızda e-posta adresi tanımlı değil: kişisel bildirim gönderilmez. Adresi yönetici ekler.") }}</p>
+  <p class="muted">{{ _("Kişisel bildirim almak için profilinize e-posta adresi ekleyin.") }} <a href="/profile">{{ _("Profilim") }}</a></p>
   {% endif %}
-  <p class="hint">{{ _("Kişisel e-postalar yalnız sizin kaynaklarınızı kapsar; hangi olayların gideceğini aşağıdaki tablo belirler. Teams kanalı ekip geneline gider.") }}</p>
+  <p class="hint">{{ _("Kişisel e-postalar size atanan kaynakları kapsar.") }}</p>
 </div>
 {% endif %}
 

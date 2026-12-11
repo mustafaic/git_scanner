@@ -569,8 +569,8 @@ def test_pages_separate_exact_and_approximate_sources_and_list_not_assessed(engi
         assert r.status_code == 200, path
         assert evil not in r.text and "<img src=x" not in r.text, path
     assert "kaynak: kesin" in pages[f"/infra/images/{OLD}"].text and "kaynak: repo / yaklaşık" in pages[f"/infra/images/{OLD}"].text
-    # Bulgu listesi sadelestirildi (2026-12-06): imaj hucresinde calistigi sunucu adi kalir.
-    assert "Sunucuda çalışan (kesin)" in pages["/infra/images"].text and "Repo (yaklaşık)" in pages["/infra/images"].text
+    image_list = pages["/infra/images"].text
+    assert f"{REG}/team/web" in image_list and "1 sunucu / 1 container" in image_list
     assert "web-prod-1" in pages["/infra/findings?view=all"].text and "web-prod-1" in pages[f"/infra/findings/{finding_id}"].text
     assert "web-prod-1" in pages["/blast-radius?q=CVE-2099-1000"].text
     assert "1</strong> sunucu etkilenen imajları" in pages["/blast-radius?q=CVE-2099-1000"].text

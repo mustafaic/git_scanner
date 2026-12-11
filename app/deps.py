@@ -9,6 +9,7 @@ import contextvars
 import hashlib
 import datetime as dt
 import logging
+import re
 from pathlib import Path
 from typing import Any, Iterator, Optional
 from urllib.parse import urlencode
@@ -63,7 +64,47 @@ def url_with(**changes: Any) -> str:
     return request.url.path + ("?" + query if query else "")
 
 
-templates.env.globals["url_with"] = url_with
+def clamp_page(page: int, page_size: int, total: int) -> int:
+    return min(max(1, page), max(1, (total + page_size - 1) // page_size))
+
+
+def request_target(request: Request) -> str:
+    query = request.url.query
+    return request.url.path + ("?" + query if query else "")
+
+
+def download_href(extension: str) -> str:
+    request = _current_request.get()
+    params = dict(request.query_params)
+    params.pop("page", None)
+    params["filtered"] = "1"
+    return f"{request.url.path}/export.{extension}?" + urlencode(params)
+
+
+def detail_href(path: str) -> str:
+    return path + "?" + urlencode({"return_to": request_target(_current_request.get())})
+
+
+def return_target(value: str, fallback: str, *, asset: str = "") -> str:
+    target = i18n.safe_next(value)
+    path = target.partition("?")[0]
+    if path == fallback or (asset and re.fullmatch(asset, path)):
+        return target
+    return fallback
+
+
+def detail_return(fallback: str, asset: str = "") -> str:
+    return return_target(_current_request.get().query_params.get("return_to", ""), fallback, asset=asset)
+
+
+def status_redirect(path: str, value: str) -> str:
+    if i18n.safe_next(value) != "/":
+        return path + "?" + urlencode({"return_to": value})
+    return path
+
+
+templates.env.globals.update(url_with=url_with, download_href=download_href, detail_href=detail_href,
+                             detail_return=detail_return)
 
 
 def _static_version() -> str:
@@ -513,7 +554,12 @@ def render_page(
     garanti eder (base.html'deki logout formu dahil HER form bunu
     kullanir) ve `user`'i context'e ekler (nav/RBAC gorunurlugu icin)."""
     csrf_token, is_new = ensure_csrf_token(request)
-    full_context = {"user": user, "csrf_token": csrf_token, **context}
+    # POST handlers may render another section under /settings/* (including validation errors).
+    page_path = {"schedule.html": "/schedule", "notifications.html": "/notifications",
+                 "profile.html": "/profile" if request.url.path.startswith("/profile") else None,
+                 "users.html": "/users", "resource_owners.html": "/owners",
+                 "repositories.html": "/repositories", "settings.html": "/settings"}.get(name)
+    full_context = {"page_path": page_path, "user": user, "csrf_token": csrf_token, **context}
     token = _current_request.set(request)
     try:
         response = templates.TemplateResponse(request, name, full_context, status_code=status_code)

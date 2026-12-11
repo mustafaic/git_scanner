@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<a class="back-link" href="/owners">{{ _("Kaynak atama") }}</a>
+<div class="page-header"><h2>{{ _("Kaynak atama") }}</h2></div>
+<form method="get" action="/users/resource-owners" class="filter-bar">
+  <label for="resource">{{ _("Kaynak") }}</label>
+  <select id="resource" name="resource" required class="auto-submit">
+    <option value="">{{ _("Kaynak seç") }}</option>
+    {% for kind, label in (("repo", _("Repolar")), ("host", _("Sunucular")), ("image", _("Docker imajları"))) %}
+    <optgroup label="{{ label }}">
+      {% for item in choices[kind] %}
+      {% set value = kind ~ ":" ~ item.key %}
+      <option value="{{ value }}" {% if resource == value %}selected{% endif %}>{{ item.label }}</option>
+      {% endfor %}
+    </optgroup>
+    {% endfor %}
+  </select>
+  <button class="btn" type="submit">{{ _("Aç") }}</button>
+</form>
+
+{% if selected %}
+{% include "_owner_form.html" %}
+{% endif %}
+{% endblock %}

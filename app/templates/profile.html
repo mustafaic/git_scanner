@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h2>{{ _("Profilim") if self_view else _("Kullanıcı profili") }}</h2>
+  <div class="page-actions">
+    <a href="/users" class="btn">{{ _("Kullanıcılar") }}</a>
+    {% if user.role == "admin" %}<a class="btn" href="/users/{{ target.id }}/resources">{{ _("GitHub ve kaynakları düzenle") }}</a>{% endif %}
+  </div>
+</div>
+<div class="card profile-identity">
+  {{ avatar(target) }}
+  <div><h3>{{ target.full_name or target.username }}</h3>
+    <div class="muted">{{ target.username }} · {{ _("Yönetici") if target.role == "admin" else _("Görüntüleyici") }}</div>
+    {% if target.email and (self_view or user.role == "admin") %}<div>{{ target.email }}</div>{% endif %}
+    <div>{{ _("GitHub") }} · {% if target.github_login %}<a href="https://github.com/{{ target.github_login }}" target="_blank" rel="noopener noreferrer">@{{ target.github_login }}</a>{% else %}{{ _("Eşleşme yok") }}{% endif %}</div>
+  </div>
+</div>
+<div class="profile-grid">
+  {% if self_view %}
+  <section class="card">
+    <h3>{{ _("Profil bilgileri") }}</h3>
+    <form class="stack-form" method="post" action="/profile" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="photo">{{ _("Profil resmi") }}</label>
+      <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp,image/tiff,image/avif,image/heic,image/heif,.heic,.heif,.jfif,.tif" aria-describedby="photo-hint">
+      <div class="hint" id="photo-hint">{{ _("JPEG, PNG, WebP, HEIC/HEIF, AVIF, GIF, BMP, TIFF · En fazla 15 MB ve 50 megapiksel. Hareketli görsellerin ilk karesi kullanılır.") }}</div>
+      {% if target.avatar_version %}<label class="checkbox-row"><input type="checkbox" name="remove_photo" value="true">{{ _("Resmi kaldır") }}</label>{% endif %}
+      <label for="full-name">{{ _("Ad soyad") }}</label>
+      <input id="full-name" name="full_name" type="text" maxlength="120" autocomplete="name" value="{{ entered.full_name or '' }}">
+      <label for="profile-email">{{ _("E-posta adresi") }}</label>
+      <input id="profile-email" name="email" type="email" maxlength="254" autocomplete="email" value="{{ entered.email or '' }}">
+      {% if user.role != "admin" %}<p class="hint">{{ _("GitHub hesabınızı yöneticiniz eşleştirebilir.") }}</p>{% endif %}
+      <button type="submit" class="btn btn-primary">{{ _("Kaydet") }}</button>
+    </form>
+  </section>
+  <section class="card">
+    <h3>{{ _("Parola değiştir") }}</h3>
+    <form class="stack-form" method="post" action="/profile/password">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="current">{{ _("Mevcut parola") }}</label>
+      <input id="current" type="password" name="current_password" autocomplete="current-password" required>
+      <label for="new">{{ _("Yeni parola (en az 12 karakter, 3 karakter sınıfı)") }}</label>
+      <input id="new" type="password" name="new_password" minlength="12" autocomplete="new-password" required>
+      <label for="confirmation">{{ _("Yeni parola tekrar") }}</label>
+      <input id="confirmation" type="password" name="confirmation" autocomplete="new-password" required>
+      <p class="hint">{{ _("Diğer açık oturumlarınız kapatılır.") }}</p>
+      <button class="btn btn-primary" type="submit">{{ _("Parola değiştir") }}</button>
+    </form>
+  </section>
+  {% endif %}
+  <section class="card">
+    <h3>{{ _("Atanan kaynaklar") }}</h3>
+    {% for kind, label in (("repo", _("Repolar")), ("host", _("Sunucular")), ("image", _("Docker imajları"))) %}
+    <details class="disclosure" {% if resources[kind] | length <= 5 %}open{% endif %}>
+      <summary>{{ label }} · {{ resources[kind] | length }}</summary>
+      {% for name in resources[kind] %}<div class="profile-entry">{{ name }}</div>{% endfor %}
+    </details>
+    {% endfor %}
+    {% if user.role != "admin" %}<p class="hint">{{ _("Yalnızca erişebildiğiniz kaynaklar gösterilir.") }}</p>{% endif %}
+  </section>
+  <section class="card">
+    <h3>{{ _("En çok commit attığı repolar") }}</h3>
+    {% for r in repos %}
+    <div class="profile-entry"><a href="/findings?repo={{ r.github_repo_id }}&amp;view=all">{{ r.full_name }}</a>
+      <span class="nowrap">{{ _("%(n)s commit", n=r.contributions | num) }}</span></div>
+    {% else %}<p class="muted">{{ _("Gösterilecek commit verisi yok.") }}</p>{% endfor %}
+  </section>
+</div>
+{% endblock %}

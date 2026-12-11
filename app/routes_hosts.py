@@ -19,12 +19,13 @@ from app.i18n import N_, gettext as _, safe_next
 from app.time_display import local_window_to_utc, utc_window_to_local
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.deps import get_db, render_page, require_admin, require_user
-from app.finding_export import HOST_FIELDS, host_rows
+from app.finding_queries import finding_query
+from app.deps import clamp_page, get_db, render_page, require_admin, require_user, status_redirect
+from app.finding_export import ALL_STATUSES, HOST_FIELDS, host_rows
 from app.list_sort import resolve_sort
 from app.routes_export import csv_response, json_response
 from app.infra_queries import container_assessments, open_counts_by_digest
-from core.access import KIND_HOST, delete_resource_owners, scope_for_user
+from core.access import KIND_HOST, delete_resource_owners, owner_names_by_key, scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
@@ -39,7 +40,6 @@ from core.models import (
     CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
 )
 from core.settings_store import DEFAULT_HOST_SCHEDULE, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting, set_setting
-from app.finding_sources import host_source, source_clause
 from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from core.view_policy import actionable_clause
 
@@ -93,18 +93,26 @@ def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depe
         .where(HostFinding.lifecycle_status.in_(OPEN), scope.clause(HostFinding)).group_by(HostFinding.host_id)
     ).all():
         counts[hid] = {"open": total, "patch": patch, "kev": kev, "actionable": actionable}
-    latest = {}
-    for h in hosts:
-        latest[h.id] = db.execute(
-            select(HostScan).where(HostScan.host_id == h.id, HostScan.status != "collect_failed").order_by(HostScan.id.desc()).limit(1)
-        ).scalar_one_or_none()
     return render_page(
         request, "infra_servers.html",
-        {"hosts": hosts, "counts": counts, "latest": latest, "kill": kill_switch_state(db),
+        {"hosts": hosts, "counts": counts, "owners": owner_names_by_key(db, KIND_HOST, (h.id for h in hosts)),
+         "kill": kill_switch_state(db),
          "dry": _settings.host_dry_inventory, "enabled": _settings.host_scan_enabled,
          "eol": {h.id: eol_status(h.os_id, h.os_version_id)[0] for h in hosts if h.os_id}},
         user=user,
     )
+
+
+def _server_form_context(db: DbSession, form: dict, errors: list, edit_host: Host | None = None):
+    # Never echo accidentally pasted private keys back into the HTML.
+    safe_form = {k: "" if "PRIVATE KEY" in str(v) else v for k, v in form.items()}
+    return {"form": safe_form, "errors": errors, "edit_host": edit_host, "environments": ENVIRONMENTS,
+            "key_refs": _key_refs(db), "netbox_available": not edit_host and netbox_credentials(db, _settings) is not None}
+
+
+def _key_refs(db: DbSession):
+    # Metadata only. The web process never mounts the executor key directory.
+    return db.scalars(select(Host.credential_ref).distinct().order_by(Host.credential_ref)).all()
 
 
 @router.get("/infra/servers/new")
@@ -115,10 +123,9 @@ def server_new_form(
     # doldurulur (bkz. /infra/servers/new/netbox) -- NetBox SSH bilgisi tutmadigi
     # icin form tam otomatik gonderilmez, admin diger alanlari elle tamamlar.
     form = {k: v for k, v in (("hostname", hostname), ("ip", ip)) if v}
-    netbox_available = netbox_credentials(db, _settings) is not None
     return render_page(
         request, "infra_server_form.html",
-        {"errors": [], "form": form, "environments": ENVIRONMENTS, "netbox_available": netbox_available},
+        _server_form_context(db, form, []),
         user=user,
     )
 
@@ -163,7 +170,7 @@ def server_create(
             "scan_frequency_hours": scan_frequency_hours, "maintenance_window": maintenance_window}
     if inp is None:
         return render_page(request, "infra_server_form.html",
-                           {"errors": [_ERROR_LABELS.get(e, e) for e in errors], "form": form, "environments": ENVIRONMENTS},
+                           _server_form_context(db, form, [_ERROR_LABELS.get(e, e) for e in errors]),
                            user=user, status_code=400)
     host = Host(hostname=inp.hostname, ip=inp.ip, ssh_port=inp.ssh_port, ssh_user=inp.ssh_user, credential_ref=inp.credential_ref,
                 host_key=inp.host_key, host_key_fingerprint=inp.host_key_fingerprint, environment=inp.environment, owner=inp.owner,
@@ -174,7 +181,7 @@ def server_create(
     except IntegrityError:
         db.rollback()
         return render_page(request, "infra_server_form.html",
-                           {"errors": [_("Bu sunucu adı zaten kayıtlı.")], "form": form, "environments": ENVIRONMENTS}, user=user, status_code=400)
+                           _server_form_context(db, form, [_("Bu sunucu adı zaten kayıtlı.")]), user=user, status_code=400)
     record_audit(db, user, "host_created", "host", str(host.id),
                  {"hostname": host.hostname, "ip": host.ip, "environment": host.environment, "credential_ref": host.credential_ref,
                   "host_key_fingerprint": host.host_key_fingerprint})
@@ -206,7 +213,6 @@ def server_detail(
     sev: str = "", fix: str = "", kev: str = "", cvss: str = "", sort: str = "", dir: str = "desc",
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
-    page = max(page, 1)
     host = _host_or_404(db, host_id)
     if not scope_for_user(db, user).can_host(host_id):
         raise HTTPException(status_code=404, detail="sunucu bulunamadi")
@@ -218,6 +224,7 @@ def server_detail(
     filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES, cvss=cvss)
     base = apply_filters(db, base, HostFinding, filters)
     total = filters.counts[filters.view]
+    page = clamp_page(page, FINDINGS_PAGE_SIZE, total)
     sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
     order_by = (order_expr, HostFinding.id) if order_expr is not None else (
         HostFinding.kev.desc(), HostFinding.severity_cvss_score.desc().nullslast(), HostFinding.canonical_vulnerability_id)
@@ -245,10 +252,10 @@ _EDITABLE = ("hostname", "ip", "ssh_port", "ssh_user", "credential_ref", "host_k
              "environment", "owner", "scan_frequency_hours", "maintenance_window")
 
 
-def _edit_page(request: Request, host: Host, form: dict, errors: list, user: User, status_code: int = 200):
+def _edit_page(db: DbSession, request: Request, host: Host, form: dict, errors: list, user: User, status_code: int = 200):
     return render_page(
         request, "infra_server_form.html",
-        {"errors": errors, "form": form, "environments": ENVIRONMENTS, "edit_host": host},
+        _server_form_context(db, form, errors, host),
         user=user, status_code=status_code)
 
 
@@ -257,7 +264,7 @@ def server_edit_form(request: Request, host_id: int, db: DbSession = Depends(get
     host = _host_or_404(db, host_id)
     form = {name: ("" if getattr(host, name) is None else str(getattr(host, name))) for name in _EDITABLE}
     form["maintenance_window"] = utc_window_to_local(host.maintenance_window)
-    return _edit_page(request, host, form, [], user)
+    return _edit_page(db, request, host, form, [], user)
 
 
 @router.post("/infra/servers/{host_id}/edit")
@@ -279,7 +286,7 @@ def server_edit(
     if inp is not None and inp.host_key_fingerprint != host.host_key_fingerprint and not expected_fingerprint.strip():
         inp, errors = None, ["host_key_confirm"]
     if inp is None:
-        return _edit_page(request, host, form, [_ERROR_LABELS.get(e, e) for e in errors], user, 400)
+        return _edit_page(db, request, host, form, [_ERROR_LABELS.get(e, e) for e in errors], user, 400)
     changes = {
         name: [getattr(host, name), getattr(inp, name)] for name in _EDITABLE
         if name != "host_key" and getattr(host, name) != getattr(inp, name)
@@ -293,7 +300,7 @@ def server_edit(
             db.flush()
     except IntegrityError:
         db.refresh(host)
-        return _edit_page(request, host, form, [_("Bu sunucu adı zaten kayıtlı.")], user, 400)
+        return _edit_page(db, request, host, form, [_("Bu sunucu adı zaten kayıtlı.")], user, 400)
     if any(name in changes for name in (*_IDENTITY_FIELDS, "credential_ref", "environment")):
         _cancel_pending_jobs(db, host.id, "host_edited")  # eski baglanti bilgisiyle is calismasin
         host.last_collect_error = None
@@ -396,45 +403,22 @@ def kill_switch(
 # --- host bulgulari ---------------------------------------------------------------------------
 
 
-_LIST_SORT_COLUMNS = {
-    "package": HostFinding.package_name, "cve": HostFinding.canonical_vulnerability_id,
-    "severity": HostFinding.severity_cvss_score, "status": HostFinding.lifecycle_status,
-    "fix": fix_sort_expr(HostFinding), "first_seen": HostFinding.first_seen_at,
-}
-
 
 @router.get("/infra/host-findings")
 def host_findings(
-    request: Request, status: str = "", view: str = "", show: str = "", q: str = "", page: int = 1,
-    sev: str = "", fix: str = "", kev: str = "", cvss: str = "", host: str = "", sort: str = "", dir: str = "desc",
-    db: DbSession = Depends(get_db), user: User = Depends(require_user),
+    request: Request, page: int = 1, db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
-    page = max(page, 1)
-    statuses = ["OPEN", "IN_PROGRESS", "REOPENED", "RESOLVED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK"]
     scope = scope_for_user(db, user)
-    query = select(HostFinding).where(scope.clause(HostFinding))
-    if status in statuses:
-        query = query.where(HostFinding.lifecycle_status == status)
-    else:
-        status = ""
-        query = query.where(HostFinding.lifecycle_status.in_(OPEN))
-    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES, cvss=cvss,
-                            source=host_source(db, scope, host))
-    chosen = source_clause(filters.source, HostFinding.host_id)
-    if chosen is not None:
-        query = query.where(chosen)
-    query = apply_filters(db, query, HostFinding, filters)
+    query, filters, status, sort, dir = finding_query(db, HostFinding, scope, request.query_params)
     total = filters.counts[filters.view]
-    sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)
-    order_by = (order_expr, HostFinding.id) if order_expr is not None else (
-        HostFinding.kev.desc(), HostFinding.severity_cvss_score.desc().nullslast(), HostFinding.first_seen_at.desc())
+    page = clamp_page(page, FINDINGS_PAGE_SIZE, total)
     findings = db.execute(
-        query.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
+        query.offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
     names = {h.id: h for h in db.execute(select(Host).where(Host.id.in_({f.host_id for f in findings}))).scalars()} if findings else {}
     return render_page(
         request, "infra_host_findings.html",
-        {"findings": findings, "hosts": names, "status_filter": status, "statuses": statuses, "filters": filters,
+        {"findings": findings, "hosts": names, "status_filter": status, "statuses": ALL_STATUSES, "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir,
          "rhel_validated": _settings.rhel_validated},
         user=user,
@@ -442,19 +426,24 @@ def host_findings(
 
 
 @router.get("/infra/host-findings/export.csv")
-def export_host_findings_csv(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    return csv_response(HOST_FIELDS, host_rows(db, status, scope=scope_for_user(db, user)), "host_findings.csv")
+def export_host_findings_csv(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    scope = scope_for_user(db, user)
+    query, *_ = finding_query(db, HostFinding, scope, request.query_params, export=True)
+    return csv_response(HOST_FIELDS, host_rows(db, scope=scope, query=query), "host_findings.csv")
 
 
 @router.get("/infra/host-findings/export.json")
-def export_host_findings_json(status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    return json_response(host_rows(db, status, scope=scope_for_user(db, user)), "host_findings.json")
+def export_host_findings_json(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    scope = scope_for_user(db, user)
+    query, *_ = finding_query(db, HostFinding, scope, request.query_params, export=True)
+    return json_response(host_rows(db, scope=scope, query=query), "host_findings.json")
 
 
 @router.post("/infra/host-findings/{finding_id}/status")
 def update_host_finding_status(
     finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
     user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+    return_to: str = Form(""),
 ):
     finding = db.get(HostFinding, finding_id)
     if finding is None:
@@ -465,7 +454,7 @@ def update_host_finding_status(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     record_audit(db, user, "finding_status_changed", "host_finding", str(finding.id),
                  {"from": old, "to": new, "reason": cleaned})
-    return RedirectResponse(f"/infra/host-findings/{finding_id}", status_code=303)
+    return RedirectResponse(status_redirect(f"/infra/host-findings/{finding_id}", return_to), status_code=303)
 
 
 @router.get("/infra/host-findings/{finding_id}")

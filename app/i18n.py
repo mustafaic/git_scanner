@@ -127,7 +127,7 @@ def safe_next(target: Optional[str]) -> str:
     """Dil degisiminden sonra donulecek yer: yalniz uygulama ici goreli yol (acik yonlendirme yok)."""
     if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
         return "/"
-    if any(ch in target for ch in "\r\n"):
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in target):
         return "/"
     return target
 

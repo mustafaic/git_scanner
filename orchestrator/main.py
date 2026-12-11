@@ -79,7 +79,7 @@ from core.update_check import (
     update_state,
 )
 from core.owner_assignment import (
-    OWNER_SYNC_REQUEST_KEY, assignment_settings, run_auto_assignment, save_sync_state, sync_state, MODE_OFF,
+    OWNER_SYNC_REQUEST_KEY, run_auto_assignment, save_sync_state, sync_state,
 )
 from orchestrator.owner_sync import BATCH_PER_RUN as OWNER_BATCH, sync_contributors
 from orchestrator.canary import record_canary_result, run_canary
@@ -1032,14 +1032,13 @@ def _owner_sync_run(older_than: Optional[dt.datetime]) -> Dict[str, Any]:
 
 
 def _owner_sync_tick(last_periodic: float) -> float:
-    """Elle istek varsa hemen, yoksa kural aciksa saatte bir calisir. Donen: son periyodik calisma zamani."""
+    """Elle istek varsa hemen, yoksa saatte bir calisir. Donen: son periyodik calisma zamani."""
     import time as _time
 
     with session_scope() as session:
         state = sync_state(session)
-        mode = assignment_settings(session)["mode"]
     requested = state.get("status") == "pending"
-    periodic = mode != MODE_OFF and _time.monotonic() - last_periodic >= OWNER_SYNC_PERIODIC_SECONDS
+    periodic = _time.monotonic() - last_periodic >= OWNER_SYNC_PERIODIC_SECONDS
     if not requested and not periodic:
         return last_periodic
     older_than = None
@@ -1067,7 +1066,7 @@ def _owner_sync_tick(last_periodic: float) -> float:
 def _owner_sync_loop() -> None:
     import time as _time
 
-    last_periodic = _time.monotonic() - OWNER_SYNC_PERIODIC_SECONDS  # acilista bir kez bakilir (kural aciksa)
+    last_periodic = _time.monotonic() - OWNER_SYNC_PERIODIC_SECONDS  # acilista bir kez bakilir
     while not _stop_event.is_set():
         try:
             last_periodic = _owner_sync_tick(last_periodic)

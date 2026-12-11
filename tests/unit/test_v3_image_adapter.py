@@ -51,7 +51,7 @@ def test_parse_ignores_image_config_secrets_and_unknown_fields():
     doc = {
         "Metadata": {
             "OS": {"Family": "alpine", "Name": "3.12.12", "EOSL": True},
-            "ImageConfig": {"config": {"Env": ["DB_PASSWORD=hunter2-SECRET", "AWS_SECRET_ACCESS_KEY=abc"]}},
+            "ImageConfig": {"config": {"Env": ["DB_PASSWORD=hunter2", "AWS_SECRET_ACCESS_KEY=abc"]}},
         },
         "Results": [{
             "Class": "os-pkgs", "Type": "alpine", "Target": "/x (alpine 3.12.12)",

@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <h2>{{ host.hostname }}</h2>
-  <div class="page-actions">{{ brief_menu("/remediation-brief.md?source=host&host=" ~ host.id) }}<a class="btn" href="/infra/servers">{{ _("Sunucular") }}</a></div>
+  <div class="page-actions">{% if user.role == "admin" %}{{ owner_button("host", host.id) }}{% endif %}{{ brief_menu("/remediation-brief.md?source=host&host=" ~ host.id) }}<a class="btn" href="/infra/servers">{{ _("Sunucular") }}</a></div>
 </div>
 {% if rhel_blocked %}<div class="flash flash-error">{{ _("RHEL kapısı kapalı (") }}<code>RHEL_NOT_VALIDATED</code>{{ _("): bu prod sunucuda paket zafiyet eşleştirmesi YAPILMIYOR. Gerçek RHEL lab doğrulaması onaylanmadan açılmaz.") }}</div>
 {% elif rhel_unverified %}<div class="flash flash-error">{{ _("RHEL sonuçları DOĞRULANMADI (lab doğrulaması bekliyor).") }}</div>{% endif %}
@@ -105,9 +105,9 @@
     </tr></thead>
     <tbody>
       {% for f in findings %}
-      <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
+      <tr class="row-link" data-href="{{ detail_href("/infra/host-findings/" ~ f.id) }}">
         <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
-        <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ package_cell(f.package_name, f.version) }}</a></td>
+        <td><a class="row-link-target" href="{{ detail_href("/infra/host-findings/" ~ f.id) }}">{{ package_cell(f.package_name, f.version) }}</a></td>
         <td>{{ vuln_cell(f) }}</td>
         <td>{{ severity_cell(f) }}</td>
         <td>{{ action_cell(f) }}</td>

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Dict
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -36,6 +37,7 @@ from app import (
     routes_my_resources,
     routes_owners,
     routes_notifications,
+    routes_profile,
     routes_repos,
     routes_scan_history,
     routes_schedule,
@@ -44,6 +46,7 @@ from app import (
     routes_tokens,
     routes_users,
 )
+from app.deps import SESSION_COOKIE_NAME, get_current_user, render_page, request_target, return_target
 from app.i18n import LanguageMiddleware
 from app.security import SecurityHeadersMiddleware
 from core.config import load_settings
@@ -86,6 +89,7 @@ app.include_router(routes_tokens.router)
 app.include_router(routes_blast_radius.router)
 app.include_router(routes_coverage.router)
 app.include_router(routes_users.router)
+app.include_router(routes_profile.router)
 app.include_router(routes_settings.router)
 app.include_router(routes_schedule.router)
 app.include_router(routes_notifications.router)
@@ -93,12 +97,24 @@ app.include_router(api.router)
 
 
 @app.exception_handler(StarletteHTTPException)
-async def _auth_redirect_handler(request: Request, exc: StarletteHTTPException):
-    """HTML panel sayfalarinda 401 -> /login'e yonlendirir (kullanici
-    deneyimi); /api/* ve zaten-JSON bekleyen istekler duz JSON hata alir."""
-    if exc.status_code == 401 and not request.url.path.startswith("/api/"):
-        return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
-    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+def _panel_error_handler(request: Request, exc: StarletteHTTPException):
+    path = request.url.path
+    if not (path == "/api" or path.startswith("/api/")):
+        if exc.status_code == 401:
+            next_query = urlencode({"next": request_target(request)})
+            return RedirectResponse(f"/login?{next_query}", status_code=303)
+        if exc.status_code in (403, 404) and "text/html" in request.headers.get("accept", ""):
+            lists = ("/findings", "/secrets", "/infra/host-findings", "/infra/findings", "/scan-history")
+            parent = path.rpartition("/")[0]
+            list_href = return_target(request.query_params.get("return_to", ""), parent) if parent in lists else ""
+            context = {"code": exc.status_code, "list_href": list_href}
+            if request.cookies.get(SESSION_COOKIE_NAME):
+                with session_scope() as db:
+                    user = get_current_user(request, db)
+                    return render_page(request, "panel_error.html", context,
+                                       user=user, status_code=exc.status_code)
+            return render_page(request, "panel_error.html", context, status_code=exc.status_code)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
 
 @app.get("/healthz")

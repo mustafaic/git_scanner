@@ -118,7 +118,7 @@
 
 <div class="card" id="blind-spots">
   <h3>{{ _("Kör nokta envanteri") }}</h3>
-  <p class="hint">{{ _("Yalnızca raporlama: aşağıdakiler taranmıyor ya da eksik taranıyor. Bulgu üretmezler; \"bir şey kaçmasın\" hedefinin kaçabileceği yerlerdir.") }}</p>
+  <p class="hint">{{ _("Taranamayan veya eksik taranan varlıklar.") }}</p>
   {% for category, label in blind_spot_labels.items() %}
     {% set b = blind_spots.get(category) %}
     {% if b %}
@@ -157,7 +157,7 @@
 
 <div class="card" id="image-coverage">
   <h3>{{ _("İmaj kapsamı") }}</h3>
-  <p class="hint">{{ _("Sunucuda çalışan imajlar ve Dockerfile/compose referansları. Bulgu üretmeyen ama \"bir şey kaçmasın\" hedefinin kaçabileceği yerler.") }}</p>
+  <p class="hint">{{ _("Çalışan ve repolarda referans verilen imajlar.") }}</p>
   {% if not img.enabled_seen and not img.image_count and not img.unresolved and not img.containers_total %}
   <p>{{ _("İmaj taraması kapalı ya da henüz çalışmadı.") }}</p>
   {% else %}
@@ -193,7 +193,7 @@
 
 <div class="card" id="host-coverage">
   <h3>{{ _("Sunucu kapsamı") }}</h3>
-  <p class="hint">{{ _("Agentless SSH ile toplanan işletim sistemi paketleri. Bulgu üretmeyen ama \"bir şey kaçmasın\" hedefinin kaçabileceği yerler.") }}</p>
+  <p class="hint">{{ _("SSH ile toplanan işletim sistemi paketlerinin kapsamı.") }}</p>
   {% if not hcov.hosts %}<p>{{ _("Kayıtlı sunucu yok (sunucu taraması kapalı ya da henüz eklenmedi).") }}</p>{% else %}
   <h4>{{ _("EOL işletim sistemi (bu host için sonuçlar güvenilir değil) —") }} {{ hcov.eol | length }}</h4>
   <ul class="hint">{% for h in hcov.eol %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> — {{ h.os_pretty or h.os_id }}</li>{% else %}<li>{{ _("Yok.") }}</li>{% endfor %}</ul>

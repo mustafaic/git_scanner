@@ -1,0 +1,23 @@
+<form method="post" action="/users/resource-owners" class="card owner-selection">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="resource" value="{{ resource }}">
+  <h3 class="modal-title">{{ selected.label }}</h3>
+  <input type="hidden" name="return_to" value="">
+  <fieldset class="check-list">
+    <legend>{{ _("Sorumlular") }}</legend>
+    {% for person in people %}
+    <label class="checkbox-row">
+      <input type="checkbox" name="user_id" value="{{ person.id }}" {% if person.id in assigned %}checked{% endif %}>
+      <span>{{ person.username }}{% if person.full_name %} · {{ person.full_name }}{% endif %}{% if person.github_login %} <span class="muted">@{{ person.github_login }}</span>{% endif %}</span>
+      {% if is_repo %}<span class="hint nowrap">{{ _("%(n)s commit", n=commits[person.id] | num) }}</span>{% endif %}
+      {% if assigned.get(person.id) == "auto" %}<span class="badge badge-info">{{ _("otomatik") }}</span>{% endif %}
+      {% if not person.is_active %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}
+    </label>
+    {% else %}<p>{{ _("Henüz kullanıcı yok.") }}</p>{% endfor %}
+  </fieldset>
+  <p class="hint">{{ _("Birden fazla kişi seçebilirsiniz. Kaydedilen seçim elle atama olarak kullanılır.") }}</p>
+  <div class="modal-actions">
+    <button type="button" class="btn" data-owner-close hidden>{{ _("Vazgeç") }}</button>
+    <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>
+  </div>
+</form>

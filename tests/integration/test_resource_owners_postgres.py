@@ -404,3 +404,136 @@ def test_daily_digest_sends_a_scoped_digest_to_each_owner(db, monkeypatch):
     assert "acme/theirs" in by["sec@corp.example"]
     assert "acme/mine" in by["v@corp.example"] and "acme/theirs" not in by["v@corp.example"]
     assert "web-theirs" not in by["v@corp.example"] and "sorumlu olduğunuz kaynaklar" in by["v@corp.example"]
+
+def test_asset_lists_display_all_assignees_for_visible_resources(db):
+    mine, theirs = _seed(db)
+    one = _user(db, "owner-one")
+    two = _user(db, "owner-two")
+    other = _user(db, "owner-other")
+    _assign(db, one, mine)
+    _assign(db, two, mine)
+    set_owned(db, other.id, KIND_REPO, ["2"])
+    set_owned(db, other.id, KIND_HOST, [str(theirs)])
+    db.commit()
+    viewer = _login("owner-one")
+    for path in ("/repositories", "/infra/servers", "/infra/images"):
+        page = viewer.get(path)
+        assert page.status_code == 200
+        assert "<th>Sorumlular</th>" in page.text
+        assert "owner-one, owner-two" in page.text and "owner-other" not in page.text
+    assert "<th>HEAD SHA</th>" not in viewer.get("/repositories").text
+    assert ">3. parti paket</th>" not in viewer.get("/infra/servers").text
+
+
+def test_directory_respects_resource_scope_and_profile_privacy(db):
+    from core.models import RepoContributor
+    admin = _user(db, "admin", "admin")
+    alice = _user(db, "alice")
+    bob = _user(db, "bob", email="bob@corp.example")
+    bob.github_login = "Bob-Dev"
+    mine, other = _seed(db)
+    _assign(db, alice, mine)
+    set_owned(db, bob.id, KIND_REPO, ["1", "2"])
+    set_owned(db, bob.id, KIND_HOST, [str(other)])
+    db.add_all([RepoContributor(repo_id=1, login="bob-dev", contributions=1),
+                RepoContributor(repo_id=2, login="BOB-dev", contributions=42)])
+    db.commit()
+    client = _login(alice.username)
+    directory = client.get("/users").text
+    path = f"/users/{bob.id}/profile"
+    assert path in directory and "bob@corp.example" not in directory and "new-user" not in directory
+    page = client.get(path).text
+    assert "acme/mine" in page and "1 commit" in page and "Bob-Dev" in page
+    for private in ("web-theirs", "acme/theirs", "42 commit", "bob@corp.example", "current_password"):
+        assert private not in page
+    assert client.get(f"/users/{admin.id}/resources").status_code == 403
+    assert client.get("/users/9999999/profile").status_code == 404
+    page = _login("admin").get(path).text
+    assert "bob@corp.example" in page and "web-theirs" in page
+    assert page.index("42 commit") < page.index("1 commit")
+
+
+def test_profile_upload_password_and_session_revocation(db):
+    from io import BytesIO
+    from PIL import Image
+    person = _user(db, "tester")
+    client, other = _login("tester"), _login("tester")
+    data = {"csrf_token": _csrf(client), "full_name": "Ada Yılmaz", "email": "ada@corp.example",
+            "github_login": "unverified", "role": "admin"}
+    assert client.get("/profile").status_code == 200
+    assert client.post("/profile", data={"full_name": "no csrf"}).status_code == 403
+    assert client.post("/profile", data=data, files={"photo": ("file.png", b"invalid")}).status_code == 400
+    db.refresh(person)
+    assert person.full_name is None
+    image = BytesIO()
+    Image.new("RGB", (180, 320)).save(image, "PNG")
+    response = client.post("/profile", data=data, files={"photo": ("ok.png", image.getvalue(), "image/png")})
+    assert response.status_code == 200 and "Ada Yılmaz" in response.text
+    db.refresh(person)
+    assert person.role == "viewer" and not person.github_login
+    path = f"/users/{person.id}/avatar"
+    photo = client.get(path)
+    assert photo.headers["content-type"] == "image/jpeg" and Image.open(BytesIO(photo.content)).size == (192, 192)
+    assert TestClient(app).get(path, follow_redirects=False).status_code != 200
+    large_path = path + "?large=1"
+    assert TestClient(app).get(large_path, follow_redirects=False).status_code != 200
+    assert Image.open(BytesIO(client.get(large_path).content)).size == (180, 320)
+    _user(db, "observer")
+    viewer = _login("observer")
+    for location in ("/users", f"/users/{person.id}/profile"):
+        assert large_path in viewer.get(location).text
+    assert viewer.get(large_path).content == client.get(large_path).content
+    # The pre-0023 thumbnail remains usable without a stored large photo.
+    person.avatar_large = None
+    db.commit()
+    assert viewer.get(large_path).content == photo.content
+    assert client.post("/profile", data={**data, "remove_photo": "true"}).status_code == 200
+    assert client.get(path).status_code == 404
+    assert viewer.get(large_path).status_code == 404
+    new = "New-Profile-Pass2026!"
+    fields = {"current_password": PASSWORD, "new_password": new, "confirmation": new, "csrf_token": data["csrf_token"]}
+    for bad in ({"current_password": "bad"}, {"confirmation": "wrong"}, {"new_password": "x", "confirmation": "x"}):
+        r = client.post("/profile/password", data={**fields, **bad})
+        assert r.status_code == 400 and new not in r.text
+    assert client.post("/profile/password", data=fields).status_code == 200
+    db.refresh(person)
+    assert auth.verify_password(new, person.password_hash)
+    assert client.get("/profile").status_code == 200
+    assert other.get("/profile", follow_redirects=False).status_code != 200
+
+
+def test_resource_picker_and_assignment_sections(db):
+    from core.models import RepoContributor
+    _user(db, "admin", "admin")
+    a, z = _user(db, "alice"), _user(db, "zeynep")
+    a.github_login, z.github_login = "Alice", "Zeynep"
+    mine, _ = _seed(db)
+    db.add_all([RepoContributor(repo_id=1, login=login, contributions=n)
+                for login, n in (("zeynep", 45), ("alice", 1), ("unmatched", 4))])
+    db.commit()
+    client = _login("admin")
+    assert "unmatched" in client.get("/users").text
+    repos = client.get("/owners").text
+    assert "min_commits" not in repos and 'value="off"' not in repos and 'id="owner-mapping"' not in repos
+    html = client.get("/users/resource-owners?resource=repo:1").text.split("owner-selection")[-1]
+    modal = client.get("/users/resource-owners?resource=repo:1", headers={"X-Owner-Picker": "1"})
+    assert modal.status_code == 200 and "owner-selection" in modal.text and "<aside" not in modal.text
+    assert html.index("45 commit") < html.index("1 commit") < html.index("0 commit")
+    for kind, key, label in (("host", str(mine), "web-mine"), ("image", "reg.corp/team/api", "reg.corp/team/api")):
+        url = "/owners?kind=" + kind
+        assert label in client.get(url).text
+        form = {"resource": f"{kind}:{key}", "user_id": [a.id, z.id], "csrf_token": _csrf(client), "return_to": url}
+        r = client.post("/users/resource-owners", data=form)
+        assert r.status_code == 200 and "alice, zeynep" in r.text
+        assert "commit" not in client.get("/users/resource-owners", params={"resource": form["resource"]}).text.split("owner-selection")[-1]
+
+
+def test_active_navigation_after_settings_posts(db):
+    _user(db, "admin", "admin")
+    c = _login("admin")
+    for path, section, values in (("viewer-trigger", "schedule", {"max_per_hour": 2}),
+                                  ("viewer-trigger", "schedule", {"max_per_hour": 0}),
+                                  ("panel-url", "notifications", {}), ("panel-url", "notifications", {"panel_url": "invalid"})):
+        r = c.post("/settings/" + path, data={"csrf_token": _csrf(c), **values})
+        assert f'href="/{section}" class="active"' in r.text and 'href="/settings" class="active"' not in r.text
+        assert r.text.count('aria-current="page"') == 1

@@ -44,7 +44,7 @@ def _open(model: Any, where: tuple) -> tuple:
     return (model.lifecycle_status.in_(OPEN_STATUSES), *where)
 
 
-def _overdue_clause(model: Any, sla_days: Mapping[str, int], today: dt.date) -> Any:
+def overdue_clause(model: Any, sla_days: Mapping[str, int], today: dt.date) -> Any:
     """core.sla.compute_due_date + is_overdue ile AYNI kural: ilk gorulme gunu + hedef gun < bugun."""
     seen = cast(func.timezone("UTC", model.first_seen_at), Date)
 
@@ -65,7 +65,7 @@ def _overdue_clause(model: Any, sla_days: Mapping[str, int], today: dt.date) -> 
 def totals(db: DbSession, model: Any, sla_days: Mapping[str, int], *where: Any, today: Optional[dt.date] = None) -> Dict[str, Any]:
     """Acik bulgu ozeti: toplam, siddet dagilimi, KEV, EPSS, yama durumu, SLA."""
     today = today or dt.datetime.now(dt.timezone.utc).date()
-    overdue = _overdue_clause(model, sla_days, today)
+    overdue = overdue_clause(model, sla_days, today)
     severity = severity_expr(model).label("severity")
     rows = db.execute(
         select(severity, func.count(), func.count().filter(overdue), func.count().filter(model.kev.is_(True)),

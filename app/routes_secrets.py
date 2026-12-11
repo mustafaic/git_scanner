@@ -10,45 +10,37 @@ import datetime as dt
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
-from app.finding_sources import repo_source, source_clause
+from app.deps import clamp_page, get_db, get_repo_names, render_page, require_admin, require_user, status_redirect
+from app.finding_queries import secret_query
 from core.access import scope_for_user
 from core.models import SecretFinding, SecretFindingEvent, User
 
 router = APIRouter()
+PAGE_SIZE = 100
 
 _MANUAL_ALLOWED_STATUSES = {"OPEN", "ROTATED", "FALSE_POSITIVE", "ACCEPTED_RISK"}
 
 
 @router.get("/secrets")
-def list_secrets(request: Request, status: str = "", repo: str = "", db: DbSession = Depends(get_db),
+def list_secrets(request: Request, status: str = "", repo: str = "", page: int = 1, db: DbSession = Depends(get_db),
                  user: User = Depends(require_user)):
-    scope = scope_for_user(db, user)
-    query = select(SecretFinding).where(scope.clause(SecretFinding))
-    # Kaynak secimi (2026-12-11): tek bir reponun secret bulgulari (app/finding_sources.py, kapsam disi deger yok sayilir).
-    source = repo_source(db, scope, repo)
-    if source.value not in {value for value, _text in source.options}:
-        source.value = ""
-    chosen = source_clause(source, SecretFinding.repo_id)
-    if chosen is not None:
-        query = query.where(chosen)
-    if status:
-        query = query.where(SecretFinding.lifecycle_status == status)
-    else:
-        query = query.where(SecretFinding.lifecycle_status == "OPEN")
-    query = query.order_by(SecretFinding.present_in_current_code.desc(), SecretFinding.first_seen_at.desc())
-    secrets_list = db.execute(query.limit(500)).scalars().all()
+    query, source = secret_query(db, scope_for_user(db, user), status, repo)
+    total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+    page = clamp_page(page, PAGE_SIZE, total)
+    query = query.order_by(SecretFinding.present_in_current_code.desc(), SecretFinding.first_seen_at.desc(), SecretFinding.id)
+    secrets_list = db.execute(query.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)).scalars().all()
     repo_names = get_repo_names(db, [s.repo_id for s in secrets_list])
     return render_page(
         request, "secret_findings.html",
         {"secrets": secrets_list, "repo_names": repo_names, "status_filter": status, "source": source,
-         "allowed_statuses": sorted(_MANUAL_ALLOWED_STATUSES)},
+         "allowed_statuses": sorted(_MANUAL_ALLOWED_STATUSES), "page": page, "page_size": PAGE_SIZE,
+         "total": total},
         user=user,
     )
 
@@ -79,6 +71,7 @@ def update_secret_status(
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
+    return_to: str = Form(""),
 ):
     if new_status not in _MANUAL_ALLOWED_STATUSES:
         raise HTTPException(status_code=400, detail="gecersiz durum")
@@ -104,4 +97,4 @@ def update_secret_status(
         db, user, "secret_finding_status_changed", "secret_finding", str(secret.id),
         {"from": old_status, "to": new_status, "note": note or None},
     )
-    return RedirectResponse(f"/secrets/{secret_id}", status_code=303)
+    return RedirectResponse(status_redirect(f"/secrets/{secret_id}", return_to), status_code=303)

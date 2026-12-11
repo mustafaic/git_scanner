@@ -49,7 +49,7 @@
 
 <div class="card">
   <h3>{{ _("SLA hedef süreleri (gün)") }}</h3>
-  <p class="hint">{{ _("Şirket politikası -- bulgunun ilk görüldüğü günden itibaren kaç gün içinde kapatılması hedeflendiği. Hiçbir bulguyu otomatik kapatmaz, sadece gecikme göstergesi/sıralama içindir.") }}</p>
+  <p class="hint">{{ _("Hedef süre, bulgunun ilk görüldüğü gün başlar.") }}</p>
   <form method="post" action="/settings/sla" data-confirm="{{ _('SLA hedef süreleri değiştirilsin mi?') }}" data-confirm-body="{{ _('Tüm bulguların gecikme göstergesi ve sıralaması yeni sürelere göre yeniden hesaplanır.') }}" data-confirm-label="{{ _('Kaydet') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="kev">{{ _("KEV'de olan (aktif sömürülen)") }}</label>

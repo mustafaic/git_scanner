@@ -1,35 +1,46 @@
 {% extends "base.html" %}
-{#- Sahip atama (app/routes_owners.py, core/owner_assignment.py): repoda en cok commit atan kisi sahip olur.
-    1) kural + commit verisi, 2) GitHub kullanici eslestirme, 3) repo basina durum / oneri. -#}
 {% block content %}
-<div class="page-header"><h2>{{ _("Sahip atama") }}</h2></div>
-<p class="page-sub">{{ _("Bir repoda en çok commit atan kişi o reponun sahibi olur: sahip, o reponun bulgularını görür ve bildirimlerini alır. Elle yaptığınız atama her zaman otomatiğin önündedir.") }}</p>
-{% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
-
-{# ---- 1) Kural ---- #}
-<div class="card" id="owner-rule"{% if syncing %} data-auto-refresh="4" data-live-done="{{ _('Commit verisi güncellendi.') }}"{% endif %}>
+<div class="page-header"><h2>{{ _("Kaynak atama") }}</h2></div>
+<nav class="view-tabs" aria-label="{{ _('Kaynak') }}">
+  {% for key, label in (("repo", _("Repolar")), ("host", _("Sunucular")), ("image", _("Docker imajları"))) %}
+    <a class="view-tab{% if kind == key %} active{% endif %}" href="/owners?kind={{ key }}"{% if kind == key %} aria-current="true"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% if kind != "repo" %}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>{{ _("Sunucu") if kind == "host" else _("İmaj") }}</th><th>{{ _("Sorumlular") }}</th><th></th></tr></thead>
+    <tbody>
+    {% for item in items %}
+      <tr>
+        <td>{% if kind == "host" %}<a href="/infra/servers/{{ item.key }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}</td>
+        <td>{{ owners.get(item.key, []) | join(", ") or "—" }}</td>
+        <td class="cell-actions">{{ owner_button(kind, item.key) }}</td>
+      </tr>
+    {% else %}<tr><td colspan="3">{{ _("Atanabilecek kaynak yok.") }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="page-sub">{{ _("Elle atanan sorumlular önceliklidir.") }}</p>
+<div class="card" id="owner-rule"{% if syncing %} data-auto-refresh="4" data-reload-when-done data-live-done="{{ _('Commit verisi güncellendi.') }}"{% endif %}>
   <div data-live="owner-rule-state">
   <h3>{{ _("Kural") }}</h3>
   <form method="post" action="/owners/settings" class="owner-rule-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <fieldset class="checkbox-list">
       <legend>{{ _("Sahip nasıl atansın?") }}</legend>
-      <label class="checkbox-row"><input type="radio" name="mode" value="off"{% if settings.mode == "off" %} checked{% endif %}> {{ _("Kapalı: otomatik atama yapılmaz (sahipleri elle atarsınız).") }}</label>
-      <label class="checkbox-row"><input type="radio" name="mode" value="suggest"{% if settings.mode == "suggest" %} checked{% endif %}> {{ _("Öneri: sistem sahibi önerir, ben onaylarım. (Başlangıç için önerilir.)") }}</label>
-      <label class="checkbox-row"><input type="radio" name="mode" value="auto"{% if settings.mode == "auto" %} checked{% endif %}> {{ _("Otomatik: en çok commit atan kişi kendiliğinden sahip olur.") }}</label>
+      <label class="checkbox-row"><input type="radio" name="mode" value="suggest"{% if settings.mode == "suggest" %} checked{% endif %}> {{ _("Öneri") }}</label>
+      <label class="checkbox-row"><input type="radio" name="mode" value="auto"{% if settings.mode == "auto" %} checked{% endif %}> {{ _("Otomatik atama") }}</label>
     </fieldset>
     <div class="inline-fields">
-      <div class="field">
-        <label for="min_commits">{{ _("En az commit sayısı") }}</label>
-        <input class="input-cvss" type="number" id="min_commits" name="min_commits" min="1" max="1000" value="{{ settings.min_commits }}" required>
-      </div>
       <div class="field field-grow">
-        <label class="checkbox-row"><input type="checkbox" name="fallback" value="true"{% if settings.fallback %} checked{% endif %}> {{ _("En çok commit atan panelde kayıtlı değilse (ayrılmış / harici) sıradaki eşleşen kişiye bak") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="fallback" value="true"{% if settings.fallback %} checked{% endif %}> {{ _("Eşleşme yoksa sıradaki kişiye bak") }}</label>
       </div>
       <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
     </div>
   </form>
-  <p class="hint">{{ _("Sallanma koruması: mevcut otomatik sahip, lider kişinin commit sayısının %%80'inin altına inmedikçe değişmez. Commit sayısı eşitse eşit olanların hepsi (en çok 3 kişi) sahip olur. Yalnız GitHub hesabına bağlı commit'ler sayılır; bot hesapları sayılmaz.") }}</p>
+  <p class="hint">{{ _("Eşitlikte en çok 3 kişi atanır. Bot commit’leri sayılmaz.") }}</p>
   <div class="form-actions">
     <form method="post" action="/owners/sync" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -38,75 +49,16 @@
     <span class="hint">
       {% if syncing %}<span class="badge badge-info">{{ _("Yenileniyor…") }}</span> {{ _("Repolar GitHub'dan okunuyor; birkaç dakika sürebilir.") }}
       {% elif sync.status == "done" and sync.finished_at %}{{ _("Son yenileme:") }} {{ sync.finished_at | ts }} · {{ _("%(n)s repo okundu", n=(sync.checked or 0) | num) }}{% if sync.failed %} · <span class="text-danger">{{ _("%(n)s repo okunamadı", n=sync.failed | num) }}</span>{% endif %}{% if sync.changes %} · {{ _("%(n)s repoda sahip değişti", n=sync.changes | num) }}{% endif %}
-      {% else %}{{ _("Veri 24 saatte bir kendiliğinden yenilenir (kural açıkken).") }}{% endif %}
+      {% else %}{{ _("Commit verileri her gün yenilenir.") }}{% endif %}
     </span>
   </div>
   </div>
 </div>
 
-{# ---- 2) GitHub kullanici eslestirme ---- #}
-<div class="card" id="owner-mapping">
-  <h3>{{ _("GitHub kullanıcı eşleştirme") }} <span class="muted">({{ mapped_users }} / {{ users | length }})</span></h3>
-  <p class="hint">{{ _("Sistem, commit atanı panel kullanıcısıyla GitHub kullanıcı adı üzerinden eşler. Eşleşmeyen yazarlar aşağıda listelenir: açılır listeden kullanıcıyı seçip kaydedin.") }}</p>
-  {% if unmapped %}
-  <form method="post" action="/owners/map">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="table-wrap">
-    <table>
-      <thead><tr><th>{{ _("GitHub kullanıcı adı") }}</th><th class="num">{{ _("Lider olduğu repo") }}</th><th class="num">{{ _("Repo") }}</th><th class="num">{{ _("Commit") }}</th><th>{{ _("Panel kullanıcısı") }}</th></tr></thead>
-      <tbody>
-      {% for a in unmapped %}
-        <tr>
-          <td><a href="https://github.com/{{ a.login }}" rel="noopener noreferrer" target="_blank">{{ a.login }}</a><input type="hidden" name="login" value="{{ a.login }}"></td>
-          <td class="num">{% if a.leads %}<strong>{{ a.leads | num }}</strong>{% else %}<span class="muted">0</span>{% endif %}</td>
-          <td class="num">{{ a.repos | num }}</td>
-          <td class="num">{{ a.commits | num }}</td>
-          <td><select name="user_id" aria-label="{{ _('Panel kullanıcısı') }}">
-            <option value="">{{ _("— eşleştirme —") }}</option>
-            {% for u in users %}{% if not u.github_login %}<option value="{{ u.id }}"{% if u.username | lower == a.login | lower %} selected{% endif %}>{{ u.username }}{% if u.email %} ({{ u.email }}){% endif %}</option>{% endif %}{% endfor %}
-          </select></td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    </div>
-    <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Seçilen eşleştirmeleri kaydet") }}</button>
-      <span class="hint">{{ _("Panel kullanıcı adı GitHub adıyla aynıysa kullanıcı önceden seçilir.") }}</span></p>
-  </form>
-  {% elif plan_total or counts.all %}
-  <p class="muted">{{ _("Eşleşmemiş yazar yok.") }}</p>
-  {% else %}
-  <p class="muted">{{ _("Henüz commit verisi yok: kuralı açın ya da \"Commit verisini şimdi yenile\"ye basın.") }}</p>
-  {% endif %}
-  <details class="disclosure">
-    <summary>{{ _("Kullanıcı bazında eşleştirmeler") }}</summary>
-    <div class="table-wrap">
-    <table>
-      <thead><tr><th>{{ _("Panel kullanıcısı") }}</th><th>{{ _("GitHub kullanıcı adı") }}</th><th></th></tr></thead>
-      <tbody>
-      {% for u in users %}
-        <tr>
-          <td>{{ u.username }}{% if u.role == "admin" %} <span class="hint">{{ _("yönetici") }}</span>{% endif %}</td>
-          <td colspan="2">
-            <form method="post" action="/owners/users/{{ u.id }}/login" class="inline-form-row">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <input type="text" name="github_login" value="{{ u.github_login or '' }}" maxlength="100" placeholder="{{ _('ör. ali-yilmaz') }}" aria-label="{{ _('GitHub kullanıcı adı') }}" autocomplete="off">
-              <button class="btn" type="submit">{{ _("Kaydet") }}</button>
-            </form>
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    </div>
-  </details>
-</div>
-
-{# ---- 3) Repo bazinda durum ---- #}
 <div class="card" id="owner-repos">
   <div class="card-head">
     <h3>{{ _("Repolar") }}</h3>
-    {% if pending and settings.mode != "off" %}
+    {% if pending %}
     <form method="post" action="/owners/apply" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="btn btn-primary" type="submit">{{ _("Bekleyen %(n)s öneriyi uygula", n=pending | num) }}</button>
@@ -139,27 +91,27 @@
           {% if p.status == "ok" %}<span class="badge badge-success">{{ _("Güncel") }}</span>
           {% elif p.status == "suggest" %}<span class="badge badge-warning">{{ _("Öneri") }}</span>
             <div class="hint">{% for c in p.candidates %}{{ c.user.username }} ({{ c.login }}, {{ _("%(n)s commit", n=c.contributions | num) }}){% if not loop.last %}, {% endif %}{% endfor %}</div>
-          {% elif p.status == "off" %}<span class="badge badge-neutral">{{ _("Kural kapalı") }}</span>
-            <div class="hint">{% for c in p.candidates %}{{ c.user.username }} ({{ _("%(n)s commit", n=c.contributions | num) }}){% if not loop.last %}, {% endif %}{% endfor %}</div>
+          {% elif p.status == "inactive" %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>
           {% elif p.status == "manual" %}<span class="badge badge-neutral">{{ _("Elle atanmış") }}</span>
           {% elif p.status == "locked" %}<span class="badge badge-ACCEPTED_RISK">{{ _("Kilitli") }}</span> <span class="hint">{{ _("otomatik atama kapalı") }}</span>
           {% elif p.status == "no_data" %}<span class="badge badge-neutral">{{ _("Veri bekleniyor") }}</span>
           {% else %}<span class="badge badge-danger">{{ _("Eşleşme yok") }}</span>
-            <div class="hint">{% if p.top_unmapped %}{{ _("%(login)s eşleşmemiş", login=p.top_unmapped) }}{% else %}{{ _("en az %(n)s commit'li eşleşen kişi yok", n=settings.min_commits) }}{% endif %}</div>
+            <div class="hint">{% if p.top_unmapped %}{{ _("%(login)s eşleşmemiş", login=p.top_unmapped) }}{% else %}{{ _("Etkin bir kullanıcı eşleşmedi.") }}{% endif %}</div>
           {% endif %}
         </td>
         <td class="cell-actions">
           <div class="row-actions">
-          {% if p.status == "suggest" and settings.mode != "off" %}
+          {{ owner_button("repo", p.repo.github_repo_id) }}
+          {% if p.status == "suggest" %}
           <form method="post" action="/owners/repos/{{ p.repo.github_repo_id }}/apply" class="inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="tab" value="{{ tab }}">
             <button class="btn" type="submit">{{ _("Uygula") }}</button>
           </form>
           {% endif %}
-          <form method="post" action="/owners/repos/{{ p.repo.github_repo_id }}/lock" class="inline">
+          {% if p.repo.is_active %}<form method="post" action="/owners/repos/{{ p.repo.github_repo_id }}/lock" class="inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="tab" value="{{ tab }}">
             <button class="btn btn-ghost" type="submit" title="{{ _('Kilitliyken otomatik atama bu repoyu değiştirmez') }}">{% if p.status == "locked" %}{{ _("Kilidi aç") }}{% else %}{{ _("Kilitle") }}{% endif %}</button>
-          </form>
+          </form>{% endif %}
           </div>
         </td>
       </tr>
@@ -169,7 +121,13 @@
     </tbody>
   </table>
   </div>
-  {% if plan_total > plans | length %}<p class="hint">{{ _("İlk %(n)s repo gösteriliyor; filtreyle daraltın.", n=plans | length) }}</p>{% endif %}
-  <p class="hint">{{ _("Sahip atanmış görüntüleyici yalnız sahibi olduğu kaynakları görür; kaynak atanmamış görüntüleyici hiçbir veri göremez. Diğer kaynaklar (sunucu, imaj) için atama Kullanıcılar → Kaynaklar ekranında elle yapılır.") }}</p>
+  {% if pages > 1 %}
+  <div class="form-actions">
+    {% if page > 1 %}<a class="btn" href="{{ url_with(page=page-1, notice=none) }}">{{ _("Önceki") }}</a>{% endif %}
+    <span>{{ page }} / {{ pages }}</span>
+    {% if page < pages %}<a class="btn" href="{{ url_with(page=page+1, notice=none) }}">{{ _("Sonraki") }}</a>{% endif %}
+  </div>
+  {% endif %}
 </div>
+{% endif %}
 {% endblock %}

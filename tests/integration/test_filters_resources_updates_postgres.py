@@ -7,7 +7,11 @@
 
 from __future__ import annotations
 
+import csv
+import datetime as dt
 import os
+import re
+from html import unescape
 import sys
 from pathlib import Path
 
@@ -23,6 +27,7 @@ pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL ayarli de
 if DATABASE_URL:
     os.environ.setdefault("SESSION_COOKIE_SECURE", "false")
     from core import db as core_db
+    from core.models import Host, ScanTrigger
     from core.update_check import request_update, save_state, update_state
     from orchestrator import main as om
     from orchestrator.mirror import MirrorSyncResult
@@ -134,6 +139,109 @@ def test_viewer_cannot_pick_a_source_outside_their_scope(db):
     secrets = c.get("/secrets?repo=1").text
     assert "mine.env" in secrets and "theirs.env" not in secrets
     assert "theirs.env" not in c.get("/secrets?repo=2").text
+
+
+def _href(page, pattern):
+    match = re.search(f'href="({pattern})"', page.text)
+    assert match
+    return unescape(match.group(1))
+
+
+def test_list_downloads_share_filters_and_scope(db):
+    mine, _ = _seed(db)
+    _extra_findings(db)
+    _user(db, "boss", role="admin")
+    viewer = _user(db, "ali")
+    _assign(db, viewer, mine)
+    client = _login("boss")
+    for route, params, field, value in (
+        ("/findings", "repo=1&cvss=7.5&kev=1&fix=PATCHED&view=all&sort=severity:asc&page=8",
+         "canonical_vulnerability_id", "CVE-2099-8100"),
+        ("/secrets", "repo=1&status=all", "file_path", "mine.env"),
+        ("/infra/findings", "image=reg.corp%2Fteam%2Fapi&q=openssl&cvss=9",
+         "canonical_vulnerability_id", "CVE-2099-0505"),
+        ("/infra/host-findings", f"host={mine}&sev=critical&fix=PATCHED",
+         "canonical_vulnerability_id", "CVE-2099-0303"),
+    ):
+        page = client.get(f"{route}?{params}")
+        assert page.status_code == 200 and value in page.text
+        json_href = _href(page, rf"{route}/export[.]json[?][^\"]+")
+        csv_href = _href(page, rf"{route}/export[.]csv[?][^\"]+")
+        assert "page=" not in json_href
+        assert [row[field] for row in client.get(json_href).json()] == [value]
+        download = client.get(csv_href).text.lstrip("\ufeff")
+        assert [row[field] for row in csv.DictReader(download.splitlines())] == [value]
+
+    own = _login("ali").get("/findings/export.json?repo=2&view=all").json()
+    assert {row["repo"] for row in own} == {"acme/mine"}
+
+
+def test_status_and_overdue_filters_drive_dashboard_destinations(db):
+    _seed(db)
+    stale = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=365)
+    expired = _finding(1, "CVE-2099-0888")
+    expired.first_seen_at = stale
+    closed = _finding(1, "CVE-2099-0999")
+    closed.first_seen_at = stale
+    closed.lifecycle_status = "RESOLVED"
+    db.add_all([expired, closed])
+    db.commit()
+    _user(db, "boss", role="admin")
+    client = _login("boss")
+    assert "CVE-2099-0999" not in client.get("/findings?repo=1&view=all").text
+    assert "CVE-2099-0999" in client.get("/findings?repo=1&status=all").text
+
+    link = _href(client.get("/"), r"/findings[?][^\"]+sla=overdue")
+    page = client.get(link)
+    assert "CVE-2099-0888" in page.text and "CVE-2099-0999" not in page.text
+
+
+def test_login_and_detail_keep_the_filtered_list_and_browser_errors_are_readable(db):
+    from fastapi.testclient import TestClient
+    from app.csrf import CSRF_COOKIE_NAME
+    from app.main import app
+    from tests.integration.test_resource_owners_postgres import PASSWORD
+
+    _seed(db)
+    _user(db, "boss", role="admin")
+    target = "/findings?repo=1&cvss=7.5&view=all&sort=severity%3Aasc&page=9"
+    client = TestClient(app)
+    login = client.get(target)
+    assert login.url.params["next"] == target
+    response = client.post("/login", data={
+        "username": "boss", "password": PASSWORD, "next": target,
+        "csrf_token": client.cookies[CSRF_COOKIE_NAME],
+    })
+    assert str(response.url).endswith(target)
+    assert "1 sonuçtan 1-1" in re.sub(r"<[^>]+>", "", response.text)
+    detail = client.get(_href(response, r"/findings/[0-9]+[?][^\"]+"))
+    assert target in unescape(detail.text)
+    missing = client.get("/findings/999999", headers={"Accept": "text/html"})
+    assert missing.status_code == 404 and "Sayfa bulunamadı" in missing.text
+    assert client.get("/findings/999999").json()["detail"]
+
+    _user(db, "viewer")
+    denied = _login("viewer").get("/settings", headers={"Accept": "text/html"})
+    assert denied.status_code == 403 and "Bu sayfaya erişim yetkiniz yok" in denied.text
+
+
+def test_scan_history_queue_shows_only_authorized_and_unfinished_jobs(db):
+    mine, theirs = _seed(db)
+    user = _user(db, "ali")
+    _assign(db, user, mine)
+    now = dt.datetime.now(dt.timezone.utc)
+    own_host = db.get(Host, mine)
+    own_host.collect_requested_at = now - dt.timedelta(hours=2)
+    own_host.last_collect_at = now - dt.timedelta(hours=1)
+    db.get(Host, theirs).collect_requested_at = now
+    db.add_all([ScanTrigger(repo_id=1, source="manual"), ScanTrigger(repo_id=2, source="manual")])
+    db.commit()
+    client = _login("ali")
+    assert "acme/mine" in client.get("/scan-history?category=repo").text
+    assert "acme/theirs" not in client.get("/scan-history?category=repo").text
+    page = client.get("/scan-history?category=host&page=100")
+    assert "Bekleyen veya süren iş yok." in page.text
+    assert "web-mine" in page.text and "web-theirs" not in page.text
 
 
 # --- Kaynaklarim -----------------------------------------------------------------------------------------------

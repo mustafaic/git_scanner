@@ -109,11 +109,14 @@ def test_overview_when_feature_never_ran_explains_it_is_off_by_default(engine):
     assert r.status_code == 200 and "varsayılan olarak <strong>kapalıdır</strong>" in r.text
 
 
-def test_images_list_shows_fixable_and_no_fix_counts_and_repos(engine):
+def test_images_list_shows_friendly_names_and_scan_status(engine):
     _seed(engine)
     r = _client(engine).get("/infra/images")
     assert r.status_code == 200
-    assert D1[:19] in r.text and "acme/web" in r.text and "EOL" in r.text and "NOT_ASSESSED" in r.text
+    assert f'href="/infra/images/{D1}"' in r.text and "docker.io/library/debian" in r.text
+    assert "EOL" in r.text and "Taranamadı" in r.text
+    assert "<th>Sorumlular</th>" in r.text and "<th>Digest</th>" not in r.text
+    assert "<th>Düzeltme yok</th>" not in r.text
 
 
 def test_image_detail_default_view_hides_low_but_counts_and_show_all_opens(engine):

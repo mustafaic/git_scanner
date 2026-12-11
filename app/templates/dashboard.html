@@ -15,20 +15,28 @@
     <a class="btn btn-ghost" href="{{ analysis_href }}">{{ _("Analiz") }}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
   </div>
   {% if has_data %}
-  <div class="cat-total"><span class="n">{{ d.open | num }}</span><span class="l">{{ total_label }}</span></div>
+  <div class="cat-total"><a class="n" href="{{ findings_href }}?view=all">{{ d.open | num }}</a><span class="l">{{ total_label }}</span></div>
   <div class="mini-stats">
     <div class="mini-stat"><span class="v">{{ asset_count | num }}</span><span class="k"><a href="{{ asset_href }}">{{ asset_label }}</a></span></div>
     <div class="mini-stat is-action{% if not d.actionable %} is-zero{% endif %}" title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}"><span class="v">{{ d.actionable | num }}</span><span class="k"><a href="{{ findings_href }}?view=actionable">{{ _("Aksiyon alınabilir") }}</a></span></div>
-    <div class="mini-stat {% if d.kev %}is-alert{% else %}is-zero{% endif %}" title="{{ _('CISA \'Aktif Olarak Sömürülen Zafiyetler\' listesi') }}"><span class="v">{{ d.kev | num }}{% if d.kev %}{{ i_warn }}{% endif %}</span><span class="k">{{ _("KEV (aktif sömürülen)") }}</span></div>
+    <div class="mini-stat {% if d.kev %}is-alert{% else %}is-zero{% endif %}" title="{{ _('CISA \'Aktif Olarak Sömürülen Zafiyetler\' listesi') }}"><span class="v">{{ d.kev | num }}{% if d.kev %}{{ i_warn }}{% endif %}</span><span class="k"><a href="{{ findings_href }}?view=all&amp;kev=1">{{ _("KEV (aktif sömürülen)") }}</a></span></div>
   </div>
   <div class="sev-block">{{ severity_bar(d) }}</div>
+  <ul class="cat-notes">
+    <li><a href="{{ findings_href }}?view=all&amp;fix=PATCHED">{{ _("%(n)s yaması hazır", n=d.patchable | num) }}</a></li>
+    <li><a href="{{ findings_href }}?view=all&amp;sla=overdue">{{ _("%(n)s süresi geçmiş", n=d.overdue | num) }}</a></li>
+  </ul>
   {% if caller is defined %}{{ caller() }}{% endif %}
   {% else %}
   <div class="empty-state">{{ varargs[0] if varargs else _("Henüz veri yok.") }}</div>
   {% endif %}
   <div class="cat-foot">
-    <span>{{ _("Son tarama:") }} {% if last_run %}{{ last_run.at | ts }} {{ last_run.status | run_status_badge }}{% else %}{{ _("henüz yok") }}{% endif %}</span>
-    <div class="links"><a class="btn" href="{{ findings_href }}">{{ _("Bulgulara git") }}</a></div>
+    <span>{% if last_run %}
+      <a href="/scan-history/{{ last_run.id }}">{{ _("Son tarama:") }} {{ last_run.at | ts }}</a>
+      {{ last_run.status | run_status_badge }}
+      {% if last_run.status == "success" and not d.open %}<span class="muted">{{ _("Açık bulgu yok") }}</span>{% endif %}
+    {% elif has_data %}<span class="muted">{{ _("Henüz tarama kaydı yok") }}</span>{% endif %}</span>
+    <div class="links"><a class="btn" href="{{ findings_href }}?view=all">{{ _("Bulgulara git") }}</a></div>
   </div>
 </section>
 {% endmacro %}
@@ -36,20 +44,20 @@
 <div class="page-header">
   <div>
     <h2>{{ _("Özet") }}</h2>
-    <p class="page-sub">{% if user.role == "admin" %}{{ _("Taranan tüm repo, imaj ve sunuculardaki açık bulguların durumu.") }}{% else %}{{ _("Sorumlu olduğunuz repo, imaj ve sunuculardaki açık bulguların durumu.") }}{% endif %}</p>
+    <p class="page-sub">{% if user.role == "admin" %}{{ _("Tüm kaynaklar") }}{% else %}{{ _("Size atanan kaynaklar") }}{% endif %}</p>
   </div>
   <div class="page-actions"><a class="btn" href="/scan-history">{{ _("Tarama geçmişi") }}</a></div>
 </div>
 
 {% if no_resources %}
-<div class="flash flash-info" role="status" id="no-resources">{{ i_info }}<div>{{ _("Size henüz kaynak atanmadı: panelde görebileceğiniz bir repo, sunucu ya da Docker imajı yok. Sorumlu olduğunuz kaynakların atanması için yöneticinize başvurun.") }}</div></div>
+<div class="flash flash-info" role="status" id="no-resources">{{ i_info }}<div>{{ _("Size kaynak atanmadı. Yöneticinize başvurun.") }}</div></div>
 {% endif %}
 
 {% if health.canary_failed %}
 <div class="flash flash-error" role="alert" id="canary-alert">{{ i_warn }}<div><strong>{{ _("Canary testi başarısız:") }}</strong> {{ _("sentetik advisory ile uçtan uca test bulgu üretemedi; hat yeni bulguları kaçırıyor olabilir.") }} <a href="/health">{{ _("Sistem sağlığı") }}</a></div></div>
 {% endif %}
 {% if health.problems %}
-<div class="flash flash-error" id="health-banner">{{ i_warn }}<div>{{ _("Sistem sağlığında") }} <strong>{{ health.problems | length }}</strong> {{ _("sorun var; sonuçlar eksik ya da bayat olabilir.") }} <a href="/health">{{ _("Ayrıntılar") }}</a></div></div>
+<div class="flash flash-error" id="health-banner">{{ i_warn }}<div>{{ _("Sistem sağlığında") }} <strong>{{ health.problems | length }}</strong> {{ _("sorun var. Sonuçlar eksik olabilir.") }} <a href="/health">{{ _("Ayrıntılar") }}</a></div></div>
 {% endif %}
 
 {% set all_open = repos.findings.open + images.findings.open + hosts.findings.open %}
@@ -57,7 +65,7 @@
 {% set all_kev = repos.findings.kev + images.findings.kev + hosts.findings.kev %}
 <div class="stat-grid animate-in" aria-label="{{ _('Genel durum') }}">
   {{ stat(all_actionable, _("Aksiyon alınabilir (CVSS ≥ 7 ve yama var)"), "action", title=_("Yayınlanmış yaması olan, CVSS 7 ve üzeri açık bulgular: güncelleyerek kapatılabilir")) }}
-  {{ stat(all_open, _("Açık bulgu (tüm kaynaklar)"), "primary") }}
+  {{ stat(all_open, _("Açık zafiyet bulguları"), "primary") }}
   {{ stat(all_kev, _("KEV: aktif sömürülen"), "alert", title=_("CISA 'Aktif Olarak Sömürülen Zafiyetler' listesindeki açık bulgular")) }}
   {{ stat(repos.secrets, _("Açık secret bulgusu"), "alert", href="/secrets") }}
 </div>
@@ -68,16 +76,15 @@
 <div class="overview-grid">
   {% call cat_card("summary-repos", _("Repolar"), icon_repo, repos.findings, _("Açık SCA bulgusu"), repos.active, _("Aktif repo"), "/repositories", "/findings", "/analytics/repos",
        repos.active or repos.findings.open or repos.secrets, repos.last_run, _("Henüz taranan repo yok.")) %}
-    {% if repos.findings.overdue or repos.needs_review %}
+    {% if repos.needs_review %}
     <ul class="cat-notes">
-      {% if repos.findings.overdue %}<li>{{ i_warn }}<span><strong>{{ repos.findings.overdue | num }}</strong> {{ _("bulgunun SLA süresi geçti") }}</span></li>{% endif %}
       {% if repos.needs_review %}<li>{{ i_warn }}<span><strong>{{ repos.needs_review | num }}</strong> {{ _("bulgu inceleme bekliyor") }}</span></li>{% endif %}
     </ul>
     {% endif %}
   {% endcall %}
 
   {% call cat_card("summary-images", _("Docker imajları"), icon_image, images.findings, _("Açık imaj bulgusu"), images.images, _("Kullanımdaki imaj"), "/infra/images", "/infra/findings", "/analytics/images",
-       images.images or images.containers or images.findings.open, images.last_run, _("Henüz imaj verisi yok. İmaj taraması varsayılan olarak kapalıdır (RUNBOOK §12).")) %}
+       images.images or images.containers or images.findings.open, images.last_run, _("Henüz imaj verisi yok.")) %}
     {% if images.not_assessed or images.eosl or images.containers %}
     <ul class="cat-notes">
       {% if images.containers %}<li>{{ i_info }}<span><strong>{{ images.containers | num }}</strong> {{ _("çalışan container") }}</span></li>{% endif %}

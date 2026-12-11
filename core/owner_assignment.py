@@ -1,25 +1,6 @@
-"""Otomatik sahip atama (2026-12-11 kullanici istegi): repoda EN COK COMMIT ATAN kisi o reponun sahibi olur.
-
-Akis:
-  1. Orchestrator her repo icin GitHub `contributors` verisini ceker (`orchestrator/owner_sync.py`) ->
-     `repo_contributors` (yalniz GitHub kullanici adi + commit sayisi; e-posta/ad yok; bot'lar elenir).
-  2. Yonetici her panel kullanicisina GitHub kullanici adini girer (`users.github_login`); eslesmeyen yazarlar
-     "Sahip atama" sayfasinda listelenir, oradan tek tikla eslenir.
-  3. Bu modul (SAF veritabani mantigi, ag yok) her repo icin sahip adayini hesaplar ve moda gore uygular:
-       off     : hicbir sey yapilmaz
-       suggest : oneriler panelde listelenir; yonetici repo basina ya da toplu onaylar
-       auto    : adaylar kendiliginden `resource_owners`a 'auto' kaynakli yazilir
-
-Kurallar (her duruma uygun olmasi icin):
-  * ELLE KARAR HER ZAMAN KAZANIR: repoda elle atanmis sahip varsa (source='manual') otomatik atama o repoya dokunmaz,
-    varsa otomatik sahibini de kaldirir. Yonetici otomatik sahibi elle kaldirirsa repo KILITLENIR (owner_locked).
-  * En cok commit atan eslesmemisse (isten ayrilmis / harici / bot hesabi) `fallback` aciksa siradaki ESLESEN kisiye
-    bakilir; kapaliysa repo "eslesme yok" kalir.
-  * `min_commits` altindaki kisi sahip olmaz (tek commit'lik katki sahiplik degildir).
-  * Esitlikte en cok commit'e sahip herkes (en fazla 3) sahip olur.
-  * Sallanma korumasi: mevcut otomatik sahip, lider commit sayisinin %80'inin altina inmedikce degismez.
-  * Pasif hesaplar aday olmaz; pasif / silinmis repolar atlanir.
-  * Otomatik atama yalniz source='auto' satirlari yonetir; baska hicbir kaynaga (imaj, sunucu) dokunmaz."""
+"""Repository suggestions and auto-assignment use the highest eligible commit count.
+Manual owners and locked repositories always take precedence.
+"""
 
 from __future__ import annotations
 
@@ -37,15 +18,11 @@ from core.settings_store import get_setting, set_setting
 
 OWNER_ASSIGNMENT_KEY = "owner_assignment"
 OWNER_SYNC_REQUEST_KEY = "owner_sync_request"
-MODE_OFF, MODE_SUGGEST, MODE_AUTO = "off", "suggest", "auto"
-MODES = (MODE_OFF, MODE_SUGGEST, MODE_AUTO)
-DEFAULT_SETTINGS: Dict[str, Any] = {"mode": MODE_OFF, "min_commits": 5, "fallback": True}
-MIN_COMMITS_LIMITS = (1, 1000)
+MODE_SUGGEST, MODE_AUTO = "suggest", "auto"
+MODES = (MODE_SUGGEST, MODE_AUTO)
 MAX_TIED_OWNERS = 3
-KEEP_RATIO = 0.8  # mevcut otomatik sahip, lider sayisinin bu orani altina inmedikce degismez
 SOURCE_MANUAL, SOURCE_AUTO = "manual", "auto"
 
-STATUS_OFF = "off"            # kural kapali (yalniz bilgi: kimler en cok commit atiyor)
 STATUS_OK = "ok"              # otomatik sahip(ler) adayla uyumlu
 STATUS_SUGGEST = "suggest"    # degisiklik gerekli (oneri / uygulanacak)
 STATUS_MANUAL = "manual"      # elle atanmis sahip var
@@ -69,21 +46,13 @@ def clean_login(raw: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
 
 def assignment_settings(session: Session) -> Dict[str, Any]:
     stored = get_setting(session, OWNER_ASSIGNMENT_KEY) or {}
-    out = {**DEFAULT_SETTINGS, **stored}
-    if out["mode"] not in MODES:
-        out["mode"] = MODE_OFF
-    try:
-        out["min_commits"] = min(max(int(out["min_commits"]), MIN_COMMITS_LIMITS[0]), MIN_COMMITS_LIMITS[1])
-    except (TypeError, ValueError):
-        out["min_commits"] = DEFAULT_SETTINGS["min_commits"]
-    out["fallback"] = out["fallback"] is not False
-    return out
+    # Old installations may still store "off" and a commit threshold.
+    return {"mode": MODE_AUTO if stored.get("mode") == MODE_AUTO else MODE_SUGGEST,
+            "fallback": stored.get("fallback") is not False}
 
 
-def save_settings(session: Session, mode: str, min_commits: int, fallback: bool, user_id: Optional[int] = None) -> Dict[str, Any]:
-    value = {"mode": mode if mode in MODES else MODE_OFF,
-             "min_commits": min(max(int(min_commits), MIN_COMMITS_LIMITS[0]), MIN_COMMITS_LIMITS[1]),
-             "fallback": bool(fallback)}
+def save_settings(session: Session, mode: str, fallback: bool, user_id: Optional[int] = None) -> Dict[str, Any]:
+    value = {"mode": mode if mode in MODES else MODE_SUGGEST, "fallback": bool(fallback)}
     set_setting(session, OWNER_ASSIGNMENT_KEY, value, updated_by_user_id=user_id)
     return value
 
@@ -107,27 +76,21 @@ class RepoPlan:
     top_unmapped: Optional[str] = None                          # eslesmemis lider (haritalama ipucu)
 
 
-def pick_candidates(contributors: List[Tuple[str, int]], users_by_login: Dict[str, User], *, min_commits: int,
-                    fallback: bool, current_auto_ids: Iterable[int] = ()) -> List[Candidate]:
-    """Saf secim kurali (testlenebilir). `contributors`: commit sayisina gore azalan (login, sayi)."""
-    mapped: List[Candidate] = []
-    for index, (login, count) in enumerate(contributors):
+def pick_candidates(contributors: List[Tuple[str, int]], users_by_login: Dict[str, User], *,
+                    fallback: bool) -> List[Candidate]:
+    """Contributors are sorted by count descending, then login. Include eligible ties."""
+    leaders: List[Candidate] = []
+    for login, count in contributors:
+        if leaders and count < leaders[0].contributions:
+            break
+        if not fallback and count < contributors[0][1]:
+            break
         user = users_by_login.get(login.lower())
-        if user is None or not user.is_active:
-            if index == 0 and not fallback:
-                return []  # lider eslesmemis ve "siradakine dus" kapali
-            continue
-        if count < min_commits:
-            break  # liste azalan: gerisi de yetersiz
-        mapped.append(Candidate(login, count, user))
-    if not mapped:
-        return []
-    top = mapped[0].contributions
-    near = [c for c in mapped if c.contributions >= top * KEEP_RATIO]
-    keep = [c for c in near if c.user.id in set(current_auto_ids)]
-    if keep:
-        return keep
-    return [c for c in mapped if c.contributions == top][:MAX_TIED_OWNERS]
+        if user and user.is_active and count > 0:
+            leaders.append(Candidate(login, count, user))
+            if len(leaders) == MAX_TIED_OWNERS:
+                break
+    return leaders
 
 
 def _users_by_login(session: Session) -> Dict[str, User]:
@@ -135,12 +98,13 @@ def _users_by_login(session: Session) -> Dict[str, User]:
         select(User).where(User.github_login.is_not(None))).scalars()}
 
 
-def plan_repos(session: Session, settings: Optional[Dict[str, Any]] = None) -> List[RepoPlan]:
+def plan_repos(session: Session, settings: Optional[Dict[str, Any]] = None, *, include_inactive: bool = False) -> List[RepoPlan]:
     """Her aktif repo icin durum + aday. Veritabanini DEGISTIRMEZ."""
     settings = settings or assignment_settings(session)
     users = _users_by_login(session)
     by_id = {u.id: u for u in session.execute(select(User)).scalars()}
-    repos = session.execute(select(Repository).where(Repository.is_active.is_(True)).order_by(Repository.full_name)).scalars().all()
+    query = select(Repository).order_by(Repository.full_name)
+    repos = session.scalars(query if include_inactive else query.where(Repository.is_active.is_(True))).all()
     contributors: Dict[int, List[Tuple[str, int]]] = {}
     for repo_id, login, count in session.execute(
         select(RepoContributor.repo_id, RepoContributor.login, RepoContributor.contributions)
@@ -164,51 +128,52 @@ def plan_repos(session: Session, settings: Optional[Dict[str, Any]] = None) -> L
                         manual_owners=held[SOURCE_MANUAL], top_login=rows[0][0] if rows else None)
         if rows and plan.top_login.lower() not in users:
             plan.top_unmapped = plan.top_login
-        if repo.owner_locked:
+        if not repo.is_active:
+            plan.status = "inactive"
+        elif repo.owner_locked:
             plan.status = STATUS_LOCKED
         elif held[SOURCE_MANUAL]:
             plan.status = STATUS_MANUAL
         elif not rows:
             plan.status = STATUS_NO_DATA
         else:
-            plan.candidates = pick_candidates(rows, users, min_commits=settings["min_commits"],
-                                              fallback=settings["fallback"],
-                                              current_auto_ids=[u.id for u in held[SOURCE_AUTO]])
+            plan.candidates = pick_candidates(rows, users, fallback=settings["fallback"])
             if not plan.candidates:
                 plan.status = STATUS_NO_MATCH
             elif {c.user.id for c in plan.candidates} == {u.id for u in held[SOURCE_AUTO]}:
                 plan.status = STATUS_OK
             else:
                 plan.status = STATUS_SUGGEST
-        if settings["mode"] == MODE_OFF and plan.status in (STATUS_SUGGEST,):
-            plan.status = STATUS_OFF
         plans.append(plan)
     return plans
 
 
 def apply_plan(session: Session, plans: Iterable[RepoPlan], *, actor_id: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Onerileri uygular (`STATUS_SUGGEST`) ve elle sahibi olan repolardaki otomatik sahipleri temizler. Kural
-    kapaliyken (`STATUS_OFF`) hicbir sey uygulanmaz.
+    """Onerileri uygular (`STATUS_SUGGEST`) ve elle sahibi olan repolardaki otomatik sahipleri temizler.
     Donen: degisen repo basina {'repo', 'repo_id', 'added', 'removed'} (denetim kaydi icin)."""
     changes: List[Dict[str, Any]] = []
-    for plan in plans:
-        key = str(plan.repo.github_repo_id)
+    for plan in sorted(plans, key=lambda item: item.repo.github_repo_id):
+        if plan.status not in (STATUS_MANUAL, STATUS_SUGGEST):
+            continue
+        repo = session.get(Repository, plan.repo.github_repo_id, with_for_update=True, populate_existing=True)
+        if repo is None or not repo.is_active or repo.owner_locked:
+            continue
+        key = str(repo.github_repo_id)
+        owners = session.execute(select(ResourceOwner.source, User).join(User, User.id == ResourceOwner.user_id)
+                                 .where(ResourceOwner.resource_type == KIND_REPO, ResourceOwner.resource_key == key)).all()
+        current = {user.id: user for source, user in owners if source == SOURCE_AUTO}
+        manual = any(source != SOURCE_AUTO for source, _ in owners)
+        candidates = plan.candidates if plan.status == STATUS_SUGGEST and not manual else []
+        wanted = {candidate.user.id for candidate in candidates}
         added: List[str] = []
         removed: List[str] = []
-        if plan.status == STATUS_MANUAL and plan.auto_owners:
-            wanted: set = set()
-        elif plan.status == STATUS_SUGGEST:
-            wanted = {c.user.id for c in plan.candidates}
-        else:
-            continue
-        current = {u.id: u for u in plan.auto_owners}
         for user_id, user in current.items():
             if user_id not in wanted:
                 session.execute(delete(ResourceOwner).where(
                     ResourceOwner.user_id == user_id, ResourceOwner.resource_type == KIND_REPO,
                     ResourceOwner.resource_key == key, ResourceOwner.source == SOURCE_AUTO))
                 removed.append(user.username)
-        for candidate in plan.candidates if plan.status != STATUS_MANUAL else []:
+        for candidate in candidates:
             if candidate.user.id in wanted and candidate.user.id not in current:
                 session.add(ResourceOwner(user_id=candidate.user.id, resource_type=KIND_REPO, resource_key=key,
                                           source=SOURCE_AUTO, created_by_user_id=actor_id))
@@ -228,19 +193,21 @@ def run_auto_assignment(session: Session, actor_id: Optional[int] = None) -> Lis
     return apply_plan(session, plan_repos(session, settings), actor_id=actor_id)
 
 
-def unmapped_authors(session: Session, plans: Optional[List[RepoPlan]] = None, limit: int = 40) -> List[Dict[str, Any]]:
-    """Panel kullanicisina eslenmemis yazarlar: once en cok repoda lider olanlar. Eslestirme tek tikla yapilir."""
-    users = _users_by_login(session)
-    stats: Dict[str, Dict[str, Any]] = {}
-    for plan in plans if plans is not None else plan_repos(session):
-        for index, (login, count) in enumerate(plan.contributors):
-            if login.lower() in users:
-                continue
-            row = stats.setdefault(login, {"login": login, "commits": 0, "repos": 0, "leads": 0})
-            row["commits"] += count
-            row["repos"] += 1
-            row["leads"] += 1 if index == 0 else 0
-    return sorted(stats.values(), key=lambda r: (-r["leads"], -r["commits"], r["login"].lower()))[:limit]
+def unmapped_authors(session: Session) -> List[Dict[str, Any]]:
+    """Aggregate all unmatched contributors without loading repository plans or password hashes."""
+    ranks = select(
+        RepoContributor.login, RepoContributor.contributions,
+        func.rank().over(partition_by=RepoContributor.repo_id,
+                         order_by=RepoContributor.contributions.desc()).label("position"),
+    ).join(Repository, Repository.github_repo_id == RepoContributor.repo_id).where(Repository.is_active.is_(True)).subquery()
+    login = func.lower(ranks.c.login)
+    leads = func.count().filter(ranks.c.position == 1)
+    commits = func.sum(ranks.c.contributions)
+    query = (select(func.min(ranks.c.login).label("login"), commits.label("commits"),
+                    func.count().label("repos"), leads.label("leads"))
+             .outerjoin(User, func.lower(User.github_login) == login)
+             .where(User.id.is_(None)).group_by(login).order_by(leads.desc(), commits.desc(), login))
+    return [dict(row) for row in session.execute(query).mappings()]
 
 
 def set_github_login(session: Session, user: User, raw: Optional[str]) -> Optional[str]:
@@ -249,8 +216,10 @@ def set_github_login(session: Session, user: User, raw: Optional[str]) -> Option
     if error:
         return error
     if login is not None:
-        taken = session.execute(
-            select(User).where(func.lower(User.github_login) == login.lower(), User.id != user.id)).scalar_one_or_none()
+        query = select(User).where(func.lower(User.github_login) == login.lower())
+        if user.id is not None:
+            query = query.where(User.id != user.id)
+        taken = session.execute(query).scalar_one_or_none()
         if taken is not None:
             return f"Bu GitHub kullanıcı adı zaten {taken.username} kullanıcısına bağlı."
     user.github_login = login

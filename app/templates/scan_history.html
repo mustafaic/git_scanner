@@ -2,22 +2,39 @@
 {% from "_macros.html" import result_pagination %}
 {% block content %}
 <div class="page-header"><h2>{{ _("Tarama geçmişi") }}</h2></div>
-<p class="hint">{{ _("Hangi tarihte/saatte hangi kategori tarandı ve ne değişti. Her satıra tıklayınca o taramanın ayrıntıları görünür.") }}</p>
+<p class="hint">{{ _("Sonuçları görmek için bir tarama açın.") }}</p>
 <nav class="subnav" aria-label="{{ _('Tarama kategorileri') }}">
   <a href="/scan-history" {% if not category %}class="active" aria-current="page"{% endif %}>{{ _("Tümü") }}</a>
   {% for key, label in categories.items() %}
   <a href="/scan-history?category={{ key }}" {% if category == key %}class="active" aria-current="page"{% endif %}>{{ tr(label) }}</a>
   {% endfor %}
 </nav>
+<section class="card" aria-labelledby="active-scans-heading">
+  <div class="card-head">
+    <h3 id="active-scans-heading">{{ _("Sıradaki ve süren taramalar") }}</h3>
+    <a class="btn btn-ghost" href="{{ url_with(page=page) }}">{{ _("Yenile") }}</a>
+  </div>
+  {% if pending %}
+    <p class="hint">{{ _("İş sayısı: %(n)s", n=pending_total | num) }}{% if pending_total > pending | length %} · {{ _("En yeni 50 iş gösteriliyor.") }}{% endif %}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>{{ _("Zaman") }}</th><th>{{ _("Kategori") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Durum") }}</th></tr></thead>
+      <tbody>{% for job in pending %}
+        <tr><td>{{ job.since | ts }}</td><td>{{ tr(categories[job.category]) }}</td>
+          <td>{% if job.category == "image" %}<code>{{ job.target[7:19] }}</code>{% else %}{{ job.target }}{% endif %}</td>
+          <td>{{ job.status | run_status_badge }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  {% else %}<p class="muted">{{ _("Bekleyen veya süren iş yok.") }}</p>{% endif %}
+</section>
 <div class="table-wrap">
 <table>
   <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Kategori") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Değişim") }}</th></tr></thead>
   <tbody>
     {% for row in rows %}
     {% set r = row.run %}
-    <tr class="row-link" data-href="/scan-history/{{ r.id }}">
-      <td class="col-num">{{ loop.index }}</td>
-      <td><a class="row-link-target" href="/scan-history/{{ r.id }}">{{ r.started_at | ts }}</a></td>
+    <tr class="row-link" data-href="{{ detail_href("/scan-history/" ~ r.id) }}">
+      <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
+      <td><a class="row-link-target" href="{{ detail_href("/scan-history/" ~ r.id) }}">{{ r.started_at | ts }}</a></td>
       <td><span class="badge badge-neutral">{{ tr(categories.get(row.category, row.category)) }}</span></td>
       <td>{{ row.target }}</td>
       <td>{{ r.status | run_status_badge }}</td>

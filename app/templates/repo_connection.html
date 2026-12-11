@@ -37,7 +37,7 @@
   {% if not row_count %}
   <div class="empty-state">{% if busy %}{{ _("Repo listesi çıkarılıyor&hellip;") }}{% elif conn.status == "error" %}{{ _("Repo listesi alınamadı; yukarıdaki hatayı giderip yeniden senkronize edin.") }}{% else %}{{ _("Token hiçbir repo göremiyor. Fine-grained token'da repoların seçili olduğunu, SSO kullanan organizasyonlarda token'ın yetkilendirildiğini kontrol edin.") }}{% endif %}</div>
   {% else %}
-  <p class="hint">{{ _("İşaretli repolar taranır. İşareti kaldırılan repo pasife alınır; bulguları silinmez, yeniden işaretlenince kaldığı yerden devam eder.") }}</p>
+  <p class="hint">{{ _("İşareti kaldırmak taramayı durdurur. Önceki bulgular kalır.") }}</p>
   <form method="post" action="/repositories/connections/{{ conn.id }}/selection">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <p class="form-actions">
@@ -110,7 +110,7 @@
         <label class="checkbox-row"><input type="checkbox" name="skip_archived" value="true"{% if conn.skip_archived %} checked{% endif %}> {{ _("Arşivlenmiş repoları işaretleme") }}</label>
         <label class="checkbox-row"><input type="checkbox" name="skip_forks" value="true"{% if conn.skip_forks %} checked{% endif %}> {{ _("Fork'ları işaretleme") }}</label>
       </fieldset>
-      <p class="hint">{{ _("Bu seçenekler yalnız yeni görülen repolara uygulanır; mevcut seçiminizi değiştirmez.") }}</p>
+      <p class="hint">{{ _("Yalnız yeni repolara uygulanır.") }}</p>
       {% else %}
       {#- Liste modunda bu secenekler kullanilmaz; degerleri korunur (bos deger gonderilmez: bool alanda 422). -#}
       {% if conn.auto_add_new %}<input type="hidden" name="auto_add_new" value="true">{% endif %}

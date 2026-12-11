@@ -1,33 +1,31 @@
-"""A10 kullanıcı yönetimi -- SADECE admin (master_prompt.md 6 A10).
-Oluşturma/aktif-pasif/parola sıfırlama rol farkı olmadan panelden yapılır
-(TOTP (2FA) kaldırıldığı için admin oluşturmanın bir "sır paylaşma
-seremonisi" gerektirmesi SON BULDU, bkz. docs/ASSUMPTIONS.md #14) --
-`tools/create_admin.py` artık SADECE ilk bootstrap (henuz panelde giris
-yapabilecek hicbir kullanici yokken) icin gereklidir."""
+"""Read-only member directory and admin-only user management."""
 
 from __future__ import annotations
 
 import datetime as dt
 import re
 from typing import List, Optional
+from urllib.parse import parse_qs, urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.i18n import N_, gettext as _
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.deps import get_db, render_page, require_admin
+from app.deps import get_db, render_page, require_admin, require_user
 from core import auth
 from core.access import (
-    KIND_HOST, KIND_IMAGE, KIND_REPO, owned_keys, owner_counts, owner_labels, resource_choices, scope_for_user, set_owned,
+    KIND_HOST, KIND_IMAGE, KIND_REPO, owned_keys, owner_counts, resource_choices, resource_options,
+    set_owned, set_resource_owners,
 )
 from core.config import load_settings
-from core.models import ApiToken, ResourceOwner, Session as UserSession, User
-from core.owner_assignment import run_auto_assignment, set_github_login
+from core.models import ApiToken, RepoContributor, ResourceOwner, Session as UserSession, User
+from core.owner_assignment import run_auto_assignment, set_github_login, unmapped_authors
 from core.notifications import parse_domains, split_recipients
 
 router = APIRouter()
@@ -51,15 +49,27 @@ def _clean_email(raw: str) -> tuple[Optional[str], Optional[str]]:
     return email, None
 
 
-def _users_page(request: Request, db: DbSession, user: User, error=None, status_code: int = 200):
+def _users_page(request: Request, db: DbSession, user: User, error=None, status_code: int = 200, *, entered=None):
     users = db.execute(select(User).order_by(User.username)).scalars().all()
-    return render_page(request, "users.html", {"users": users, "error": error, "now": dt.datetime.now(dt.timezone.utc),
-                                               "owned": owner_counts(db)},
-                       user=user, status_code=status_code)
+    admin = user.role == "admin"
+    authors = unmapped_authors(db) if admin else []
+    pages = max(1, (len(authors) + 39) // 40)
+    try:
+        page = max(1, min(pages, int(request.query_params.get("authors", 1))))
+    except ValueError:
+        page = 1
+    return render_page(request, "users.html", {
+        "users": users, "error": error, "now": dt.datetime.now(dt.timezone.utc),
+        "owned": owner_counts(db) if admin else {}, "entered": entered or {},
+        "create_open": entered is not None, "admin": admin,
+        "unmapped": authors[(page - 1) * 40:page * 40], "unmapped_total": len(authors),
+        "author_page": page, "author_pages": pages,
+        "flash_ok": _("GitHub kullanıcı eşleştirmeleri kaydedildi.") if admin and request.query_params.get("mapped") else None,
+    }, user=user, status_code=status_code)
 
 
 @router.get("/users")
-def list_users(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
+def list_users(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     return _users_page(request, db, user)
 
 
@@ -70,34 +80,48 @@ def create_user(
     password: str = Form(""),
     role: str = Form("viewer"),
     email: str = Form(""),
+    github_login: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
 ):
     if role not in ("admin", "viewer"):
         raise HTTPException(status_code=400, detail="gecersiz rol")
+    username = username.strip()
+    entered = {"username": username, "role": role, "email": email, "github_login": github_login}
+
+    def invalid(message, status_code=400):
+        return _users_page(request, db, user, message, status_code, entered=entered)
+
     clean_email, email_error = _clean_email(email)
     if email_error:
-        return _users_page(request, db, user, email_error, 400)
-
-    username = username.strip()
-    if not 1 <= len(username) <= 100:  # kolon siniri
-        return _users_page(request, db, user, _("Kullanıcı adı zorunlu (en çok 100 karakter)."), 400)
-
-    existing = db.execute(select(User).where(User.username == username)).scalar_one_or_none()
-    if existing is not None:
-        return _users_page(request, db, user, f"'{username}' zaten mevcut.", 400)
-
+        return invalid(email_error)
+    if not 1 <= len(username) <= 100:
+        return invalid(_("Kullanıcı adı zorunlu (en çok 100 karakter)."))
+    if db.scalar(select(User.id).where(User.username == username)) is not None:
+        return invalid(N_("Bu kullanıcı adı zaten kullanılıyor."))
     ok, reason = auth.check_password_policy(password)
     if not ok:
-        return _users_page(request, db, user, reason, 400)
+        return invalid(reason)
 
     new_user = User(username=username, password_hash=auth.hash_password(password), role=role, email=clean_email)
-    db.add(new_user)
-    db.flush()
+    login_error = set_github_login(db, new_user, github_login)
+    if login_error:
+        return invalid(login_error)
+    try:
+        with db.begin_nested():
+            db.add(new_user)
+            db.flush()
+    except IntegrityError as exc:
+        if exc.orig.sqlstate != "23505":
+            raise
+        return invalid(N_("Kullanıcı adı veya GitHub hesabı zaten kullanılıyor."), 409)
+
     record_audit(db, user, "user_created", "user", str(new_user.id),
-                 {"username": username, "role": role, "email": bool(clean_email)})
-    # Goruntuleyici kaynak atanmadan hicbir sey goremez: dogrudan atama sayfasina gidilir.
+                 {"username": username, "role": role, "email": bool(clean_email), "github_login": new_user.github_login})
+    if new_user.github_login:
+        for change in run_auto_assignment(db, user.id):
+            record_audit(db, user, "owner_assigned", "repo", str(change["repo_id"]), change)
     target = f"/users/{new_user.id}/resources" if role == "viewer" else "/users"
     return RedirectResponse(target, status_code=303)
 
@@ -115,6 +139,8 @@ def toggle_active(
     if target.id == user.id:
         raise HTTPException(status_code=400, detail="kendi hesabinizi devre disi birakamazsiniz")
     target.is_active = not target.is_active
+    if not target.is_active:
+        db.execute(delete(UserSession).where(UserSession.user_id == target.id))
     record_audit(db, user, "user_active_toggled", "user", str(target.id), {"is_active": target.is_active})
     return RedirectResponse("/users", status_code=303)
 
@@ -138,6 +164,7 @@ def reset_password(
     target.password_hash = auth.hash_password(new_password)
     target.failed_login_attempts = 0
     target.locked_until = None
+    db.execute(delete(UserSession).where(UserSession.user_id == target.id))
     record_audit(db, user, "user_password_reset", "user", str(target.id))
     return RedirectResponse("/users", status_code=303)
 
@@ -184,13 +211,11 @@ def _resources_page(request: Request, db: DbSession, user: User, target: User, *
     for kind in (KIND_REPO, KIND_HOST, KIND_IMAGE):
         known = {c["key"] for c in choices[kind]}
         choices[kind] += [{"key": k, "label": k, "missing": True} for k in sorted(keys[kind] - known)]
-    scope = scope_for_user(db, target)
     auto_repos = {key for (key,) in db.execute(select(ResourceOwner.resource_key).where(
         ResourceOwner.user_id == target.id, ResourceOwner.resource_type == KIND_REPO, ResourceOwner.source == "auto"))}
     return render_page(
         request, "user_resources.html",
-        {"target": target, "choices": choices, "owned": keys, "labels": owner_labels(db, keys), "auto_repos": auto_repos,
-         "image_digest_count": len(scope.image_digests), "error": error, "flash_ok": flash_ok,
+        {"target": target, "choices": choices, "owned": keys, "auto_repos": auto_repos, "error": error, "flash_ok": flash_ok,
          "mail_domains": parse_domains(_settings.smtp_allowed_recipient_domains)},
         user=user, status_code=status_code)
 
@@ -254,3 +279,58 @@ def update_user_resources(
         for change in run_auto_assignment(db, user.id):
             record_audit(db, user, "owner_assigned", "repo", str(change["repo_id"]), change)
     return RedirectResponse(f"/users/{target.id}/resources?saved=1", status_code=303)
+
+
+@router.get("/users/resource-owners")
+def resource_owners_page(request: Request, resource: str = "", saved: bool = False,
+                         db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
+    kind, _separator, key = resource.partition(":")
+    picker = request.headers.get("X-Owner-Picker") == "1"
+    choices = {kind: resource_options(db, kind)} if picker else resource_choices(db)
+    selected = next((row for row in choices.get(kind, []) if row["key"] == key), None)
+    assigned = {}
+    people = []
+    commits = {}
+    if selected:
+        assigned = dict(db.execute(select(ResourceOwner.user_id, ResourceOwner.source).where(
+            ResourceOwner.resource_type == kind, ResourceOwner.resource_key == key,
+        )).all())
+        people = db.execute(select(User).where(User.is_active.is_(True) | User.id.in_(assigned)).order_by(
+            User.username, User.id,
+        )).scalars().all()
+        if kind == KIND_REPO:
+            by_login = dict(db.execute(select(func.lower(RepoContributor.login), RepoContributor.contributions)
+                                       .where(RepoContributor.repo_id == int(key))).all())
+            commits = {person.id: by_login.get((person.github_login or "").lower(), 0) for person in people}
+            people.sort(key=lambda p: (-commits[p.id], p.username.casefold(), p.id))
+    if picker and not selected:
+        raise HTTPException(status_code=404, detail="resource_not_found")
+    return render_page(request, "_owner_form.html" if picker else "resource_owners.html", {
+        "is_repo": kind == KIND_REPO, "commits": commits,
+        "choices": choices, "selected": selected, "resource": resource, "assigned": assigned, "people": people,
+        "flash_ok": _("Sorumlular kaydedildi.") if saved else None,
+    }, user=user)
+
+
+@router.post("/users/resource-owners")
+def save_resource_owners(resource: str = Form(...), user_id: List[int] = Form([]),
+                         return_to: str = Form(""),
+                         db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+                         _csrf: None = Depends(require_csrf)):
+    kind, _separator, key = resource.partition(":")
+    if not any(row["key"] == key for row in resource_options(db, kind)):
+        raise HTTPException(status_code=404, detail="resource_not_found")
+    try:
+        changes = set_resource_owners(db, kind, key, user_id, created_by=user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="resource_or_user_changed") from exc
+    if any(changes.values()):
+        record_audit(db, user, "resource_owners_updated", kind, key, changes)
+    if return_to:
+        path, _, query = return_to.partition("?")
+        if path == "/owners":
+            filters = {k: v[0] for k, v in parse_qs(query).items() if k in ("tab", "page")}
+            return RedirectResponse("/owners?" + urlencode({**filters, "kind": kind, "notice": "saved"}), status_code=303)
+        if kind == KIND_HOST and path == f"/infra/servers/{key}":
+            return RedirectResponse(path, status_code=303)
+    return RedirectResponse("/users/resource-owners?" + urlencode({"resource": resource, "saved": 1}), status_code=303)

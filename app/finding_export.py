@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from sqlalchemy import select, text
+from sqlalchemy import Select, select, text
 from sqlalchemy.orm import Session
 
 from app.infra_queries import referenced_by_digest, running_by_digest
@@ -52,18 +52,20 @@ def _common(f: Any) -> Dict[str, Any]:
     }
 
 
-def _select(model: Any, status: str, limit: int, scope: AccessScope = FULL_ACCESS):
+def _select(model: Any, status: str, scope: AccessScope):
     query = select(model).where(scope.clause(model))
     if status in ALL_STATUSES:
         query = query.where(model.lifecycle_status == status)
     else:
         query = query.where(model.lifecycle_status.in_(OPEN_STATUSES))
-    return query.order_by(model.first_seen_at.desc(), model.id).limit(limit)
+    return query.order_by(model.first_seen_at.desc(), model.id)
 
 
 def host_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT,
-              scope: AccessScope = FULL_ACCESS) -> List[Dict[str, Any]]:
-    findings = db.execute(_select(HostFinding, status, limit, scope)).scalars().all()
+              scope: AccessScope = FULL_ACCESS, *, query: Select | None = None) -> List[Dict[str, Any]]:
+    if query is None:
+        query = _select(HostFinding, status, scope)
+    findings = db.execute(query.limit(limit)).scalars().all()
     ids = {f.host_id for f in findings}
     hosts = {h.id: h for h in db.execute(select(Host).where(Host.id.in_(ids))).scalars()} if ids else {}
     out = []
@@ -79,8 +81,10 @@ def host_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT,
 
 
 def image_rows(db: Session, status: str = "", limit: int = EXPORT_LIMIT,
-               scope: AccessScope = FULL_ACCESS) -> List[Dict[str, Any]]:
-    findings = db.execute(_select(ImageFinding, status, limit, scope)).scalars().all()
+               scope: AccessScope = FULL_ACCESS, *, query: Select | None = None) -> List[Dict[str, Any]]:
+    if query is None:
+        query = _select(ImageFinding, status, scope)
+    findings = db.execute(query.limit(limit)).scalars().all()
     digests = list({f.image_digest for f in findings})
     running = running_by_digest(db, digests, scope)
     refs = referenced_by_digest(db, digests, scope)

@@ -408,15 +408,17 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
 | E-posta bildirimi | ✅ yalnız sahibi olduğu kaynaklar | genel alıcı listesiyle |
 | Bulgu durumu değiştirmek | ❌ | ✅ (gerekçe zorunlu) |
 | Repo ekleme / taramadan çıkarma | ❌ | ✅ |
+| Kullanıcı dizini ve profilleri görüntüleme | ✅ | ✅ |
+| Kendi profilini ve parolasını değiştirme | ✅ | ✅ |
 | Kullanıcı / ayar yönetimi | ❌ | ✅ |
 | Kendi salt-okunur API token'ı | ✅ | ✅ |
 
 - **Kaynak sahipliği (2026-12-10):** yönetici her kullanıcıya sorumlu olduğu
   repoları, sunucuları ve Docker imajlarını (imaj adıyla, etiketsiz) atar
-  (`/users` → "Kaynaklar"). Görüntüleyici panelde, dışa aktarmada ve API'de
+  (*Kaynak atama* veya *Kullanıcılar → Profili düzenle*). Görüntüleyici panelde, dışa aktarmada ve API'de
   yalnız bunları görür; atanan repoların Dockerfile/compose'undaki ve atanan
   sunucularda çalışan imajlar otomatik dahildir. Hiç kaynak atanmamış
-  görüntüleyici hiçbir veri görmez. E-posta adresi girilen görüntüleyici,
+  görüntüleyici tarama verilerini göremez. E-posta adresi girilen görüntüleyici,
   kendi kaynaklarındaki kritik bulguları ve yalnız kendi kaynaklarını
   kapsayan günlük özeti alır (Bildirim ayarları sayfasındaki olay seçimi, kapsam ve CVSS eşikleri
   geçerlidir; kişi kendi sayfasından kapatabilir).
@@ -470,18 +472,20 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
   imajı ve sunucu için açık bulgu sayıları (kritik, yüksek, KEV, yaması
   olan); satıra tıklamak o kaynağın tüm bulgularını açar. Atanan repo ve
   sunucuların imajları "repo/sunucu üzerinden" diye kendiliğinden listelenir.
-  Kaynak ataması otomatik değildir: yönetici *Kullanıcılar → Kaynaklar*
-  ekranında işaretler.
-- **Otomatik sahip atama** (2026-12-11, *Sahip atama* sayfası, yalnız yönetici) — Bir repoda en çok commit atan
-  kişi o reponun sahibi olur. Sistem repo başına GitHub'ın katkıda bulunanlar listesini okur (kullanıcı adı + commit
-  sayısı; e-posta/ad saklanmaz, bot hesapları sayılmaz) ve kullanıcının GitHub adıyla panel kullanıcısını eşler;
-  eşleşmeyen yazarlar listelenir, açılır listeden tek tıkla eşlenir. Üç mod: *Kapalı*, *Öneri* (sistem önerir,
-  yönetici repo başına ya da toplu onaylar; önerilen başlangıç) ve *Otomatik*. Kurallar: elle yapılan atama her
-  zaman kazanır (elle sahibi olan repoya otomatik atama dokunmaz); yönetici otomatik sahibi kaldırırsa repo kilitlenir;
-  en çok commit atan panelde kayıtlı değilse (ayrılmış / harici) sıradaki eşleşen kişiye bakılır (kapatılabilir);
-  en az commit sayısı eşiği vardır (varsayılan 5); eşitlikte eşit olanların hepsi (en çok 3) sahip olur; mevcut sahip,
-  lider kişinin %80'inin altına inmedikçe değişmez (sahiplik sallanmaz). Yalnız repolar için geçerlidir: sunucu ve
-  imaj sahipliği *Kullanıcılar → Kaynaklar* ekranında elle atanır (sunucu/imaj için commit verisi yoktur).
+- **Profilim** sol alttaki hesap menüsünden açılır. Kullanıcı fotoğrafını,
+  adını, soyadını, bildirim adresini ve parolasını değiştirebilir.
+  *Kullanıcılar* listesindeki bir satır o kişinin profilini açar.
+  Görüntüleyici başkalarının e-posta adreslerini göremez. Kaynaklar ve
+  commit sayıları, profili görüntüleyen kişinin erişimiyle sınırlıdır.
+- **Kaynak atama** ekranında yönetici repo, sunucu veya imajı bulup
+  *Sorumlular* düğmesiyle birden çok kişi seçebilir. Repo için liste
+  commit sayısına göre azalan sıradadır. Elle atanan sorumlular korunur.
+- **Repo kuralı** için *Öneri* modunda yönetici tek tek veya toplu onay verir.
+  *Otomatik atama* modunda sistem en çok commit atan etkin ve eşleşmiş
+  kullanıcıyı atar. Bir commit yeterlidir. Eşitlikte en çok üç kişi atanır.
+  İlk sırada eşleşme yoksa sıradaki kişiye geçme seçeneği kapatılabilir.
+  Kilitli repolarda otomatik atama yapılmaz. GitHub eşleştirmelerini
+  *Kullanıcılar* ekranında yalnız yönetici değiştirebilir.
 - **SLA** — Şiddete göre hedef kapatma süreleri panelden ayarlanır
   (kodda sabit değer yok). Gecikenler ayrıca listelenir. SLA hiçbir bulguyu
   otomatik kapatmaz, yalnızca önceliklendirme göstergesidir.

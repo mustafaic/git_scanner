@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, or_, select, true
+from sqlalchemy import func, literal, or_, select, true, union_all
 from sqlalchemy.orm import Session as DbSession
 
+from app.deps import clamp_page
 from app.i18n import N_, gettext as _
 from core.access import AccessScope, FULL_ACCESS
-from core.models import Host, Repository, ScanRun
+from core.models import CollectionJob, Host, Image, Job, Repository, ScanRun, ScanTrigger
 
 CATEGORY_RUN_TYPES: dict[str, tuple[str, ...]] = {
     "repo": ("extraction", "immediate_match", "daily_match", "secret_scan"),
@@ -100,16 +101,17 @@ def run_allowed(run: ScanRun, scope: AccessScope) -> bool:
 
 
 def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int = 50,
-              scope: AccessScope = FULL_ACCESS) -> tuple[list[dict], int]:
+              scope: AccessScope = FULL_ACCESS) -> tuple[list[dict], int, int]:
     run_types = CATEGORY_RUN_TYPES.get(category)
     query = select(ScanRun).where(run_scope_clause(scope))
     if run_types:
         query = query.where(ScanRun.run_type.in_(run_types))
     total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+    page = clamp_page(page, page_size, total)
     runs = db.execute(
-        query.order_by(ScanRun.started_at.desc()).offset((page - 1) * page_size).limit(page_size)
+        query.order_by(ScanRun.started_at.desc(), ScanRun.id.desc()).offset((page - 1) * page_size).limit(page_size)
     ).scalars().all()
-    return annotate(db, runs), total
+    return annotate(db, runs), total, page
 
 
 def last_run(db: DbSession, category: str, scope: AccessScope = FULL_ACCESS) -> Optional[ScanRun]:
@@ -117,3 +119,45 @@ def last_run(db: DbSession, category: str, scope: AccessScope = FULL_ACCESS) -> 
     return db.execute(
         select(ScanRun).where(ScanRun.run_type.in_(run_types), run_scope_clause(scope)).order_by(ScanRun.started_at.desc()).limit(1)
     ).scalar_one_or_none()
+
+
+def active_scans(db: DbSession, category: str, scope: AccessScope, *, include_images: bool) -> tuple[list, int]:
+    """Show queued requests and active jobs without exposing worker payloads or host credentials."""
+    queries = []
+    if category in ("", "repo"):
+        active_repo_ids = select(Job.repo_id).where(
+            Job.repo_id.is_not(None), Job.status.in_(("pending", "running")),
+        )
+        queries.extend([
+            select(literal("repo"), Repository.full_name, Job.status, Job.created_at)
+            .join(Repository, Repository.github_repo_id == Job.repo_id)
+            .where(Job.status.in_(("pending", "running")), scope.clause(Repository)),
+            select(literal("repo"), Repository.full_name, literal("pending"), func.min(ScanTrigger.created_at))
+            .join(Repository, Repository.github_repo_id == ScanTrigger.repo_id)
+            .where(ScanTrigger.consumed_at.is_(None), ScanTrigger.repo_id.not_in(active_repo_ids), scope.clause(Repository))
+            .group_by(Repository.github_repo_id),
+        ])
+    if category in ("", "host"):
+        active_host_ids = select(CollectionJob.host_id).where(CollectionJob.status.in_(("pending", "running")))
+        queries.extend([
+            select(literal("host"), Host.hostname, CollectionJob.status, CollectionJob.created_at)
+            .join(Host, Host.id == CollectionJob.host_id)
+            .where(CollectionJob.status.in_(("pending", "running")), scope.clause(Host)),
+            select(literal("host"), Host.hostname, literal("pending"), Host.collect_requested_at)
+            .where(Host.enabled.is_(True), Host.collect_requested_at.is_not(None),
+                   or_(Host.last_collect_at.is_(None), Host.collect_requested_at > Host.last_collect_at),
+                   Host.id.not_in(active_host_ids), scope.clause(Host)),
+        ])
+    if include_images and category in ("", "image"):
+        queries.append(
+            select(literal("image"), Image.digest, literal("pending"), Image.created_at)
+            .where(Image.status == "pending", Image.scan_excluded.is_(False), scope.clause(Image)),
+        )
+    if not queries:
+        return [], 0
+    pending = union_all(*queries).subquery()
+    category_col, target, status, since = tuple(pending.c)
+    projection = select(category_col.label("category"), target.label("target"), status.label("status"),
+                        since.label("since"), func.count().over().label("total"))
+    rows = db.execute(projection.order_by(since.desc(), target).limit(50)).mappings().all()
+    return rows, rows[0]["total"] if rows else 0

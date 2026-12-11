@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set
 
-from sqlalchemy import delete, false, select, true
+from sqlalchemy import delete, false, func, select, true
 from sqlalchemy.orm import Session
 
 from core.image_refs_parser import normalize_image_reference
@@ -235,6 +235,54 @@ def set_owned(session: Session, user_id: int, kind: str, keys: Iterable[str], *,
     return {"added": added, "removed": removed}
 
 
+def set_resource_owners(session: Session, kind: str, key: str, user_ids: Iterable[int], *,
+                        created_by: int) -> Dict[str, List[int]]:
+    """Replace the manual team for one resource. Keep explicitly selected automatic owners as manual."""
+    if kind not in KINDS:
+        raise ValueError(kind)
+    repo = session.get(Repository, int(key), with_for_update=True, populate_existing=True) if kind == KIND_REPO else None
+    if kind == KIND_REPO and repo is None:
+        raise ValueError(key)
+    if kind != KIND_REPO:
+        session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"resource-owners:{kind}:{key}", 0))))
+    current = {row.user_id: row for row in session.scalars(select(ResourceOwner).where(
+        ResourceOwner.resource_type == kind, ResourceOwner.resource_key == key,
+    ).with_for_update())}
+    requested = set(user_ids)
+    wanted = set(session.scalars(select(User.id).where(
+        User.id.in_(requested), User.is_active.is_(True) | User.id.in_(current),
+    )))
+    if wanted != requested:
+        raise ValueError("Unavailable owner")
+    added = sorted(wanted - current.keys())
+    removed = sorted(current.keys() - wanted)
+    promoted = sorted(uid for uid in wanted & current.keys() if current[uid].source == "auto")
+    if repo is not None and not wanted and any(current[uid].source == "auto" for uid in removed):
+        repo.owner_locked = True
+    for uid in removed:
+        session.delete(current[uid])
+    for uid in promoted:
+        current[uid].source = "manual"
+        current[uid].created_by_user_id = created_by
+    for uid in added:
+        session.add(ResourceOwner(user_id=uid, resource_type=kind, resource_key=key, source="manual",
+                                  created_by_user_id=created_by))
+    return {"added": added, "removed": removed, "promoted": promoted}
+
+
+def owner_names_by_key(session: Session, kind: str, keys: Iterable[Any]) -> Dict[str, List[str]]:
+    wanted = {str(key) for key in keys}
+    if not wanted:
+        return {}
+    names: Dict[str, List[str]] = {}
+    rows = session.execute(select(ResourceOwner.resource_key, User.username).join(User, User.id == ResourceOwner.user_id)
+                           .where(ResourceOwner.resource_type == kind, ResourceOwner.resource_key.in_(wanted))
+                           .order_by(User.username))
+    for key, username in rows:
+        names.setdefault(key, []).append(username)
+    return names
+
+
 def owners_of(session: Session, kind: str, key: Any) -> List[User]:
     return list(session.execute(
         select(User).join(ResourceOwner, ResourceOwner.user_id == User.id).where(
@@ -316,15 +364,21 @@ def owner_recipients(session: Session, allowed_domains: Iterable[str]) -> List[O
     return out
 
 
-def resource_choices(session: Session) -> Dict[str, List[Dict[str, Any]]]:
-    """Atama ekranindaki secenekler: {'repo': [{'key','label'}], 'host': [...], 'image': [...]}."""
-    repos = session.execute(select(Repository.github_repo_id, Repository.full_name).order_by(Repository.full_name)).all()
-    hosts = session.execute(select(Host.id, Host.hostname, Host.environment).order_by(Host.hostname)).all()
-    return {
-        KIND_REPO: [{"key": str(rid), "label": name} for rid, name in repos],
-        KIND_HOST: [{"key": str(hid), "label": f"{name} ({env})"} for hid, name, env in hosts],
-        KIND_IMAGE: [{"key": name, "label": name} for name in known_image_names(session)],
-    }
+def resource_options(session: Session, kind: str) -> List[Dict[str, str]]:
+    """Selectable ownership keys and labels for a single resource type."""
+    if kind == KIND_REPO:
+        repos = session.execute(select(Repository.github_repo_id, Repository.full_name).order_by(Repository.full_name))
+        return [{"key": str(rid), "label": name} for rid, name in repos]
+    if kind == KIND_HOST:
+        hosts = session.execute(select(Host.id, Host.hostname, Host.environment).order_by(Host.hostname))
+        return [{"key": str(hid), "label": f"{name} ({env})"} for hid, name, env in hosts]
+    if kind == KIND_IMAGE:
+        return [{"key": name, "label": name} for name in known_image_names(session)]
+    return []
+
+
+def resource_choices(session: Session) -> Dict[str, List[Dict[str, str]]]:
+    return {kind: resource_options(session, kind) for kind in KINDS}
 
 
 def owner_labels(session: Session, keys: Dict[str, Set[str]]) -> Dict[str, List[str]]:
@@ -344,6 +398,6 @@ def owner_labels(session: Session, keys: Dict[str, Set[str]]) -> Dict[str, List[
 __all__ = [
     "AccessScope", "Audience", "FULL_ACCESS", "KINDS", "KIND_HOST", "KIND_IMAGE", "KIND_REPO", "OwnerRecipient",
     "delete_resource_owners", "image_digests_for", "image_name_index", "image_owner_name", "known_image_names", "owned_keys",
-    "owner_counts", "owner_labels", "owner_recipients", "owners_of", "recipients_for", "resource_choices",
-    "scope_for_user", "set_owned",
+    "owner_counts", "owner_labels", "owner_recipients", "owners_of", "recipients_for", "resource_choices", "resource_options",
+    "scope_for_user", "set_owned", "set_resource_owners",
 ]

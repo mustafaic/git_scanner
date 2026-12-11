@@ -4,13 +4,13 @@
 <div class="page-header">
   <h2>{{ _("Bulgular") }}</h2>
   <div class="page-actions">
-    {{ export_menu("/infra/host-findings/export.csv?status=" ~ status_filter, "/infra/host-findings/export.json?status=" ~ status_filter, brief_href="/remediation-brief.md?source=host") }}
+    {{ export_menu(20000, brief_href="/remediation-brief.md?source=host") }}
   </div>
 </div>
 {{ findings_nav("/infra/host-findings") }}
 {{ finding_filter_bar(filters, "/infra/host-findings", statuses, status_filter, sort, dir) }}
 {{ view_tabs(filters) }}
-{{ active_filters(filters) }}
+{{ active_filters(filters, status_filter) }}
 <div class="table-wrap">
 <table>
   <thead><tr>
@@ -23,9 +23,9 @@
   <tbody>
     {% for f in findings %}
     {% set h = hosts.get(f.host_id) %}
-    <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
+    <tr class="row-link" data-href="{{ detail_href("/infra/host-findings/" ~ f.id) }}">
       <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
-      <td class="nowrap"><div class="cell-stack"><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ h.hostname if h else f.host_id }}</a><span class="muted">{{ h.environment if h else '-' }}</span></div></td>
+      <td class="nowrap"><div class="cell-stack"><a class="row-link-target" href="{{ detail_href("/infra/host-findings/" ~ f.id) }}">{{ h.hostname if h else f.host_id }}</a><span class="muted">{{ h.environment if h else '-' }}</span></div></td>
       <td>{{ package_cell(f.package_name, f.version) }}</td>
       <td>{{ vuln_cell(f) }}</td>
       <td>{{ severity_cell(f) }}</td>

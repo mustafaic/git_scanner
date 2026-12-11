@@ -257,19 +257,46 @@ Parola terminalde `getpass` ile (gizli) istenir. **İlk admin dışındaki**
 tüm kullanıcılar (admin veya viewer) panelden (`/users`, admin girişi
 gerekir) oluşturulabilir.
 
-**Kaynak sahipliği:** viewer hesabı oluşturulunca "Kaynaklar" sayfası açılır;
-kullanıcının sorumlu olduğu repo, sunucu ve imaj adlarını işaretleyin ve
-bildirim için e-posta adresini girin (izinli alan adlarından biri olmalı).
-Kaynak atanmamış viewer panelde hiçbir veri görmez. Kimin bildirim alıp
-alamadığı Bildirimler → "Kaynak sahipleri" tablosunda nedenleriyle görünür.
+### Profil ve kullanıcı dizini
 
-**Otomatik sahip atama** (*Sahip atama*, yalnız yönetici): önce kuralı **Öneri** moduna alın — sistem commit verisini
-çeker (repo başına 24 saatte bir; ~15 repo birkaç saniye). *GitHub kullanıcı eşleştirme* bölümünde eşleşmeyen yazarları
-panel kullanıcılarına bağlayın (ya da *Kullanıcılar → Kaynaklar* ekranındaki GitHub kullanıcı adı alanı), sonra
-"Bekleyen N öneriyi uygula". Sonuçtan memnunsanız **Otomatik**'e alın. Okuma izni yeter (fine-grained token: Metadata
-okuma; GitHub App: Metadata read). "Eşleşme yok" = repoda en az *en az commit sayısı* commit'i olan, panelde eşleşmiş
-aktif kullanıcı yok. Hata ayıklama: `owner_assigned` / `owner_auto_assigned` denetim kayıtları; elle atama
-`resource_owners.source='manual'`, otomatik `'auto'`.
+0022 geçişi kullanıcı tablosuna tam ad, profil resmi ve görsel sürümü ekler.
+Uygulama ile orchestrator bileşenlerini aynı sürüme güncelleyin.
+Görüntüleyiciler de *Kullanıcılar* ekranını açabilir. Yeni hesap oluşturmak
+için yönetici olarak *Kullanıcı ekle* düğmesine basın. Görüntüleyici hesabı
+oluşturulduğunda kişinin kaynaklarını düzenleme ekranı açılır.
+
+Kullanıcı sol alttaki hesap menüsünden *Profilim* sayfasını açar. Bildirim adresi
+tanımlı alan adı kısıtlarına uymalıdır. Profil resmi olarak en çok 15 MB ve 50 megapiksel boyutunda JPEG, PNG,
+WebP, HEIC/HEIF, AVIF, GIF, BMP veya TIFF yüklenebilir. Panel ilk kareyi
+kullanır ve konum dahil görselin üst verilerini kaldırır. 0023 geçişiyle
+192 × 192 küçük resme ek olarak uzun kenarı en çok 1600 piksel olan,
+oranı korunmuş bir JPEG kaydedilir. Eski fotoğraflarda yüksek çözünürlük
+için dosyayı yeniden yükleyin. Fotoğrafa tıklayarak büyütüp Esc ile kapatabilirsiniz.
+Kendi parolasını değiştiren kullanıcının diğer panel oturumları kapanır.
+Yönetici parolayı sıfırladığında kişinin tüm panel oturumları kapanır.
+
+### Kaynak atama
+
+1. *Kaynak atama → Repolar* bölümünde *Commit verisini şimdi yenile* ile
+   ilk verileri alın. Özellikle eski sürümden geçerken ilk 15 katılımcının
+   dışında kalanları da almak için verileri yenileyin. Olağan yenileme
+   aralığı 24 saattir.
+2. *Kullanıcılar → GitHub kullanıcı eşleştirme* altında eşleşmeyen yazarları
+   kontrol edin. Eşleştirme kaynak erişimi sağlayabildiği için hesap sahibini
+   doğrulayın. Mevcut bir bağlantıyı *Profili düzenle* ile değiştirin.
+3. *Öneri* modunda önerileri kontrol ederek onaylayın. Önceden kapalı olan
+   kural bu modda başlar. *Otomatik atama* modunda lider değiştiğinde
+   atama da değişebilir. Eski minimum commit ayarı artık kullanılmaz.
+4. Repolarda, sunucularda ve imajlarda *Sorumlular* penceresinden bir veya
+   daha çok kişiyi elle seçebilirsiniz. Kaydedilen seçim mevcut ekibin yerini alır.
+   Bir repodaki son otomatik sorumluyu kaldırırsanız otomatik atama kilitlenir.
+
+*Varlıklar → Sunucular → Sunucu ekle* formunda SSH parolası gerekmez.
+[Toplayıcı kurulumunu](../deploy/host-collector/INSTALL.md) ve
+[executor anahtar dizinini](../deploy/executor-secrets/README.md) hazırlayın.
+Listede daha önce kullanılmış dosya adları görünür. Panel dosyanın varlığını
+denetleyemez. Özel anahtar executor üzerinde kalır. Sunucunun genel anahtarını
+ve parmak izini güvenilir bir kanaldan doğrulayın.
 
 ## 4. Parola sıfırlama
 

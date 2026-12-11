@@ -338,7 +338,7 @@ def test_raw_secret_value_never_appears_in_html_or_api(client, engine):
     (ör. ileride) bir debug alaninda sizdirilmadigini kanitlar."""
     import hashlib
 
-    raw_secret = "ghp_ThisIsAFakeButRealisticLookingTokenForTestingOnly123456"
+    raw_secret = "PANEL_TEST_ONLY_NOT_A_REAL_TOKEN"
     content_hash = hashlib.sha256(raw_secret.encode("utf-8")).hexdigest()
 
     admin_id = _make_admin(engine)
@@ -438,7 +438,8 @@ def test_viewer_can_only_reach_own_token_write_endpoints_all_other_writes_blocke
     audit_resp = client.get("/audit-log")
     assert audit_resp.status_code == 403
     users_resp = client.get("/users")
-    assert users_resp.status_code == 403
+    assert users_resp.status_code == 200
+    assert 'action="/users"' not in users_resp.text and "/reset-password" not in users_resp.text
     settings_resp = client.get("/settings")
     assert settings_resp.status_code == 403
     # "Sahip atama" (2026-12-11, otomatik atama) yalniz yonetici.

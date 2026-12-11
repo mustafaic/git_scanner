@@ -35,11 +35,17 @@ def set_language(lang: str = Form(""), next: str = Form("/"), _csrf: None = Depe
     return response
 
 
+def _login_target(value: str) -> str:
+    target = safe_next(value)
+    return "/" if target.partition("?")[0].rstrip("/") == "/login" else target
+
+
 @router.get("/login", response_class=HTMLResponse)
-def login_form(request: Request, user=Depends(get_current_user)):
+def login_form(request: Request, next: str = "/", user=Depends(get_current_user)):
+    target = _login_target(next)
     if user is not None:
-        return RedirectResponse("/", status_code=303)
-    return render_page(request, "login.html", {"error": None, "username": None})
+        return RedirectResponse(target, status_code=303)
+    return render_page(request, "login.html", {"error": None, "username": None, "next": target})
 
 
 @router.post("/login", response_class=HTMLResponse)
@@ -47,20 +53,22 @@ async def login_submit(
     request: Request,
     username: str = Form(""),
     password: str = Form(""),
+    next: str = Form("/"),
     db: DbSession = Depends(get_db),
     _csrf: None = Depends(require_csrf),
 ):
+    target = _login_target(next)
     user, error = authenticate(db, username, password)
     if error is not None:
         return render_page(
             request,
             "login.html",
-            {"error": _ERROR_MESSAGES.get(error, _("Giriş başarısız.")), "username": username},
+            {"error": _ERROR_MESSAGES.get(error, _("Giriş başarısız.")), "username": username, "next": target},
             status_code=401,
         )
 
     token = create_session(db, user)
-    response = RedirectResponse("/", status_code=303)
+    response = RedirectResponse(target, status_code=303)
     response.set_cookie(
         SESSION_COOKIE_NAME, token, httponly=True, secure=_settings.session_cookie_secure,
         samesite="lax", path="/", max_age=SESSION_TTL_SECONDS,

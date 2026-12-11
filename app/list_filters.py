@@ -24,13 +24,17 @@ genellemesi). Eski `?show=all` linkleri `view=all` sayilir."""
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import String, case, cast, func, select
 from sqlalchemy.orm import Session as DbSession
 
+from app.category_stats import OPEN_STATUSES, overdue_clause
 from app.i18n import N_
+from core.settings_store import SLA_DAYS_KEY, get_setting
+from core.sla import merged_sla_days
 from core.view_policy import actionable_clause, risk_view_clause
 
 VIEWS = ("actionable", "risk", "all")
@@ -178,13 +182,14 @@ class FilterState:
     kev: str = ""  # "1" = KEV'de, "0" = KEV'de degil, "" = hepsi
     q: str = ""
     cvss: Optional[float] = None
+    sla: str = ""
     counts: Dict[str, int] = field(default_factory=dict)
     fix_values: Tuple[str, ...] = INFRA_FIX_VALUES
     source: Optional[SourceFilter] = None
 
     @property
     def has_explicit(self) -> bool:
-        return bool(self.sev or self.fix or self.kev or self.q or self.cvss is not None
+        return bool(self.sev or self.fix or self.kev or self.q or self.sla or self.cvss is not None
                     or (self.source and self.source.value))
 
     @property
@@ -204,6 +209,8 @@ class FilterState:
             out.append(Chip("fix", N_("Yama"), FIX_GROUP_LABELS.get(self.fix) or FIX_LABELS.get(self.fix, self.fix)))
         if self.kev:
             out.append(Chip("kev", "KEV", KEV_CHIP_LABELS[self.kev]))
+        if self.sla:
+            out.append(Chip("sla", "SLA", N_("Süresi geçmiş")))
         if self.q:
             out.append(Chip("q", N_("Arama"), self.q, translate=False))
         return out
@@ -212,6 +219,8 @@ class FilterState:
     def clear_params(self) -> Dict[str, None]:
         """"Filtreleri temizle" linki icin kaldirilacak parametreler."""
         params = dict.fromkeys(("sev", "fix", "kev", "q", "cvss"))
+        if self.sla:
+            params["sla"] = None
         if self.source:
             params[self.source.param] = None
         return params
@@ -239,7 +248,7 @@ class FilterState:
 
 def parse_filters(view: str = "", show: str = "", sev: str = "", fix: str = "", kev: str = "", q: str = "",
                   fix_values: Tuple[str, ...] = INFRA_FIX_VALUES, cvss: str = "",
-                  source: Optional[SourceFilter] = None) -> FilterState:
+                  source: Optional[SourceFilter] = None, sla: str = "") -> FilterState:
     sev = sev if sev in SEV_RANGES else ""
     fix = fix if fix in fix_values or fix in FIX_GROUP_LABELS else ""
     kev = "1" if kev in ("1", "true", "on") else "0" if kev in ("0", "false", "off") else ""
@@ -247,7 +256,7 @@ def parse_filters(view: str = "", show: str = "", sev: str = "", fix: str = "", 
     if source is not None and source.value not in {value for value, _text in source.options}:
         source.value = ""
     state = FilterState(view="", view_explicit=False, sev=sev, fix=fix, kev=kev, q=q, cvss=parse_cvss(cvss),
-                        fix_values=fix_values, source=source)
+                        fix_values=fix_values, source=source, sla="overdue" if sla == "overdue" else "")
     if view in VIEWS:
         state.view, state.view_explicit = view, True
     elif show == "all":
@@ -274,10 +283,17 @@ def _explicit_where(model: Any, state: FilterState) -> list:
     return where
 
 
-def apply_filters(db: DbSession, query: Any, model: Any, state: FilterState) -> Any:
+def apply_filters(db: DbSession, query: Any, model: Any, state: FilterState, *, count_views: bool = True) -> Any:
     """`query` (durum/sunucu/imaj kapsami ve KAYNAK secimi zaten uygulanmis) uzerine acik filtreleri ve
     gorunumu uygular; her gorunum sekmesi icin (acik filtreler dahil) sayilari doldurur."""
     query = query.where(*_explicit_where(model, state)) if state.has_explicit else query
+    if state.sla:
+        today = dt.datetime.now(dt.timezone.utc).date()
+        sla_days = merged_sla_days(get_setting(db, SLA_DAYS_KEY))
+        query = query.where(model.lifecycle_status.in_(OPEN_STATUSES), overdue_clause(model, sla_days, today))
+    if not count_views:
+        clause = view_clause(model, state.view)
+        return query.where(clause) if clause is not None else query
     counts: Dict[str, int] = {}
     for view in VIEWS:
         clause = view_clause(model, view)

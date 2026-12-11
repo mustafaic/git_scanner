@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<a class="back-link" href="/findings">{{ _("&larr; Bulgu listesi") }}</a>
+<a class="back-link" href="{{ detail_return("/findings") }}">{{ _("Listeye dön") }}</a>
 <div class="card">
   <h2>{{ finding.package_name }} {{ finding.version }} &mdash; {{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h2>
   <p>{{ finding.lifecycle_status | status_badge }}
@@ -35,6 +35,7 @@
   <h3>{{ _("Durumu değiştir") }}</h3>
   <form method="post" action="/findings/{{ finding.id }}/status" data-confirm="{{ _('Bulgunun durumu değiştirilsin mi?') }}" data-confirm-body="{{ _('Durum değişikliği listeleri, bildirimleri ve SLA göstergelerini etkiler; gerekçe denetim kaydına yazılır.') }}" data-confirm-label="{{ _('Durumu değiştir') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="return_to" value="{{ request.query_params.get('return_to', '') }}">
     <label for="new_status">{{ _("Yeni durum") }}</label>
     <select name="new_status" id="new_status">
       {% for s in manual_statuses %}

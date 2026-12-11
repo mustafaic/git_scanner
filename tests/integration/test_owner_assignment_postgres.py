@@ -80,7 +80,7 @@ def _setup(db, mode="auto", **kw):
     veli = _user(db, "veli")
     ali.github_login, veli.github_login = "Ali-Y", "veli-k"
     db.commit()
-    oa.save_settings(db, mode, kw.get("min_commits", 5), kw.get("fallback", True))
+    oa.save_settings(db, mode, kw.get("fallback", True))
     db.commit()
     return ali, veli
 
@@ -153,11 +153,11 @@ def test_removing_an_auto_assigned_owner_by_hand_locks_the_repo(db):
 
 
 def test_repo_without_matching_person_is_reported_with_the_unmapped_leader(db):
-    _setup(db)
+    _setup(db, fallback=False)
     _repo(db, 1, "legacy")
     _contrib(db, 1, [("left-company", 300), ("ali-y", 2)])
     plan = oa.plan_repos(db)[0]
-    assert plan.status == "no_match" and plan.top_unmapped == "left-company", "ali 2 commit: esigin altinda"
+    assert plan.status == "no_match" and plan.top_unmapped == "left-company"
     assert oa.unmapped_authors(db)[0]["login"] == "left-company"
     _repo(db, 2, "fresh")
     assert [p.status for p in oa.plan_repos(db) if p.repo.github_repo_id == 2] == ["no_data"]
@@ -189,7 +189,7 @@ def test_panel_flow_settings_mapping_and_approval(db):
     page = c.get("/owners")
     assert page.status_code == 200 and "ali-y" in page.text and "Eşleşme yok" in page.text
     token = _csrf(c)
-    r = c.post("/owners/settings", data={"csrf_token": token, "mode": "suggest", "min_commits": "5", "fallback": "true"},
+    r = c.post("/owners/settings", data={"csrf_token": token, "mode": "suggest", "fallback": "true"},
                follow_redirects=False)
     assert r.status_code == 303
     assert oa.assignment_settings(db)["mode"] == "suggest" and oa.sync_state(db)["status"] == "pending", \
@@ -243,7 +243,8 @@ def test_orchestrator_fetch_stores_contributors_and_skips_failures(db, monkeypat
     _repo(db, 2, "broken")
     now = dt.datetime.now(dt.timezone.utc)
 
-    def fake_fetch(api, token, full_name, client=None):
+    def fake_fetch(api, token, full_name, client=None, *, repo_id=None):
+        assert repo_id == (2 if full_name.endswith("broken") else 1)
         if full_name.endswith("broken"):
             raise httpx.ConnectError("boom")
         return [("ali-y", 12), ("veli-k", 7)]
@@ -271,3 +272,67 @@ def test_sync_request_is_not_duplicated_and_deleting_a_repo_removes_its_contribu
     db.execute(text("DELETE FROM repositories WHERE github_repo_id = 1"))
     db.commit()
     assert db.execute(text("SELECT count(*) FROM repo_contributors")).scalar() == 0
+
+def test_create_user_can_link_github_and_reject_case_insensitive_duplicates(db):
+    _user(db, "boss", role="admin")
+    client = _login("boss")
+    token = _csrf(client)
+    response = client.post("/users", data={"csrf_token": token, "username": "deniz",
+                                           "password": "Strong-Pass-2026!", "role": "viewer",
+                                           "github_login": "https://github.com/deniz-dev"}, follow_redirects=False)
+    person = db.scalar(select(User).where(User.username == "deniz"))
+    assert response.status_code == 303 and response.headers["location"] == f"/users/{person.id}/resources"
+    assert person.github_login == "deniz-dev"
+
+    duplicate = client.post("/users", data={"csrf_token": token, "username": "ece",
+                                            "password": "Strong-Pass-2026!", "role": "viewer",
+                                            "github_login": "@DENIZ-dev"})
+    assert duplicate.status_code == 400
+    assert 'value="ece"' in duplicate.text
+    assert "Strong-Pass-2026!" not in duplicate.text
+    assert db.scalar(select(User).where(User.username == "ece")) is None
+
+
+def test_resource_assignment_keeps_two_people_and_can_remove_one(db):
+    _setup(db)
+    _user(db, "boss", role="admin")
+    _repo(db, 1, "api")
+    _repo(db, 2, "web")
+    _contrib(db, 1, [("ali-y", 50)])
+    oa.run_auto_assignment(db)
+    db.commit()
+    ali = db.scalar(select(User).where(User.username == "ali"))
+    veli = db.scalar(select(User).where(User.username == "veli"))
+    client = _login("boss")
+    token = _csrf(client)
+    url = "/users/resource-owners"
+    response = client.post(url, data={"csrf_token": token, "resource": "repo:1",
+                                      "user_id": [str(ali.id), str(veli.id)]})
+    assert response.status_code == 200 and "Sorumlular" in response.text
+    assert _owners(db, 1) == [("ali", "manual"), ("veli", "manual")]
+    assert _owners(db, 2) == []
+    response = client.post(url, data={"csrf_token": token, "resource": "repo:1", "user_id": str(veli.id)})
+    assert response.status_code == 200
+    assert _owners(db, 1) == [("veli", "manual")]
+    viewer = _login("ali")
+    assert viewer.get(url).status_code == 403
+    assert viewer.post(url, data={"csrf_token": _csrf(viewer), "resource": "repo:1"}).status_code == 403
+
+
+def test_legacy_disabled_rule_and_threshold_become_suggestions(db):
+    from core.settings_store import set_setting
+    _setup(db)
+    set_setting(db, oa.OWNER_ASSIGNMENT_KEY, {"mode": "off", "min_commits": 300, "fallback": True})
+    _repo(db, 1, "small")
+    _contrib(db, 1, [("ali-y", 1)])
+    assert oa.assignment_settings(db) == {"mode": "suggest", "fallback": True}
+    assert oa.run_auto_assignment(db) == []
+    assert oa.plan_repos(db)[0].status == oa.STATUS_SUGGEST
+    oa.save_settings(db, "auto", True)
+    oa.run_auto_assignment(db)
+    db.commit()
+    assert _owners(db, 1) == [("ali", "auto")]
+    _contrib(db, 1, [("veli-k", 101), ("ali-y", 100)])
+    oa.run_auto_assignment(db)
+    db.commit()
+    assert _owners(db, 1) == [("veli", "auto")]
