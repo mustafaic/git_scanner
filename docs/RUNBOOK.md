@@ -238,8 +238,8 @@ GitHub App kurmadan repoları bir token ile eklemek için:
 
 GHE.com'da *Ayarlar → GitHub → GitHub API adresi* `https://api.<şirket>.ghe.com` olmalıdır
 (kurulum başına tek GitHub adresi). Eski "+ Proje Ekle" formuyla eklenmiş repolar
-("Manuel (PAT)") çalışmaya devam eder; aynı repoyu "repo listesi" yöntemli bir bağlantıya
-eklerseniz bağlantı onu devralır, bulguları korunur.
+("Manuel (PAT)") çalışmaya devam eder; aynı repo bir bağlantıda seçilirse (iki yöntemde de)
+bağlantı onu devralır, eski tekil token silinir, bulguları korunur.
 
 ## 3. İlk admin oluşturma
 
