@@ -35,7 +35,7 @@ tarama sırasında 4-6 GB. Günlük tarama 20 sunucuda ~1-2 saat sürer (ilk tur
 
 ```bash
 sudo mkdir -p /opt/secscan && sudo chown "$USER" /opt/secscan
-git clone https://github.com/mustafaic/git_scanner.git /opt/secscan   # repo özelse okuma yetkili token/deploy key
+git clone https://github.com/mustafaic/stackguard.git /opt/secscan   # repo özelse okuma yetkili token/deploy key
 cd /opt/secscan
 git log -1 --oneline   # kurulan sürümü not edin
 ```
@@ -217,24 +217,29 @@ migration'lar geri alınmadan eski kod yeni şemayla çalışmayabilir.
 **Bilinmeyen nokta (ASSUMPTIONS.md #8):** GHES kullanıyorsanız kurulum
 onay akışı farklı olabilir — bu depoda doğrulanmadı.
 
-### 2b. Tek bir repoyu panelden token ile ekleme (hibrit model)
+### 2b. GitHub App olmadan: token ile GitHub bağlantısı (bir ya da çok repo)
 
-GitHub App'in kurulu olduğu organizasyonun dışında tek bir repoyu hızlıca
-eklemek için App kurulumunu tekrarlamanıza gerek yok:
+GitHub App kurmadan repoları bir token ile eklemek için:
 
 1. `deploy/secrets/repo_token_encryption_key` dosyasının var olduğundan
    emin olun (yoksa üretin, bkz. `deploy/secrets/README.md`
-   "repo_token_encryption_key"), `docker compose up -d app orchestrator`
+   "repo_token_encryption_key"), `docker compose -f deploy/docker-compose.yml up -d app orchestrator`
    ile yeniden başlatın.
-2. GitHub'da fine-grained bir Personal Access Token oluşturun, sadece
-   ilgili repo için **Contents: Read-only** ve **Metadata: Read-only**
-   izinleriyle.
-3. Admin olarak `/repositories` sayfasına girin, "+ Proje Ekle" formuna
-   `owner/repo` ve token'ı girin.
-4. Bir dakika içinde orchestrator isteği işler: başarılıysa repo normal
-   listede "Manuel (PAT)" etiketiyle görünür ve ilk taraması otomatik
-   kuyruğa girer; başarısızsa "Bekleyen proje ekleme istekleri" tablosunda
-   anlaşılır bir hata mesajı görünür (token geçersiz/yetkisiz/repo yok).
+2. GitHub'da token oluşturun: fine-grained token'da **Contents: Read-only** ve
+   **Metadata: Read-only** (organizasyonun bütün repoları için *Repository access →
+   All repositories*), classic token'da `repo`. Organizasyon SSO kullanıyorsa token'ı
+   GitHub'da SSO için yetkilendirin.
+3. Admin olarak *Repolar → GitHub bağlantısı ekle*: ad, token ve yöntem
+   ("token'ın gördüğü repolar" ve isteğe bağlı organizasyon filtresi, ya da "repo listesi").
+4. ~15 sn içinde orchestrator token'ı doğrular. "Token'ın gördüğü repolar" yönteminde
+   bağlantı sayfasında repoları işaretleyip **Seçimi kaydet ve taramayı başlat**'a basın;
+   "repo listesi" yönteminde yazılan repolar kendiliğinden eklenir. Eklenen repolar listede
+   bağlantının adıyla görünür ve ilk taramaları kuyruğa girer. Sorun giderme: §1.7b'nin sonu.
+
+GHE.com'da *Ayarlar → GitHub → GitHub API adresi* `https://api.<şirket>.ghe.com` olmalıdır
+(kurulum başına tek GitHub adresi). Eski "+ Proje Ekle" formuyla eklenmiş repolar
+("Manuel (PAT)") çalışmaya devam eder; aynı repoyu "repo listesi" yöntemli bir bağlantıya
+eklerseniz bağlantı onu devralır, bulguları korunur.
 
 ## 3. İlk admin oluşturma
 
