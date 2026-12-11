@@ -296,8 +296,9 @@ def repos_checked(session: Session, since: dt.datetime) -> set:
         Job.job_type == "repo_check", Job.status == "done", Job.repo_id.is_not(None), Job.updated_at >= since)).scalars())
     beat = session.get(SystemHeartbeat, "poll_loop")
     if beat is not None and _aware(beat.last_success_at) >= since:
+        # GitHub baglantisi repolari da App repolari gibi toplu HEAD sorgusuyla kontrol edilir (2026-12-11).
         ids |= set(session.execute(select(Repository.github_repo_id).where(
-            Repository.discovered_via == "github_app")).scalars())
+            Repository.discovered_via.in_(("github_app", "connection")))).scalars())
     return ids
 
 

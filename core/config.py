@@ -37,6 +37,16 @@ class Settings(BaseSettings):
     # Asama 2: Hat A/B + worker staging (master_prompt.md 3.2, 3.3).
     staging_dir: str = "/staging"
     db_cache_dir: str = "/dbs"
+    # Secret taramasi (gitleaks): repolarin kalici bare mirror'lari (worker'a salt-okunur baglanir).
+    # Kapatilirsa repo kontrolunde secret taramasi atlanir (mirror tutulmaz). Bkz. orchestrator/secret_scan.py.
+    secret_scan_enabled: bool = True
+    git_mirrors_dir: str = "/mirrors"
+    # deploy/Dockerfile.worker ARG GITLEAKS_VERSION ile AYNI tutulmali: surum degisince secret taramasi
+    # tum gecmisi bastan tarar (yeni kurallar eski commit'lere de uygulansin).
+    gitleaks_version: str = "8.30.1"
+    # GitHub baglantilari (2026-12-11): token'in gordugu repo listesinin yenilenme araligi (yeni repo / erisimi
+    # kalkan repo bu aralikla fark edilir; panelden "Simdi senkronize et" her zaman hemen calistirir).
+    connection_sync_interval_hours: float = 6
     # V3 R3: eskiden TEK 24 saatlik dongu mirror + tam eslestirme + ozeti
     # birlikte calistiriyordu. Simdi uc ayri, config'li periyot:
     #   - mirror (OSV/KEV/EPSS) senkronu,

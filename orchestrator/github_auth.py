@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from core.backup_crypto import InvalidToken, decrypt_bytes
 from core.logging_setup import register_secret
-from core.models import Repository, RepoCredential
+from core.models import GithubConnection, Repository, RepoCredential
 
 LOG = logging.getLogger(__name__)
 
@@ -154,7 +154,19 @@ def resolve_auth_for_repo(
     (varsayilan) ise mevcut App installation token'i (DEGISMEDEN), 'manual_pat'
     ise `repo_credentials`'tan cozulen kendi PAT'i. Cagiran taraf
     (orchestrator/main.py `_process_repo_check_job`) `.get_token()` DISINDA
-    hicbir seyi bilmesine gerek kalmadan ayni kodu kullanir."""
+    hicbir seyi bilmesine gerek kalmadan ayni kodu kullanir. GitHub baglantisi (2026-12-11):
+    'connection' ise baglantinin token'i (tek yerde yenilenir)."""
+    if repo.discovered_via == "connection":
+        if repo_token_key is None:
+            raise RuntimeError("REPO_TOKEN_ENCRYPTION_KEY_PATH yapilandirilmamis, baglantiyla eklenen repo taranamaz")
+        conn = session.get(GithubConnection, repo.connection_id) if repo.connection_id is not None else None
+        if conn is None:
+            raise RuntimeError(f"{repo.full_name} icin GitHub baglantisi bulunamadi (silinmis olabilir)")
+        try:
+            token = decrypt_bytes(conn.encrypted_token.encode("ascii"), repo_token_key).decode("utf-8")
+        except InvalidToken as exc:
+            raise RuntimeError(f"{repo.full_name} icin baglanti token'i cozulemedi (sifreleme anahtari degismis olabilir)") from exc
+        return StaticTokenAuth(token)
     if repo.discovered_via != "manual_pat":
         if app_auth is None:
             raise RuntimeError("GitHub App kimligi yapilandirilmamis, repo_check islenemez")

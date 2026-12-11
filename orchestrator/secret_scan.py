@@ -91,6 +91,10 @@ def clone_url_for_repo(api_base_url: str, full_name: str) -> str:
         host = "https://github.com"
     elif base.endswith("/api/v3"):
         host = base[: -len("/api/v3")]
+    elif base.startswith("https://api.") and base.endswith(".ghe.com"):
+        # GHE.com (Enterprise Cloud, veri yerlesimi): API https://api.<sirket>.ghe.com,
+        # web/git https://<sirket>.ghe.com.
+        host = "https://" + base[len("https://api."):]
     else:
         host = base
     return f"{host}/{full_name}.git"
@@ -226,9 +230,14 @@ def scan_repository_secrets(
     try:
         mirror_path = ensure_mirror(mirrors_dir, repo.full_name, clone_url, auth)
         new_head_sha = get_mirror_head_sha(mirror_path, repo.default_branch)
-    except subprocess.CalledProcessError as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        # Hata metni token icermez: kimlik GIT_CONFIG_* ortam degiskeninde, komut satirinda degil.
+        reason = "zaman asimi" if isinstance(exc, subprocess.TimeoutExpired) else f"cikis kodu {exc.returncode}"
+        raw_err = getattr(exc, "stderr", None) or b""
+        stderr = (raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err))[-400:].strip()
         scan_run = ScanRun(run_type="secret_scan", repo_id=repo.github_repo_id, scanner_name="gitleaks",
-                            scanner_version=scanner_version, status="failed", error=f"git hatasi: {exc}")
+                            scanner_version=scanner_version, status="failed",
+                            error=f"git hatasi ({reason}): {stderr}" if stderr else f"git hatasi ({reason})")
         session.add(scan_run)
         session.flush()
         scan_run.finished_at = dt.datetime.now(dt.timezone.utc)

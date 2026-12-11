@@ -21,7 +21,8 @@ from core import auth  # noqa: E402
 from core.models import User  # noqa: E402
 
 PASSWORD = "Sifre-123456!"
-KEYS = ("scan_schedule", "host_schedule", "digest_schedule", "notifications", "teams", "viewer_manual_trigger")
+KEYS = ("scan_schedule", "host_schedule", "digest_schedule", "notifications", "teams", "viewer_manual_trigger",
+        "repo_scan_policy")
 
 
 @pytest.fixture()
@@ -71,7 +72,9 @@ def test_viewer_sees_current_plan_but_no_forms(session):
     viewer = _client(session, "viewer")
     schedule = viewer.get("/schedule")
     assert schedule.status_code == 200
-    assert 'id="plan-now"' in schedule.text and "Yeni commit kontrolü" in schedule.text and "dakikada bir" in schedule.text
+    # Varsayilan repo tarama politikasi (2026-12-11): her commit'te degil, gunde bir degisiklik kontrolu.
+    assert 'id="plan-now"' in schedule.text and "Değişiklik kontrolü" in schedule.text and "günde bir" in schedule.text
+    assert 'id="repo-policy"' in schedule.text and "/settings/repo-scan-policy" not in schedule.text
     assert 'href="/schedule" class="active"' in schedule.text
     assert "/settings/scan-schedule" not in schedule.text and "Planı yalnız yöneticiler değiştirebilir." in schedule.text
     notifications = viewer.get("/notifications")
@@ -79,7 +82,8 @@ def test_viewer_sees_current_plan_but_no_forms(session):
     assert 'id="event-matrix"' in notifications.text and "Kritik repo bulgusu" in notifications.text
     assert "/settings/notifications" not in notifications.text and "/settings/teams" not in notifications.text
     token = _csrf(viewer, "/schedule")
-    for path in ("/settings/scan-schedule", "/settings/host-schedule", "/settings/digest-schedule", "/settings/teams"):
+    for path in ("/settings/scan-schedule", "/settings/host-schedule", "/settings/digest-schedule", "/settings/teams",
+                 "/settings/repo-scan-policy"):
         assert viewer.post(path, data={"csrf_token": token}).status_code == 403, path
 
 
@@ -88,6 +92,10 @@ def test_admin_scan_schedule_cards_merge_and_validate(session):
     page = admin.get("/schedule").text
     assert "/settings/scan-schedule" in page and 'id="plan-edit"' in page
     token = _csrf(admin, "/schedule")
+    # Yeni commit kontrol araligi yalniz "her commit'te tara" politikasinda plan tablosunda secilir.
+    assert '<select class="input-sm" name="repo_poll_interval_minutes"' not in page
+    assert admin.post("/settings/repo-scan-policy", data={"csrf_token": token, "mode": "on_commit"}).status_code == 200
+    assert '<select class="input-sm" name="repo_poll_interval_minutes"' in admin.get("/schedule").text
     ok = admin.post("/settings/scan-schedule", data={"csrf_token": token, "repo_poll_interval_minutes": "5",
                                                      "hat_b_interval_hours": "12"})
     assert ok.status_code == 200 and "Tarama periyotları kaydedildi." in ok.text and "5 dakikada bir" in ok.text
@@ -145,3 +153,33 @@ def test_channel_marked_on_but_unable_to_send_is_explained(session):
     admin.post("/settings/teams", data={"csrf_token": token, "enabled": "true", "event_daily_digest": "true"})
     page = admin.get("/notifications").text
     assert "Açık ama gönderemiyor" in page and "Webhook URL&#39;si kayıtlı değil." in page
+
+
+def test_repo_scan_policy_saved_in_utc_and_read_by_orchestrator(session):
+    """Repo tarama politikasi (2026-12-11): saat Turkiye saatiyle secilir, UTC saklanir; saat yalniz gunde bir ya da
+    daha seyrek kontrolde gecerlidir; orchestrator ayni cozumlemeyi kullanir."""
+    import datetime as dt
+
+    from core.repo_scan_policy import effective_repo_scan_policy, scheduled_check_due
+
+    admin = _client(session)
+    token = _csrf(admin, "/schedule")
+    r = admin.post("/settings/repo-scan-policy", data={"csrf_token": token, "mode": "scheduled",
+                                                        "interval_hours": "48", "hour": "3"})
+    assert r.status_code == 200 and "Repo tarama politikası kaydedildi." in r.text and "2 günde bir" in r.text
+    assert _setting(session, "repo_scan_policy") == {"mode": "scheduled", "interval_hours": 48.0, "hour_utc": 0}
+    policy = effective_repo_scan_policy(session)
+    last = dt.datetime(2026, 12, 1, 0, 5, tzinfo=dt.timezone.utc)
+    assert not scheduled_check_due(policy, last, dt.datetime(2026, 12, 2, 0, 30, tzinfo=dt.timezone.utc))
+    assert scheduled_check_due(policy, last, dt.datetime(2026, 12, 3, 0, 1, tzinfo=dt.timezone.utc))
+    assert not scheduled_check_due(policy, last, dt.datetime(2026, 12, 3, 5, 0, tzinfo=dt.timezone.utc)), "yalniz o saatte"
+    # 6 saatte bir + saat secimi: saat yok sayilir (aksi halde gunde bire inerdi).
+    admin.post("/settings/repo-scan-policy", data={"csrf_token": token, "mode": "scheduled", "interval_hours": "6",
+                                                   "hour": "3"})
+    assert _setting(session, "repo_scan_policy") == {"mode": "scheduled", "interval_hours": 6.0, "hour_utc": None}
+    for bad in ({"mode": "sometimes"}, {"mode": "scheduled", "interval_hours": "0"},
+                {"mode": "scheduled", "interval_hours": "24", "hour": "24"}):
+        assert admin.post("/settings/repo-scan-policy", data={"csrf_token": token, **bad}).status_code == 400, bad
+    assert _setting(session, "repo_scan_policy")["interval_hours"] == 6.0
+    audit = session.execute(text("SELECT count(*) FROM audit_log WHERE action = 'settings_repo_scan_policy_updated'")).scalar()
+    assert audit == 2

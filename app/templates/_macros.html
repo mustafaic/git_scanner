@@ -83,6 +83,15 @@
 {%- if f.fix_note == 'range_unbounded' %} <span class="badge badge-warning" title="{{ _('Advisory kaydında üst sürüm sınırı yok: düzeltilmiş sürümlerde de eşleşebilir. Elle doğrulayın.') }}">{{ _("üst sınır yok: doğrulayın") }}</span>{% endif -%}
 {%- endmacro %}
 
+{# GitHub baglantisi durumu (Repolar listesi + baglanti sayfasi). `sync_requested_at` senkron basinda temizlenir. #}
+{% macro connection_status(c) -%}
+{%- if c.status == "pending" -%}<span class="badge badge-info">{{ _("Doğrulanıyor…") }}</span>
+{%- elif c.status == "preview" -%}<span class="badge badge-warning">{{ _("Seçim bekliyor") }}</span>
+{%- elif c.status == "error" -%}<span class="badge badge-danger">{{ _("Hata") }}</span>
+{%- elif c.sync_requested_at -%}<span class="badge badge-info">{{ _("Senkronize ediliyor…") }}</span>
+{%- else -%}<span class="badge badge-success">{{ _("Etkin") }}</span>{%- endif -%}
+{%- endmacro %}
+
 {# Sidebar'da tek "Varliklar" ogesi: taranan her sey (repo, sunucu, imaj) sekme olarak. `current` = etkin sayfanin yolu. #}
 {% macro assets_nav(current) -%}
 <nav class="subnav" aria-label="{{ _('Varlık türleri') }}">

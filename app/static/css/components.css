@@ -404,8 +404,10 @@ td code.secret, td .badge { font-variant-numeric: tabular-nums; }
 .badge-kev { background: var(--sev-critical); color: var(--sev-critical-ink); box-shadow: none; border-radius: var(--radius-sm); letter-spacing: 0.02em; }
 
 .muted { color: var(--muted); }
-.text-danger { color: var(--danger-text); }
 .hint { color: var(--muted); font-size: var(--fs-sm); }
+/* .hint'ten SONRA: "hint text-danger" gibi birlikte kullanilinca renk kazansin. */
+.text-danger { color: var(--danger-text); }
+.text-warning { color: var(--warning-text); }
 .nowrap { white-space: nowrap; }
 
 /* ---- Bos durum ---- */
@@ -491,9 +493,13 @@ td.cell-actions .row-actions { flex-wrap: nowrap; justify-content: flex-end; }
 /* ---- Satir menusu ----
    Panel SADECE secenek adlarini tasir; formlar merkezdeki onay penceresinde.
    `position: fixed` (app/static/menus.js) -- `.table-wrap` overflow-x:auto
-   absolute bir paneli kirpiyordu (bildirilen hata). absolute'a CEVIRME. */
-.row-menu > .popover-panel {
+   absolute bir paneli kirpiyordu (bildirilen hata). absolute'a CEVIRME.
+   Secici `.popover.row-menu` (0,3,0): dosyada ASAGIDA duran genel `.popover .popover-panel`
+   (0,2,0, position:absolute) ayni ozgullukte kalinca onu eziyor, panel tabloda kirpilip yatay+dikey
+   kaydirma cubugu aciyordu (2026-12-11 bildirilen hata). */
+.popover.row-menu > .popover-panel {
   position: fixed;
+  right: auto;
   min-width: 0;
   width: max-content;
   max-width: min(280px, calc(100vw - 2rem));
@@ -1282,3 +1288,22 @@ details.channel-edit > summary { cursor: pointer; color: var(--brand); font-size
 .plan-table select.input-sm, .inline-fields select.input-sm, .select-pair select.input-sm { max-width: none; }
 a.btn-icon { text-decoration: none; }
 .btn-icon > svg { width: 15px; height: 15px; }
+
+/* ---- GitHub baglantilari (2026-12-11) ---- */
+/* Ekleme formu: yalniz secilen yonteme ait alanlar gorunur (JS'siz; :has desteklemeyen tarayicida ikisi de
+   gorunur ve etiketleri hangi yontemde kullanildigini soyler). */
+.conn-form:has(input[name="mode"][value="discover"]:checked) .mode-list,
+.conn-form:has(input[name="mode"][value="list"]:checked) .mode-discover { display: none; }
+.flash-warning { background: var(--warning-bg); color: var(--warning-text); border-color: color-mix(in srgb, var(--warning-text) 25%, transparent); }
+/* Repo secim tablosu: sahip (organizasyon) basina grup satiri + satir basina onay kutusu. */
+.select-table td { vertical-align: middle; }
+.select-table th.col-check, .select-table td.col-check { width: 2.25rem; text-align: center; }
+.select-label { display: inline; margin: 0; font-size: inherit; font-weight: 400; cursor: pointer; }
+.select-group-head { display: inline-flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
+.btn-link { background: none; border: 0; padding: 0; color: var(--brand); font: inherit; font-size: var(--fs-xs); font-weight: 500; cursor: pointer; }
+.btn-link:hover { text-decoration: underline; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* Repo tarama politikasi formu: "her commit'te" secilince aralik/saat alanlari gizlenir (JS'siz). */
+.policy-form .policy-on-commit { display: none; }
+.policy-form:has(input[name="mode"][value="on_commit"]:checked) .policy-scheduled { display: none; }
+.policy-form:has(input[name="mode"][value="on_commit"]:checked) .policy-on-commit { display: flex; }

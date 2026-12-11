@@ -356,7 +356,7 @@ def test_schedule_selects_window_pair_and_scan_scope(session):
     session.commit()
     admin = _client(session)
     page = admin.get("/schedule").text
-    assert '<select class="input-sm" name="repo_poll_interval_minutes"' in page
+    assert '<select class="input-sm" name="hat_b_interval_hours"' in page and 'action="/settings/repo-scan-policy"' in page
     assert 'id="scan-scope"' in page and "acme/api" in page and "app-01" in page
     token = _csrf(admin, "/schedule")
     ok = admin.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "12",

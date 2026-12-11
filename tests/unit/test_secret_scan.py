@@ -17,5 +17,12 @@ def test_clone_url_for_ghes():
     )
 
 
+def test_clone_url_for_ghe_com():
+    assert (
+        clone_url_for_repo("https://api.acme.ghe.com", "acme/widgets")
+        == "https://acme.ghe.com/acme/widgets.git"
+    )
+
+
 def test_mirror_dirname_replaces_slash():
     assert _mirror_dirname("acme/widgets") == "acme__widgets.git"

@@ -12,6 +12,7 @@ import logging
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 import httpx
+from sqlalchemy import case
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -114,6 +115,13 @@ def upsert_repositories(session: Session, repos_json: Iterable[Dict[str, Any]]) 
     """
     count = 0
     seen_ids: Set[int] = set()
+    # App kurulumu bir GitHub baglantisinin reposunu da goruyorsa repo App'e gecer (App tercih edilen kaynak;
+    # orchestrator/connections.py App repolarina dokunmaz). PG'de SET ifadeleri ESKI satiri gorur.
+    from_connection = Repository.discovered_via == "connection"
+    takeover = {
+        "discovered_via": case((from_connection, "github_app"), else_=Repository.discovered_via),
+        "connection_id": case((from_connection, None), else_=Repository.connection_id),
+    }
     for repo in repos_json:
         github_repo_id = repo["id"]
         seen_ids.add(github_repo_id)
@@ -121,17 +129,20 @@ def upsert_repositories(session: Session, repos_json: Iterable[Dict[str, Any]]) 
         stmt = (
             pg_insert(Repository)
             .values(github_repo_id=github_repo_id, **fields)
-            .on_conflict_do_update(index_elements=[Repository.github_repo_id], set_=fields)
+            .on_conflict_do_update(index_elements=[Repository.github_repo_id], set_={**fields, **takeover})
         )
         session.execute(stmt)
         count += 1
 
+    # Yalniz App'in kendi repolari pasife alinir: panelden token/baglantiyla eklenen repolar App kurulumunda
+    # gorunmez ve App'in listesinde olmamalari normaldir (2026-12-11 duzeltmesi: hepsi pasif oluyordu).
+    app_only = Repository.discovered_via == "github_app"
     if seen_ids:
         session.execute(
             Repository.__table__.update()
-            .where(Repository.github_repo_id.not_in(seen_ids))
+            .where(app_only, Repository.github_repo_id.not_in(seen_ids))
             .values(is_active=False)
         )
     else:
-        session.execute(Repository.__table__.update().values(is_active=False))
+        session.execute(Repository.__table__.update().where(app_only).values(is_active=False))
     return count

@@ -225,13 +225,16 @@ def extract_repository(
     ref: str = DEFAULT_REF,
     commit_sha: Optional[str] = None,
     collect_image_refs: bool = False,
+    force: bool = False,
 ) -> Tuple[ScanRun, Dict[str, Tuple[str, bytes]]]:
     """Bir repo icin Hat A'yi calistirir. Donen ScanRun zaten session'a
     eklenmis ve flush edilmistir (id okunabilir); commit cagiran tarafta.
 
     Donen ikinci deger (`changed_contents`): bu calistirmada DEGISEN
     lockfile'larin HAM icerigi (path -> bytes) -- cagiran taraf (main.py)
-    bunu Hat B anlik eslestirmeye (S2) dogrudan besler, tekrar indirmez."""
+    bunu Hat B anlik eslestirmeye (S2) dogrudan besler, tekrar indirmez.
+    `force` (elle "Simdi tara", 2026-12-11): DEGISMEYEN lockfile'larin icerigi de indirilip donulur ki en guncel
+    zafiyet verisiyle yeniden eslestirilsin; envanter (ComponentSnapshot) degismedigi icin yeniden YAZILMAZ."""
     # R2: ref == DEFAULT_REF -> varsayilan dal; aksi halde 'heads/<dal>' | 'tags/<etiket>'.
     git_ref = repo.default_branch if ref == DEFAULT_REF else ref.split("/", 1)[1]
     scan_run = ScanRun(
@@ -272,6 +275,10 @@ def extract_repository(
         if prev_blob_sha == blob_sha:
             file_statuses.append({"path": path, "blob_sha": blob_sha, "status": "unchanged", **previous_extras.get(path, {})})
             unchanged_paths.append(path)
+            if force:
+                content = get_blob_content(api_base_url, auth, repo.owner, repo.name, blob_sha, http_client)
+                if content is not None and len(content) <= MAX_LOCKFILE_BLOB_BYTES:
+                    changed_contents[path] = (blob_sha, content)
             continue
 
         # Icerik her zaman indirilir (Hat B anlik eslestirme bunu kullanir);

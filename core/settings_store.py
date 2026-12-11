@@ -48,6 +48,15 @@ DEFAULT_SCAN_SCHEDULE: dict[str, Any] = {
     "repo_poll_interval_minutes": None, "hat_b_interval_hours": None, "mirror_sync_interval_hours": None,
 }
 DEFAULT_DIGEST_SCHEDULE: dict[str, Any] = {"interval_hours": None, "send_hour_utc": None}
+# Repo tarama politikasi (2026-12-11 kullanici istegi: "her commit'te taramaya gerek yok ya da bir ayar olsun").
+# Nasil eklendigine bakmadan (GitHub App, baglanti, eski tekil token) TUM repolara ayni kural uygulanir.
+#   mode           : "scheduled" = belirli aralikla (varsayilan gunde bir) yalniz yeni commit'i olan repolar taranir |
+#                    "on_commit" = yeni commit `repo_poll_interval_minutes` araliginda kontrol edilip hemen taranir.
+#   interval_hours : "scheduled" modunda kontrol araligi.
+#   hour_utc       : None = araligi dolunca; sayi = o saatte (UTC saklanir, panelde Turkiye saati).
+# Yeni yayimlanan aciklar kod degismeden de "Tum repolari yeniden eslestirme" (Hat B) ile bulunur.
+REPO_SCAN_POLICY_KEY = "repo_scan_policy"
+DEFAULT_REPO_SCAN_POLICY: dict[str, Any] = {"mode": "scheduled", "interval_hours": 24, "hour_utc": None}
 
 # events: e-posta kanalinda hangi olaylarin gonderilecegi (Teams'teki olay setiyle ayni). Kayitli
 # deger yoksa/anahtar eksikse olay ACIK sayilir -- 2026-12-06 oncesi davranis korunur.

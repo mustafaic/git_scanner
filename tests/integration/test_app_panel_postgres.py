@@ -990,14 +990,25 @@ def test_admin_excludes_and_reincludes_repo_blocking_trigger_meanwhile(client, e
     trigger_resp2 = client.post("/repositories/70/trigger", data={"csrf_token": csrf}, follow_redirects=False)
     assert trigger_resp2.status_code == 303 and trigger_resp2.headers["location"] == "/repositories?checked=70"
 
-    # Tetikleme gorunur: kuyruktayken bildirim + "Kontrol ediliyor" + otomatik yenileme; orchestrator
-    # tuketip yeni extraction baslatmadiysa (HEAD ayni) "yeni commit yok, sonuc guncel".
+    # Tetikleme gorunur: kuyruktayken bildirim + "Sirada" + otomatik yenileme. Elle istek (2026-12-11) her zaman
+    # tarar: tuketildikten sonra "yeni commit yok" DENMEZ (bu yalniz otomatik yoklamada anlamli).
     queued = client.get("/repositories?checked=70").text
-    assert "için kontrol başlatıldı" in queued and "Kontrol ediliyor" in queued and "data-auto-refresh" in queued
+    assert "taranmak üzere sıraya alındı" in queued and "Sırada…" in queued and "data-auto-refresh" in queued
     with engine.begin() as conn:
         conn.execute(text("UPDATE scan_triggers SET consumed_at = now() WHERE repo_id=70"))
     done = client.get("/repositories").text
-    assert "yeni commit yok, sonuç güncel" in done and "data-auto-refresh" not in done
+    assert "yeni commit yok" not in done and "Henüz taranmadı" in done and "data-auto-refresh" not in done
+    # Otomatik yoklama tetiklemesi tuketildi ve yeni extraction baslamadi (HEAD ayni): "yeni commit yok, sonuc guncel".
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO scan_triggers (repo_id, source, created_at, consumed_at) "
+                          "VALUES (70, 'poll', now() + interval '1 second', now() + interval '1 second')"))
+    polled = client.get("/repositories").text
+    assert "yeni commit yok, sonuç güncel" in polled
+    # Son repo_check isi tum denemelerde basarisizsa (ör. token iptal) bu gorunur -- "buton calismiyor" sanilmasin.
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO jobs (job_type, repo_id, idempotency_key, status, attempts, max_attempts) "
+                          "VALUES ('repo_check', 70, 't-failed-70', 'failed', 5, 5)"))
+    assert "Son tarama denemesi başarısız oldu" in client.get("/repositories").text
 
 
 def test_viewer_trigger_blocked_by_default_then_allowed_then_rate_limited(client, engine):

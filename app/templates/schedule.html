@@ -26,7 +26,7 @@
   <td><div class="plan-job">{{ tr(j.title) }}</div><div class="hint">{{ tr(j.desc) }}</div></td>
   <td class="nowrap">
     {% if not j.enabled %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>
-    {% elif editable %}{{ freq_select(j) }}
+    {% elif editable and j.editable %}{{ freq_select(j) }}
     {% else %}<strong>{{ j.hours | every }}</strong>
       {% if j.source %}<div class="hint">{% if j.source == SOURCE_PANEL %}{{ _("panelden ayarlandı") }}{% else %}{{ _("varsayılan") }}{% endif %}</div>{% endif %}
     {% endif %}
@@ -38,7 +38,7 @@
 
 <div class="page-header"><h2>{{ _("Tarama planı") }}</h2></div>
 <p class="hint">{{ _("Ne zaman, neyin tarandığı. Saatler %(tz)s olarak gösterilir.", tz=tz_label()) }}{% if not is_admin %} {{ _("Planı yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
-<nav class="toc" aria-label="{{ _('Tarama planı bölümleri') }}"><a href="#plan-now">{{ _("Sıklıklar") }}</a><a href="#scan-scope">{{ _("Taranacak kaynaklar") }}</a><a href="#host-plan">{{ _("Sunucular") }}</a></nav>
+<nav class="toc" aria-label="{{ _('Tarama planı bölümleri') }}"><a href="#plan-now">{{ _("Sıklıklar") }}</a><a href="#repo-policy">{{ _("Repo tarama politikası") }}</a><a href="#scan-scope">{{ _("Taranacak kaynaklar") }}</a><a href="#host-plan">{{ _("Sunucular") }}</a></nav>
 {% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
 
 <div class="card" id="plan-now">
@@ -83,6 +83,49 @@
       <span class="hint">{{ _("Servisleri yeniden başlatmak gerekmez.") }}</span></p>
   </form>
   {% endif %}
+</div>
+
+{#- ---- Repo tarama politikasi (core/repo_scan_policy.py, 2026-12-11): yeni commit'ler ne zaman taranir. Repo
+    nasil eklenirse eklensin (GitHub App, GitHub baglantisi, tekil token) AYNI kural; SCA + secret birlikte. ---- -#}
+{% set rp = repo_policy %}
+<div class="card" id="repo-policy">
+  <h3>{{ _("Repo tarama politikası") }}</h3>
+  <p class="hint">{{ _("Repolar nasıl eklenirse eklensin (GitHub App, GitHub bağlantısı ya da tekil token) aynı kurala göre taranır; her taramada bağımlılık (SCA) ve secret taraması birlikte yapılır.") }}</p>
+  {% if is_admin %}
+  <form method="post" action="/settings/repo-scan-policy" class="policy-form"
+        data-confirm="{{ _('Repo tarama politikası değiştirilsin mi?') }}"
+        data-confirm-body="{{ _('Her commit\'te taramak yeni açıkları en hızlı gösterir ama çok commit alan repolarda sunucuya ve GitHub API limitine yük bindirir.') }}"
+        data-confirm-label="{{ _('Kaydet') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <fieldset class="checkbox-list">
+      <legend>{{ _("Yeni commit'ler ne zaman taransın?") }}</legend>
+      <label class="checkbox-row"><input type="radio" name="mode" value="scheduled"{% if rp.mode == "scheduled" %} checked{% endif %}> {{ _("Belirli aralıkla: arada gelen commit'ler tek taramada birleşir (önerilen)") }}</label>
+      <label class="checkbox-row"><input type="radio" name="mode" value="on_commit"{% if rp.mode == "on_commit" %} checked{% endif %}> {{ _("Her yeni commit'te: yeni commit'ler \"Yeni commit kontrolü\" sıklığında aranır, bulunan hemen taranır") }}</label>
+    </fieldset>
+    <div class="inline-fields policy-scheduled">
+      <div class="field">
+        <label for="interval_hours">{{ _("Kontrol sıklığı") }}</label>
+        <select class="input-sm" id="interval_hours" name="interval_hours">
+          {% for v in repo_policy_choices %}<option value="{{ '%g' | format(v) }}"{% if rp.interval_hours == v %} selected{% endif %}>{{ v | every }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="policy-hour">{{ _("Saat (%(tz)s)", tz=tz_label()) }}</label>
+        <select class="input-sm" id="policy-hour" name="hour">
+          <option value=""{% if repo_policy_hour_local is none %} selected{% endif %}>{{ _("Herhangi bir saat") }}</option>
+          {% for h in range(24) %}<option value="{{ h }}"{% if repo_policy_hour_local == h %} selected{% endif %}>{{ '%02d:00' | format(h) }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
+    </div>
+    <p class="hint policy-scheduled">{{ _("Saat yalnız günde bir ya da daha seyrek kontrolde uygulanır.") }}</p>
+    <p class="form-actions policy-on-commit"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+  </form>
+  {% else %}
+  <p>{% if rp.mode == "scheduled" %}{{ _("Yeni commit'ler %(every)s kontrol edilir; değişen repolar o kontrolde taranır.", every=rp.interval_hours | every) }}{% if repo_policy_hour_local is not none %} {{ _("Kontrol saati: %(h)s (%(tz)s).", h='%02d:00' | format(repo_policy_hour_local), tz=tz_label()) }}{% endif %}
+    {% else %}{{ _("Yeni commit'ler her kontrolde aranır ve bulunan hemen taranır.") }}{% endif %}</p>
+  {% endif %}
+  <p class="hint">{{ _("Elle \"Şimdi tara\" ve yeni eklenen repoların ilk taraması bu ayardan bağımsız olarak hemen yapılır. Yeni yayımlanan açıklar için kodun değişmesi gerekmez: \"Tüm repoları yeniden eşleştirme\" kendi sıklığında çalışır.") }}</p>
 </div>
 
 {#- ---- Taranacak kaynaklar: repo / imaj / sunucu muafiyeti ---- -#}
@@ -265,7 +308,7 @@
   <form method="post" action="/settings/viewer-trigger" class="inline-fields"
         data-confirm="{{ _('Elle tetikleme izni değiştirilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="field"><label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if viewer_trigger.enabled %}checked{% endif %}> {{ _("Görüntüleyiciler de \"Şimdi kontrol et\" kullanabilsin") }}</label></div>
+    <div class="field"><label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if viewer_trigger.enabled %}checked{% endif %}> {{ _("Görüntüleyiciler de \"Şimdi tara\" kullanabilsin") }}</label></div>
     <div class="field">
       <label for="max_per_hour">{{ _("Saatlik limit (kullanıcı başına)") }}</label>
       <select class="input-sm" id="max_per_hour" name="max_per_hour">

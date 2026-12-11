@@ -47,7 +47,9 @@ admin `/settings` sayfasından URL'yi yeniden girmelidir.
 
 ## repo_token_encryption_key
 
-Panelden GitHub token ile repo ekleme (hibrit model, `/repositories` sayfası
+Panelden girilen GitHub token'ları -- *Repolar → GitHub bağlantıları* (tek token, çok repo;
+`core.models.GithubConnection`, 2026-12-11) ve eski tekil yöntem -- ve panelden GitHub token ile repo ekleme
+(hibrit model, `/repositories` sayfası
 "+ Proje Ekle", `app/routes_repos.py`, `core.models.RepoOnboardingRequest`/
 `RepoCredential`) için Fernet anahtarı -- yukarıdaki iki anahtarla AYNI
 mekanizma (`core/backup_crypto.py`), AYRI bir anahtar (admin'in panelden

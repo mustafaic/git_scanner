@@ -1,26 +1,84 @@
 {% extends "base.html" %}
-{% from "_macros.html" import assets_nav, confirm_action %}
+{% from "_macros.html" import assets_nav, confirm_action, connection_status %}
 {% block content %}
 <div class="page-header"><h2>{{ _("Varlıklar") }}</h2></div>
 {{ assets_nav("/repositories") }}
 {% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
 
 {% if user.role == "admin" %}
-<details class="card disclosure"{% if error or not repos %} open{% endif %}>
-  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("Repo ekle (GitHub token ile)") }}</summary>
-  <p class="hint">{{ _("GitHub App'in kurulu olduğu organizasyon dışında tek bir repoyu hızlıca eklemek için kullanın. Fine-grained bir Personal Access Token önerilir -- App'imizle aynı minimum izin:") }} <strong>{{ _("Contents: Read-only, Metadata: Read-only") }}</strong>{{ _(". Token sunucuda şifreli saklanır, kaydedildikten sonra bir daha ekranda gösterilmez.") }}</p>
+{#- GitHub baglantilari (2026-12-11): tek token'la cok repo. Repolar nasil eklenirse eklensin AYNI kurala gore
+    taranir (Tarama plani > Repo tarama politikasi). Panel GitHub'a baglanmaz; dogrulama orchestrator'dadir. -#}
+<div class="card" id="connections">
+  <h3>{{ _("GitHub bağlantıları") }}</h3>
+  <p class="hint">{{ _("Bir bağlantı tek bir token ile birden çok repo ekler: token'ın gördüğü repolardan seçersiniz ya da repo listesi yapıştırırsınız. Repolar hangi yolla eklenirse eklensin aynı kurala göre taranır.") }}</p>
+  {% if connections %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Bağlantı") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Taranan repo") }}</th><th>{{ _("Token") }}</th><th>{{ _("Son senkron") }}</th></tr></thead>
+    <tbody>
+    {% for s in connections %}{% set c = s.conn %}
+      <tr class="row-link" data-href="/repositories/connections/{{ c.id }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="/repositories/connections/{{ c.id }}">{{ c.name }}</a>
+          <div class="hint">{% if c.mode == "list" %}{{ _("Repo listesi") }}{% else %}{{ _("Token'ın gördüğü repolar") }}{% if c.owner_filter %} ({{ c.owner_filter }}){% endif %}{% endif %}</div></td>
+        <td>{{ connection_status(c) }}
+          {% if c.status == "preview" %}<div class="hint">{{ _("Taranacak repoları seçin") }}</div>
+          {% elif c.status == "error" and c.last_error %}<div class="hint text-danger">{{ tr(c.last_error) }}</div>{% endif %}</td>
+        <td>{{ s.active | num }}
+          {% if c.mode != "list" and s.visible %}<div class="hint">{{ _("%(n)s repo görünüyor", n=s.visible | num) }}</div>{% endif %}
+          {% if s.problems %}<div class="hint text-danger">{{ _("%(n)s repoya erişilemiyor", n=s.problems | num) }}</div>{% endif %}</td>
+        <td>{% if c.token_login %}{{ c.token_login }}{% else %}<span class="muted">-</span>{% endif %}
+          {% if s.expired %}<div class="hint text-danger">{{ _("Süresi doldu") }}</div>
+          {% elif s.expiring %}<div class="hint text-warning">{{ _("Süresi doluyor:") }} {{ c.token_expires_at | when }}</div>
+          {% elif c.token_expires_at %}<div class="hint">{{ _("Bitiş:") }} {{ c.token_expires_at | when }}</div>{% endif %}</td>
+        <td>{% if c.last_synced_at %}{{ c.last_synced_at | when }}<div class="hint">{{ c.last_synced_at | relative }}</div>{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="empty-state">{{ _("Henüz bağlantı yok. Aşağıdaki \"GitHub bağlantısı ekle\" ile bir token girin; repolar onun üzerinden eklenir.") }}</div>
+  {% endif %}
+</div>
+
+{% set f = connection_form or {} %}
+<details class="card disclosure" id="add-connection"{% if connection_error or not connections %} open{% endif %}>
+  <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("GitHub bağlantısı ekle") }}</summary>
+  {% if connection_error %}<div class="flash flash-error" role="alert">{{ tr(connection_error) }}</div>{% endif %}
   {% if not repo_token_crypto_ready %}
   <div class="flash flash-error">{{ _("Sunucuda REPO_TOKEN_ENCRYPTION_KEY_PATH yapılandırılmamış -- token kaydedilemez. Bkz. deploy/secrets/README.md.") }}</div>
   {% endif %}
-  <form method="post" action="/repositories/add">
+  <form method="post" action="/repositories/connections" class="conn-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="repo">{{ _("Repo (owner/repo veya tam GitHub URL'si)") }}</label>
-    <input class="input-md" type="text" id="repo" name="repo" placeholder="octocat/hello-world" required>
-    <label for="token">{{ _("GitHub token") }}</label>
-    <input class="input-md" type="password" id="token" name="token" placeholder="{{ _('ghp_... veya github_pat_...') }}" autocomplete="off" required>
-    <p><button class="btn btn-primary" type="submit">{{ _("Doğrula ve ekle") }}</button></p>
+    <label for="conn-name">{{ _("Bağlantı adı") }}</label>
+    <input class="input-md" type="text" id="conn-name" name="name" maxlength="200" value="{{ f.name or '' }}" placeholder="{{ _('ör. acme-platform') }}" required>
+    <label for="conn-token">{{ _("GitHub token") }}</label>
+    <input class="input-md" type="password" id="conn-token" name="token" placeholder="{{ _('ghp_... veya github_pat_...') }}" autocomplete="off" required>
+    <p class="hint">{{ _("Yalnız okuma izni yeter. Fine-grained token: Contents ve Metadata için Read-only. Classic token: repo yetkisi. Organizasyon SSO kullanıyorsa token'ı GitHub'da SSO için yetkilendirin. Token sunucuda şifreli saklanır, bir daha ekranda gösterilmez.") }}</p>
+    <fieldset class="checkbox-list">
+      <legend>{{ _("Hangi repolar eklensin?") }}</legend>
+      <label class="checkbox-row"><input type="radio" name="mode" value="discover"{% if f.mode != "list" %} checked{% endif %}> {{ _("Token'ın gördüğü repoları listele, taranacakları ben seçeyim") }}</label>
+      <label class="checkbox-row"><input type="radio" name="mode" value="list"{% if f.mode == "list" %} checked{% endif %}> {{ _("Yalnız yazdığım repolar") }}</label>
+    </fieldset>
+    <div class="mode-discover">
+      <label for="conn-owner">{{ _("Yalnız şu organizasyonlar (isteğe bağlı)") }}</label>
+      <input class="input-md" type="text" id="conn-owner" name="owner_filter" value="{{ f.owner_filter or '' }}" placeholder="{{ _('ör. acme-platform, acme-mobile') }}">
+      <p class="hint">{{ _("Boş bırakılırsa token'ın erişebildiği tüm repolar listelenir.") }}</p>
+      <fieldset class="checkbox-list">
+        <legend>{{ _("Seçenekler") }}</legend>
+        <label class="checkbox-row"><input type="checkbox" name="auto_add_new" value="true"{% if not f or f.auto_add_new %} checked{% endif %}> {{ _("Sonradan açılan repoları kendiliğinden ekle") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="skip_archived" value="true"{% if not f or f.skip_archived %} checked{% endif %}> {{ _("Arşivlenmiş repoları işaretleme") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="skip_forks" value="true"{% if not f or f.skip_forks %} checked{% endif %}> {{ _("Fork'ları işaretleme") }}</label>
+      </fieldset>
+    </div>
+    <div class="mode-list">
+      <label for="conn-list">{{ _("Repolar (her satıra bir 'owner/repo' ya da repo adresi)") }}</label>
+      <textarea class="input-md" id="conn-list" name="repo_list" rows="6" placeholder="acme-platform/api&#10;acme-platform/web">{{ f.repo_list or '' }}</textarea>
+    </div>
+    <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Bağlantıyı kaydet") }}</button>
+      <span class="hint">{{ _("Token bir dakika içinde doğrulanır; ardından taranacak repoları seçersiniz.") }}</span></p>
   </form>
-  <p class="hint">{{ _("Token'ı GitHub'a karşı doğrulama ve ilk keşif, panelin bir sonraki tarama döngüsünde (orchestrator) yapılır -- aşağıdaki listede \"Bekliyor\" olarak görünür, bir dakika içinde aktif repo olarak güncellenir ya da anlaşılır bir hata mesajı gösterir.") }}</p>
 </details>
 
 {% if pending_requests %}
@@ -59,6 +117,17 @@
 {% endif %}
 {% endif %}
 
+{#- Repo tarama politikasi (core/repo_scan_policy.py): yeni commit'ler ne zaman taranir -- repo nasil eklenirse
+    eklensin ayni. -#}
+<p class="hint" id="scan-policy-line">
+  {%- if scan_policy.mode == "scheduled" -%}
+  {{ _("Yeni commit'ler %(every)s kontrol edilir; değişen repolar o kontrolde taranır.", every=scan_policy.interval_hours | every) }}
+  {%- if scan_policy.hour_local %} {{ _("Kontrol saati: %(h)s (%(tz)s).", h=scan_policy.hour_local, tz=tz_label()) }}{% endif %}
+  {%- if scan_policy.next %} {{ _("Sonraki kontrol:") }} {{ scan_policy.next | when }}.{% endif %}
+  {%- else -%}
+  {{ _("Yeni commit'ler %(every)s kontrol edilir; yeni commit'i olan repo hemen taranır.", every=scan_policy.poll_hours | every) }}
+  {%- endif %} {{ _("\"Şimdi tara\" her zaman hemen tarar.") }} <a href="/schedule#repo-policy">{{ _("Tarama planı") }}</a>
+</p>
 <div class="table-wrap"{% if auto_refresh %} data-auto-refresh="3"{% endif %}>
 <table>
   <thead>
@@ -80,7 +149,8 @@
       <td class="col-num">{{ loop.index }}</td>
       <td>{{ r.full_name }}</td>
       <td>
-        {% if r.discovered_via == "manual_pat" %}<span class="badge badge-neutral" title="{{ _('Panelden GitHub token ile eklendi') }}">{{ _("Manuel (PAT)") }}</span>
+        {% if r.discovered_via == "connection" %}<span class="badge badge-neutral" title="{{ _('GitHub bağlantısıyla eklendi') }}">{{ connection_names.get(r.connection_id) or _("Bağlantı (silinmiş)") }}</span>
+        {% elif r.discovered_via == "manual_pat" %}<span class="badge badge-neutral" title="{{ _('Eski yöntemle tek bir token ile eklendi. Aynı token ile bir GitHub bağlantısı kurup bu repoyu seçerseniz repo bağlantıya taşınır.') }}">{{ _("Manuel (PAT)") }}</span>
         {% else %}<span class="badge badge-neutral" title="{{ _('GitHub App org-wide keşfi') }}">{{ _("GitHub App") }}</span>{% endif %}
       </td>
       <td>{{ r.visibility }}</td>
@@ -91,7 +161,10 @@
            sutunlara dagitmak yerine tek bir dikey yiginda. #}
         <div class="cell-stack">
           {% if not r.is_active %}
-          <span class="badge badge-ACCEPTED_RISK" title="{{ _('Bu repo GitHub App kurulumunda artık görünmüyor') }}">{{ _("pasif") }}</span>
+          {% if r.discovered_via == "connection" %}{% set inactive_reason = _("Bağlantıda seçili değil ya da token bu repoyu artık göremiyor") %}
+          {% elif r.discovered_via == "github_app" %}{% set inactive_reason = _("Bu repo GitHub App kurulumunda artık görünmüyor") %}
+          {% else %}{% set inactive_reason = _("Bu repo artık taranmıyor") %}{% endif %}
+          <span class="badge badge-ACCEPTED_RISK" title="{{ inactive_reason }}">{{ _("pasif") }}</span>
           {% elif r.scan_excluded %}
           <span class="badge badge-ACCEPTED_RISK">{{ _("hariç") }}</span>
           {% else %}
@@ -101,10 +174,11 @@
           <span class="hint">{{ r.scan_exclude_reason }}</span>
           {% endif %}
           {% set t = trigger_status.get(r.github_repo_id, {}) %}
-          {% if not r.scan_excluded %}
+          {% if r.is_active and not r.scan_excluded %}
             {% if t.scanning %}<span class="badge badge-info">{{ _("Taranıyor&hellip;") }}</span>
-            {% elif t.queued %}<span class="badge badge-info">{{ _("Kontrol ediliyor&hellip;") }}</span>
-            {% elif t.last_trigger_at %}<span class="hint">{{ _("Son kontrol:") }} {{ t.last_trigger_at | ts }} — {% if t.rescanned %}{{ _("yeni commit tarandı") }}{% else %}{{ _("yeni commit yok, sonuç güncel") }}{% endif %}</span>
+            {% elif t.queued %}<span class="badge badge-info">{{ _("Sırada…") }}</span>
+            {% elif t.failed %}<span class="hint text-danger">{{ _("Son tarama denemesi başarısız oldu (ör. token geçersiz ya da GitHub'a erişilemedi).") }}</span>
+            {% elif t.last_trigger_at and not t.manual %}<span class="hint">{{ _("Son kontrol:") }} {{ t.last_trigger_at | ts }} — {% if t.rescanned %}{{ _("yeni commit tarandı") }}{% else %}{{ _("yeni commit yok, sonuç güncel") }}{% endif %}</span>
             {% endif %}
             {% if t.last_run %}<span class="hint">{{ _("Son tarama:") }} {{ t.last_run.started_at | ts }} {{ t.last_run.status | run_status_badge }}</span>
             {% else %}<span class="hint">{{ _("Henüz taranmadı") }}</span>{% endif %}
@@ -114,10 +188,10 @@
       <td>{% set n = trigger_status.get(r.github_repo_id, {}).get("open_findings", 0) %}{% if n %}<strong>{{ n | num }}</strong>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td class="cell-actions">
         <div class="row-actions">
-          {% if can_trigger and not r.scan_excluded %}
+          {% if can_trigger and r.is_active and not r.scan_excluded %}
           <form method="post" action="/repositories/{{ r.github_repo_id }}/trigger" class="inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="btn" type="submit">{{ _("Şimdi kontrol et") }}</button>
+            <button class="btn" type="submit" title="{{ _('Yeni commit olmasa da bağımlılıklar en güncel açık verisiyle yeniden eşleştirilir ve secret taraması yapılır') }}">{{ _("Şimdi tara") }}</button>
           </form>
           {% endif %}
           {% if user.role == "admin" %}
@@ -131,11 +205,15 @@
           {# Ikincil/yikici aksiyonlar tek bir kompakt menude: menu SADECE
              secenek adlarini gosterir, secilen islem ekranin ortasinda bir
              onay penceresi acar (bkz. _macros.html confirm_action). Yapay zeka
-             brifi herkese acik; diger secenekler yalniz yonetici. #}
+             brifi herkese acik; diger secenekler yalniz yonetici. Panel
+             app/static/menus.js ile position:fixed konumlanir (tablo kirpmaz). #}
           <details class="popover row-menu">
             <summary class="btn-icon" title="{{ _('Diğer işlemler') }}" aria-label="{{ _('Diğer işlemler') }}">&ctdot;</summary>
             <div class="popover-panel" role="menu">
               <a class="menu-option" href="/remediation-brief.md?source=repo&repo={{ r.github_repo_id }}" title="{{ _('Açıkların nasıl kapatılacağını planlaması için bir yapay zeka aracına verilecek Markdown dosyası') }}">{{ _("Yapay zeka brifi (.md)") }}</a>
+              {% if user.role == "admin" and r.discovered_via == "connection" and r.connection_id in connection_names %}
+              <a class="menu-option" href="/repositories/connections/{{ r.connection_id }}">{{ _("Bağlantıya git") }}</a>
+              {% endif %}
               {% if user.role == "admin" and not r.scan_excluded %}
               {% call confirm_action(
                    id="exclude-repo-" ~ r.github_repo_id,
@@ -168,7 +246,7 @@
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="9">{{ _("Henüz keşfedilmiş repo yok.") }}</td></tr>
+    <tr><td colspan="9">{{ _("Henüz keşfedilmiş repo yok.") }}{% if user.role == "admin" %} {{ _("Yukarıdan bir GitHub bağlantısı ekleyerek başlayın.") }}{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>

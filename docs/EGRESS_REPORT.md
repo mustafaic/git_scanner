@@ -40,6 +40,11 @@ IP/port değil.
 installation access token yenileme çağrısı da gözlendi
 (`POST /app/installations/<id>/access_tokens`, aynı host).
 
+> **2026-12-11 -- GitHub bağlantıları:** Panelden eklenen bağlantılar için orchestrator yine yalnız GitHub API
+> host'una çıkar (`orchestrator/connections.py`): `GET /user` (token sahibi + bitiş tarihi başlığı),
+> `GET /user/repos` (keşif), `GET /repos/{owner}/{repo}` (liste modu); değişim kontrolü aynı GraphQL batch sorgusudur.
+> Bu çağrılar A5 denetim sürücüsünde `github_connection` akışıdır (`tools/egress_audit_driver.py`).
+
 ## Gözlenen pencere 2: günlük mirror sync (elle tetiklendi)
 
 ```

@@ -20,19 +20,23 @@ from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
 from app.i18n import N_, gettext as _
 from app.routes_settings import _settings
-from app.time_display import local_window_to_utc, utc_window_to_local
+from app.time_display import local_hour_to_utc, local_window_to_utc, utc_hour_to_local, utc_window_to_local
 from core.access import AccessScope, FULL_ACCESS, scope_for_user
 from core.health import components
 from core.host_schedule import PERMANENT_ERRORS, PERMANENT_RETRY_HOURS, TRANSIENT_RETRY_MINUTES
 from core.digest import image_labels
 from core.models import Host, Image, Repository, SystemHeartbeat, User
+from core.repo_scan_policy import (
+    INTERVAL_CHOICES, INTERVAL_MAX, INTERVAL_MIN, MODE_SCHEDULED, MODES as REPO_POLICY_MODES, SCHEDULED_CHECK_BEAT,
+    effective_repo_scan_policy, next_scheduled_check, normalize_policy,
+)
 from core.schedule import (
     HOST_MIN_INTERVAL_CHOICES, SCAN_SCHEDULE_FIELDS, SCHEDULE_CHOICES, SOURCE_PANEL, effective_scan_schedule,
     field_bounds, parse_schedule_field, stored_scan_schedule, with_current,
 )
 from core.settings_store import (
-    DEFAULT_HOST_SCHEDULE, DEFAULT_VIEWER_TRIGGER, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, SCAN_SCHEDULE_KEY,
-    VIEWER_TRIGGER_KEY, get_setting, set_setting,
+    DEFAULT_HOST_SCHEDULE, DEFAULT_VIEWER_TRIGGER, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, REPO_SCAN_POLICY_KEY,
+    SCAN_SCHEDULE_KEY, VIEWER_TRIGGER_KEY, get_setting, set_setting,
 )
 
 router = APIRouter()
@@ -59,7 +63,26 @@ def _job(key: str, title: str, desc: str, hours: float, *, beat: str, beats: Dic
          source: Optional[str] = None, enabled: bool = True, off_reason: str = "") -> Dict[str, Any]:
     last = beats.get(beat)
     return {"key": key, "title": title, "desc": desc, "hours": hours, "source": source, "last": last,
-            "next": _next(last, hours) if enabled else None, "enabled": enabled, "off_reason": off_reason}
+            "next": _next(last, hours) if enabled else None, "enabled": enabled, "off_reason": off_reason,
+            "editable": True}
+
+
+def _repo_check_job(db: DbSession, sched: Dict[str, Any], beats: Dict[str, dt.datetime], policy: Dict[str, Any],
+                    now: dt.datetime) -> Dict[str, Any]:
+    """"Repolar" grubunun ilk satiri repo tarama politikasina gore (core/repo_scan_policy.py). Yoklama GitHub App,
+    GitHub baglantisi ve tekil token repolarinin HEPSINI kapsar (2026-12-11: eskiden App yoksa "kapali" yaziyordu)."""
+    if policy["mode"] == MODE_SCHEDULED:
+        job = _job("repo_scan_policy", N_("Değişiklik kontrolü"),
+                   N_("Son kontrolden bu yana yeni commit'i olan repolar taranır. Sıklığı aşağıdaki \"Repo tarama politikası\" kartından değişir."),
+                   policy["interval_hours"], beat=SCHEDULED_CHECK_BEAT, beats=beats,
+                   source=SOURCE_PANEL if get_setting(db, REPO_SCAN_POLICY_KEY) else "default")
+        job["editable"] = False
+        job["next"] = next_scheduled_check(policy, beats.get(SCHEDULED_CHECK_BEAT), now)
+        return job
+    poll = sched["repo_poll_interval_minutes"]
+    return _job("repo_poll_interval_minutes", N_("Yeni commit kontrolü"),
+                N_("GitHub'da yeni commit var mı diye bakılır; yeni commit bulunan repo hemen taranır."),
+                poll.hours, beat="poll_loop", beats=beats, source=poll.source)
 
 
 def _host_rows(db: DbSession, min_interval: float, default_window: str, kill_on: bool, now: dt.datetime,
@@ -135,9 +158,7 @@ def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> dict:
     default_window = host_schedule.get("default_window") or ""
     kill = get_setting(db, HOST_KILL_SWITCH_KEY, default={}) or {}
     kill_on = bool(kill.get("stopped"))
-    orch = db.get(SystemHeartbeat, "orchestrator")
-    # Orchestrator GitHub App olmadan otomatik yoklama yapmaz (orchestrator/main.py::_poll_tick).
-    poll_enabled = (orch.detail or {}).get("github_app", True) if orch is not None else True
+    policy = effective_repo_scan_policy(db)
     vuln_db_off = N_("İmaj ve sunucu taraması kapalı olduğu için gerekmiyor.")
 
     def item(key: str) -> Any:
@@ -145,11 +166,7 @@ def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> dict:
 
     groups = [
         {"title": N_("Repolar"), "jobs": [
-            _job("repo_poll_interval_minutes", N_("Yeni commit kontrolü"),
-                 N_("GitHub'da yeni commit var mı diye bakılır; yeni commit bulunan repo hemen taranır."),
-                 item("repo_poll_interval_minutes").hours, beat="poll_loop", beats=beats,
-                 source=item("repo_poll_interval_minutes").source, enabled=bool(poll_enabled),
-                 off_reason=N_("GitHub App yapılandırılmadığı için otomatik commit kontrolü yapılmıyor; repolar yalnız \"Şimdi kontrol et\" ile taranır.")),
+            _repo_check_job(db, sched, beats, policy, now),
             _job("hat_b_interval_hours", N_("Tüm repoları yeniden eşleştirme"),
                  N_("Kod değişmese bile yeni yayımlanan zafiyetler mevcut bağımlılıklarla eşleştirilir."),
                  item("hat_b_interval_hours").hours, beat="hat_b", beats=beats, source=item("hat_b_interval_hours").source),
@@ -216,6 +233,9 @@ def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> dict:
         "host_min_interval_is_panel": bool(host_schedule.get("min_interval_hours")),
         "default_window_local": default_window_local,
         "viewer_trigger": {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})},
+        "repo_policy": policy,
+        "repo_policy_hour_local": None if policy["hour_utc"] is None else utc_hour_to_local(policy["hour_utc"]),
+        "repo_policy_choices": sorted(set(INTERVAL_CHOICES) | {policy["interval_hours"]}),
         "now": now,
     }
 
@@ -307,3 +327,37 @@ def update_viewer_trigger(
     set_setting(db, VIEWER_TRIGGER_KEY, value, updated_by_user_id=user.id)
     record_audit(db, user, "settings_viewer_trigger_updated", "settings", VIEWER_TRIGGER_KEY, value)
     return _page(request, db, user, flash_ok=_("Elle tetikleme izni kaydedildi."))
+
+
+@router.post("/settings/repo-scan-policy")
+def update_repo_scan_policy(
+    request: Request, mode: str = Form(""), interval_hours: str = Form(""), hour: str = Form(""),
+    db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+):
+    """Yeni commit'ler ne zaman taransin (repo nasil eklenmis olursa olsun AYNI kural). Saat gosterim diliminde
+    (Turkiye saati) secilir, UTC saklanir; yalniz gunde bir ya da daha seyrek kontrolde uygulanir."""
+    if mode not in REPO_POLICY_MODES:
+        return _page(request, db, user, status_code=400, error=_("Geçersiz tarama politikası."))
+    current = effective_repo_scan_policy(db)
+    hours = current["interval_hours"]
+    if interval_hours.strip():
+        try:
+            hours = float(interval_hours.replace(",", "."))
+        except ValueError:
+            hours = -1.0
+        if not INTERVAL_MIN <= hours <= INTERVAL_MAX:
+            return _page(request, db, user, status_code=400,
+                         error=_("Kontrol sıklığı 1-336 saat arasında olmalı."))
+    hour_utc = None
+    if hour.strip():
+        try:
+            local_hour = int(hour)
+        except ValueError:
+            local_hour = -1
+        if not 0 <= local_hour <= 23:
+            return _page(request, db, user, status_code=400, error=_("Kontrol saati 0-23 arasında olmalı."))
+        hour_utc = local_hour_to_utc(local_hour)
+    value = normalize_policy({"mode": mode, "interval_hours": hours, "hour_utc": hour_utc})
+    set_setting(db, REPO_SCAN_POLICY_KEY, value, updated_by_user_id=user.id)
+    record_audit(db, user, "settings_repo_scan_policy_updated", "settings", REPO_SCAN_POLICY_KEY, value)
+    return _page(request, db, user, flash_ok=_("Repo tarama politikası kaydedildi."))

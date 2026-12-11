@@ -111,6 +111,7 @@ def main() -> int:
     from core.infra_notifications import notify_infra
     from core.notifications import TeamsSettings
     from orchestrator import main as om
+    from orchestrator.connections import fetch_repository, fetch_token_info, list_visible_repositories
     from orchestrator.discovery import fetch_repository_by_name, list_installation_repositories
     from orchestrator.extraction import get_blob_content, get_repo_tree
     from orchestrator.github_auth import GitHubAppAuth, StaticTokenAuth
@@ -158,6 +159,18 @@ def main() -> int:
     flow("github_discovery", lambda: list_installation_repositories(api, app_auth))
     flow("github_repo_meta", lambda: fetch_repository_by_name(api, "ghp_audit_synthetic_token", org, name))
     flow("github_head", lambda: fetch_default_branch_head_sha(api, pat, org, name, "main"))
+
+    def connection() -> None:
+        """GitHub baglantisi (2026-12-11): token dogrulama + gorunen repolar + liste modunda repo sorgusu."""
+        token = "ghp_audit_synthetic_token"
+        for fn in (lambda: fetch_token_info(api, token), lambda: list_visible_repositories(api, token),
+                   lambda: fetch_repository(api, token, f"{org}/{name}")):
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc(limit=1)
+
+    flow("github_connection", connection)
 
     def graphql_and_tree() -> None:
         with session_scope() as session:

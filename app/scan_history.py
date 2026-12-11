@@ -13,7 +13,7 @@ from typing import Optional
 from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session as DbSession
 
-from app.i18n import N_
+from app.i18n import N_, gettext as _
 from core.access import AccessScope, FULL_ACCESS
 from core.models import Host, Repository, ScanRun
 
@@ -34,7 +34,10 @@ def _target_label(run: ScanRun, repo_names: dict, host_names: dict) -> str:
     category = run_category(run.run_type)
     details = run.details or {}
     if category == "repo":
-        return repo_names.get(run.repo_id, f"repo #{run.repo_id}") if run.repo_id is not None else "-"
+        if run.repo_id is None:
+            # Hat B: tek bir repo degil, tum repolarin envanteri yeni yayimlanan aciklarla yeniden eslestirilir.
+            return _("Tüm repolar (yeni açık eşleştirmesi)") if run.run_type == "daily_match" else "-"
+        return repo_names.get(run.repo_id, f"repo #{run.repo_id}")
     if category == "host":
         host_id = details.get("host_id")
         return host_names.get(host_id, f"sunucu #{host_id}") if host_id else "-"

@@ -213,6 +213,15 @@ kullanmak artık daha kritik.**
 
 ### 11. Panelden PAT ile repo ekleme (hibrit model, 2026-11-10 kullanici karari)
 
+> **2026-12-11 -- GitHub baglantilari:** Tekil "repo + token" formunun yerini *Repolar -> GitHub baglantilari*
+> aldi: TEK token birden cok repoyu kapsar (`github_connections`, `github_connection_repos`; `app/routes_connections.py`,
+> `orchestrator/connections.py`). Asagidaki kontrollerin hepsi aynen gecerlidir (Fernet ile ayni anahtar, panel
+> token'i GitHub'a karsi hic kullanmaz, yalniz admin, token degeri audit/log/sayfaya yazilmaz -- audit'e yalniz ad,
+> yontem ve sayilar). Fark: **bir token sizarsa kapsadigi TUM repolar etkilenir** (eskiden tek repo). Azaltma:
+> salt-okunur fine-grained token onerilir ve panelde yazar; kesif modunda token'in gordugu repolar admin secene kadar
+> HIC eklenmez (onizleme); token bitis tarihi izlenir ve 14 gun once uyarilir; baglanti silinince token silinir ve
+> repolar pasife alinir. Kalan risk ayni: token'in gercek izin kapsami sunucu tarafinda dogrulanmaz.
+
 GitHub App org-wide kurulumuna ek olarak admin panelden tek bir repo icin
 fine-grained bir Personal Access Token (PAT) girip ekleyebilir
 (`app/routes_repos.py` "+ Proje Ekle", `core.models.RepoOnboardingRequest`/
@@ -263,6 +272,7 @@ tekilligiyle AYNI risk sinifi, bkz. madde 3).
 | Zehirlenmiş mirror | Düşük (checksum + tazelik kontrolü) |
 | Egress/veri sızdırma | Düşük (bkz. EGRESS_REPORT.md) |
 | Panelden PAT ile repo ekleme | Düşük-Orta (şifreli, tek kullanım alanı orchestrator, ama izin kapsamı sunucu tarafında doğrulanmaz) |
+| GitHub bağlantısı (tek token, çok repo) | Orta (aynı kontroller; sızan token kapsadığı tüm repoları okutur -- salt-okunur fine-grained token önerilir) |
 
 ## V3-1 eklemeleri (2026-11-24)
 

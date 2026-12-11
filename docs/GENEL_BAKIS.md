@@ -13,7 +13,8 @@ dayanır; ilgili dosya adları parantez içinde verilmiştir.
 
 ## 1. Tek paragrafta özet
 
-Şirketin GitHub repolarını otomatik olarak izleyen, her commit sonrası
+Şirketin GitHub repolarını otomatik olarak izleyen, yeni commit'lerde (varsayılan: günde bir kontrol; istenirse her
+commit'te -- *Tarama planı → Repo tarama politikası*)
 **(a) bağımlılıklardaki bilinen güvenlik açıklarını** ve **(b) koda
 yanlışlıkla girmiş sırları (API anahtarı, şifre, token)** bulup
 geliştiricilere anlaşılır bir listede sunan, şirket içinde (kendi
@@ -213,18 +214,30 @@ okuma.
 3. App'i organizasyona kur ("Install App"), Installation ID'yi not et.
 4. Bu üç değeri sunucu yapılandırmasına yaz, servisi yeniden başlat.
 
-### Yol B — Panelden tek repo ekleme (token ile)
+### Yol B — Panelden GitHub bağlantısı (tek token, çok repo)
 
-App'in kurulu olmadığı bir organizasyondaki **tek bir repoyu** hızlıca
-eklemek için. Sunucuya dokunmaya gerek yoktur, admin panelden yapar.
+App'in kurulu olmadığı organizasyonlardaki repoları eklemek için. Sunucuya dokunmaya gerek yoktur, admin panelden
+yapar (2026-12-11; eskiden her repo için ayrı token girilirdi).
 
 **Adımlar** (`docs/RUNBOOK.md` §2b):
-1. GitHub'da o repo için **fine-grained** bir Personal Access Token üret
-   (yine sadece *Contents: Read-only* + *Metadata: Read-only*).
-2. Panelde **Repolar → + Proje Ekle**: `owner/repo` ve token'ı gir.
-3. Bir dakika içinde repo listede görünür ve ilk taraması başlar. Token
-   geçersizse anlaşılır bir hata mesajı görürsünüz ("Token geçersiz",
-   "Token bu repoya erişemiyor", "Repo bulunamadı").
+1. GitHub'da salt-okunur bir token üret: **fine-grained** (*Contents: Read-only* + *Metadata: Read-only*, yalnız
+   gereken repolar seçili) önerilir; classic token'da `repo` yetkisi gerekir. Organizasyon SSO kullanıyorsa token'ı
+   GitHub'da SSO için yetkilendir.
+2. Panelde **Repolar → GitHub bağlantısı ekle**: bir ad ve token gir, yöntemi seç:
+   - *Token'ın gördüğü repoları listele* (isteğe bağlı organizasyon filtresiyle): bir dakika içinde liste gelir,
+     taranacakları işaretleyip **Seçimi kaydet ve taramayı başlat**'a basarsın. Seçimden önce hiçbir repo eklenmez.
+     Sonradan açılan repolar istenirse kendiliğinden eklenir (arşiv ve fork'lar varsayılan olarak işaretsiz).
+   - *Yalnız yazdığım repolar*: `owner/repo` listesini yapıştırırsın; erişilemeyen satır nedeniyle gösterilir.
+3. Seçilen repolar listede görünür ve ilk taramaları başlar. Token geçersizse, SSO yetkisi yoksa ya da süresi
+   dolduysa bağlantı sayfasında anlaşılır bir hata görürsün; süresi dolmadan 14 gün önce uyarı çıkar. Token'ı
+   yenilemek için bağlantı sayfasında **Token'ı yenile** yeter, seçim aynen kalır.
+
+Eski yöntemle (tek repo + token) eklenmiş repolar çalışmaya devam eder; aynı token'la bir bağlantı kurulup o repo
+seçilirse bağlantıya taşınır. App bir bağlantının reposunu da görürse repo App'e geçer.
+
+**Hepsi aynı kurala göre taranır:** Repo hangi yolla eklenirse eklensin yeni commit'ler *Tarama planı → Repo tarama
+politikası*na göre (varsayılan günde bir kontrol, istenirse her commit'te) kontrol edilir; her taramada bağımlılık
+(SCA) ve secret (Gitleaks) taraması birlikte yapılır. **Şimdi tara** yeni commit olmasa da hemen tarar.
 
 **Token nasıl saklanır?** Panel token'ı **asla kullanmaz**; onu şifreleyip
 (Fernet/AES) veritabanına yazar. Token'ı GitHub'a karşı kullanan taraf her

@@ -45,7 +45,7 @@ DEFAULT_REF = "@default"
 class Repository(Base):
     __tablename__ = "repositories"
     __table_args__ = (
-        CheckConstraint("discovered_via in ('github_app','manual_pat')", name="repositories_discovered_via_check"),
+        CheckConstraint("discovered_via in ('github_app','manual_pat','connection')", name="repositories_discovered_via_check"),
     )
 
     github_repo_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -70,6 +70,9 @@ class Repository(Base):
     # zamaninda hangi token kullanilacagini bu alan belirler (bkz.
     # orchestrator/github_auth.py::resolve_token_for_repo, core.models.RepoCredential).
     discovered_via: Mapped[str] = mapped_column(String(20), nullable=False, default="github_app", server_default="github_app")
+    # GitHub baglantisi (2026-12-11): discovered_via='connection' repolar token'i bu baglantidan alir (GithubConnection).
+    connection_id: Mapped[Optional[int]] = mapped_column(
+        BigInteger, ForeignKey("github_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     # master_prompt.md 3.2.1: Hat A (Asama 2) bu alani HEAD SHA karsilastirmasinda kullanir.
     last_seen_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     # master_prompt.md 4.4: secret taramasi icin ayri takip -- `last_scanned_sha..HEAD`
@@ -665,6 +668,78 @@ class RepoCredential(Base):
     )
     last_validated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_validation_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+# --- GitHub baglantilari (2026-12-11): bir token -> cok repo -----------------------------------------------------
+
+
+class GithubConnection(Base):
+    """Admin'in panelden girdigi TEK token ve kapsam ayarlari. Token `repo_token_encryption_key` ile sifreli
+    (RepoCredential ile ayni anahtar); suresi dolunca yalniz burada yenilenir, bagli tum repolar onu kullanir.
+
+    mode     : 'discover' = token'in gordugu repolar listelenir (ilk senkrondan sonra admin secer, sonra yeni
+               repolar `auto_add_new` ise kendiliginden eklenir) | 'list' = yalniz admin'in yazdigi repolar.
+    status   : 'pending' (dogrulama bekliyor) | 'preview' (ilk liste hazir, admin secimi bekleniyor) |
+               'active' | 'error' (`last_error`).
+    Panel GitHub'a hic baglanmaz: tum GitHub cagrilarini orchestrator yapar (orchestrator/connections.py)."""
+
+    __tablename__ = "github_connections"
+    __table_args__ = (
+        CheckConstraint("mode in ('discover','list')", name="github_connections_mode_check"),
+        CheckConstraint("status in ('pending','preview','active','error')", name="github_connections_status_check"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    encrypted_token: Mapped[str] = mapped_column(Text, nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="discover", server_default="discover")
+    # Virgullu org/kullanici adlari (buyuk/kucuk harf duyarsiz). Bos = token'in gordugu tum sahipler.
+    owner_filter: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    auto_add_new: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    skip_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    skip_forks: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
+    token_login: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    sync_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class GithubConnectionRepo(Base):
+    """Bir baglantinin gordugu (ya da listeyle istenen) repo ve admin'in secimi.
+    state: 'pending' (listede yazili, henuz GitHub'a sorulmadi) | 'visible' | 'gone' (token artik gormuyor) |
+    'not_found' (listede yazili ama token goremiyor / yok)."""
+
+    __tablename__ = "github_connection_repos"
+    __table_args__ = (
+        CheckConstraint("state in ('pending','visible','gone','not_found')", name="github_connection_repos_state_check"),
+        UniqueConstraint("connection_id", "full_name", name="uq_github_connection_repos_name"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    connection_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("github_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    github_repo_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    full_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    default_branch: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    visibility: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
+    fork: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
+    selected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 # --- V3-1: ek ref'ler (R2) ve lockfile'siz manifest bagimliliklari (R4) -----

@@ -30,10 +30,17 @@ from app.i18n import N_, gettext as _, safe_next
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
+from app.time_display import utc_hour_to_local
 from core.backup_crypto import encrypt_bytes, load_fernet_key
 from core.access import scope_for_user
 from core.config import load_settings
-from core.models import Finding, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun, ScanTrigger, User
+from core.github_connections import STATE_NOT_FOUND, STATE_VISIBLE, connection_busy, expires_soon
+from core.models import (
+    Finding, GithubConnection, GithubConnectionRepo, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun,
+    ScanTrigger, SystemHeartbeat, User,
+)
+from core.repo_scan_policy import SCHEDULED_CHECK_BEAT, effective_repo_scan_policy, next_scheduled_check
+from core.schedule import effective_scan_schedule
 from core.settings_store import DEFAULT_VIEWER_TRIGGER, VIEWER_TRIGGER_KEY, get_setting
 
 LOG = logging.getLogger(__name__)
@@ -44,11 +51,12 @@ _PENDING_REQUEST_LIMIT = 20
 
 
 def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dict]:
-    """Her repo icin "Simdi kontrol et" butonunun SONUCUNU gorunur kilar.
-    En son ScanTrigger (tuketilmemisse "kuyrukta") + bekleyen/calisan Job ("taraniyor")
-    + son extraction kosusu: tetikleme tuketildikten sonra yeni bir extraction baslamadiysa
-    orchestrator HEAD'i degismemis bulmustur ("yeni commit yok, sonuc guncel"); baslamissa
-    yeni commit taranmistir. Ayrica son tarama zamani/durumu ve acik bulgu sayisi."""
+    """Her repo icin "Simdi tara" butonunun ve otomatik kontrolun SONUCUNU gorunur kilar.
+    En son ScanTrigger (tuketilmemisse "sirada") + bekleyen/calisan Job ("taraniyor")
+    + son extraction kosusu. Elle istek (source='manual') her zaman tarar; otomatik yoklamada tetikleme
+    tuketildikten sonra yeni bir extraction baslamadiysa orchestrator HEAD'i degismemis bulmustur ("yeni commit
+    yok, sonuc guncel"). Son repo_check isi tum denemelerde basarisizsa (ör. token iptal edilmis) bu da gosterilir
+    -- yoksa buton "calismiyor gibi" gorunur. Ayrica son tarama zamani/durumu ve acik bulgu sayisi."""
     if not repo_ids:
         return {}
     status: dict[int, dict] = {}
@@ -60,12 +68,19 @@ def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dic
             status[trig.repo_id] = {
                 "last_trigger_at": trig.created_at,
                 "queued": trig.consumed_at is None,
+                "manual": trig.source == "manual",
             }
     active_jobs = db.execute(
         select(Job.repo_id).where(Job.repo_id.in_(repo_ids), Job.status.in_(["pending", "running"]))
     ).scalars().all()
     for repo_id in active_jobs:
         status.setdefault(repo_id, {})["scanning"] = True
+    latest_check_ids = (
+        select(func.max(Job.id)).where(Job.repo_id.in_(repo_ids), Job.job_type == "repo_check").group_by(Job.repo_id)
+    )
+    for job in db.execute(select(Job).where(Job.id.in_(latest_check_ids))).scalars():
+        if job.status == "failed" and job.attempts >= job.max_attempts:
+            status.setdefault(job.repo_id, {})["failed"] = True
     latest_run_ids = (
         select(func.max(ScanRun.id)).where(ScanRun.repo_id.in_(repo_ids), ScanRun.run_type == "extraction")
         .group_by(ScanRun.repo_id)
@@ -114,26 +129,81 @@ def _parse_owner_repo(raw: str) -> Optional[tuple[str, str]]:
     return owner, repo_name
 
 
+def _connection_summaries(db: DbSession, now: dt.datetime) -> list[dict]:
+    """Repolar sayfasindaki "GitHub baglantilari" karti: baglanti basina taranan / secilebilir / erisilemeyen repo
+    sayisi ve token suresi uyarisi."""
+    conns = db.execute(select(GithubConnection).order_by(GithubConnection.name, GithubConnection.id)).scalars().all()
+    if not conns:
+        return []
+    ids = [c.id for c in conns]
+    active = dict(db.execute(
+        select(Repository.connection_id, func.count()).where(
+            Repository.connection_id.in_(ids), Repository.discovered_via == "connection",
+            Repository.is_active.is_(True)).group_by(Repository.connection_id)
+    ).all())
+    state_counts: dict[tuple[int, str], int] = {
+        (conn_id, state): count for conn_id, state, count in db.execute(
+            select(GithubConnectionRepo.connection_id, GithubConnectionRepo.state, func.count())
+            .where(GithubConnectionRepo.connection_id.in_(ids))
+            .group_by(GithubConnectionRepo.connection_id, GithubConnectionRepo.state)
+        ).all()
+    }
+    return [{
+        "conn": c,
+        "active": active.get(c.id, 0),
+        "visible": state_counts.get((c.id, STATE_VISIBLE), 0),
+        "problems": state_counts.get((c.id, STATE_NOT_FOUND), 0),
+        "expired": c.token_expires_at is not None and c.token_expires_at <= now,
+        "expiring": expires_soon(c.token_expires_at, now),
+    } for c in conns]
+
+
+def _scan_policy_summary(db: DbSession, now: dt.datetime) -> dict:
+    """Repo listesinin ustundeki tek satir: yeni commit'ler ne zaman taranir (core/repo_scan_policy.py)."""
+    policy = effective_repo_scan_policy(db)
+    beat = db.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT)
+    last = beat.last_success_at if beat is not None else None
+    hour = policy.get("hour_utc")
+    return {
+        "mode": policy["mode"],
+        "interval_hours": policy["interval_hours"],
+        "hour_local": None if hour is None else f"{utc_hour_to_local(hour):02d}:00",
+        "next": next_scheduled_check(policy, last, now),
+        "poll_hours": effective_scan_schedule(db, _settings)["repo_poll_interval_minutes"].hours,
+    }
+
+
 def _repositories_context(db: DbSession, user: User) -> dict:
     scope = scope_for_user(db, user)
+    now = dt.datetime.now(dt.timezone.utc)
     repos = db.execute(select(Repository).where(scope.clause(Repository)).order_by(Repository.full_name)).scalars().all()
     viewer_trigger = {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})}
     can_trigger = user.role == "admin" or viewer_trigger.get("enabled", False)
     trigger_status = _trigger_status_by_repo(db, [r.github_repo_id for r in repos])
     pending_requests = []
+    connections = []
     if user.role == "admin":
         pending_requests = db.execute(
             select(RepoOnboardingRequest).where(RepoOnboardingRequest.status.in_(["pending", "failed"]))
             .order_by(RepoOnboardingRequest.created_at.desc()).limit(_PENDING_REQUEST_LIMIT)
         ).scalars().all()
+        connections = _connection_summaries(db, now)
     manual_repo_ids = {r.github_repo_id for r in repos if r.discovered_via == "manual_pat"}
+    connection_ids = {r.connection_id for r in repos if r.connection_id is not None}
+    connection_names = dict(db.execute(
+        select(GithubConnection.id, GithubConnection.name).where(GithubConnection.id.in_(connection_ids))
+    ).all()) if connection_ids else {}
+    connection_pending = any(connection_busy(s["conn"]) for s in connections)
     return {
         "repos": repos, "can_trigger": can_trigger, "trigger_status": trigger_status,
         "pending_requests": pending_requests, "manual_repo_ids": manual_repo_ids,
+        "connections": connections, "connection_names": connection_names,
+        "scan_policy": _scan_policy_summary(db, now),
         # Yalniz yolun tanimli olmasi yetmez: dosya okunamiyorsa uyari formu doldurmadan ONCE gorunsun.
         "repo_token_crypto_ready": _repo_token_fernet_key() is not None,
-        # Kontrol kuyruktayken/taranirken sayfa birkac saniyede bir kendini yeniler (app/static/nav.js).
-        "auto_refresh": any(t.get("queued") or t.get("scanning") for t in trigger_status.values()),
+        # Kontrol kuyruktayken/taranirken ya da baglanti dogrulanirken sayfa birkac saniyede bir kendini yeniler
+        # (app/static/nav.js).
+        "auto_refresh": connection_pending or any(t.get("queued") or t.get("scanning") for t in trigger_status.values()),
     }
 
 
@@ -146,8 +216,8 @@ def list_repositories(
         repo = db.get(Repository, checked)
         if repo is not None and scope_for_user(db, user).can_repo(repo.github_repo_id):
             context["flash_ok"] = _(
-                "{repo} için kontrol başlatıldı: GitHub'daki son commit'e bakılıyor. Yeni commit varsa taranır; "
-                "sonuç aşağıdaki \"Tarama durumu\" sütununda görünür."
+                "{repo} taranmak üzere sıraya alındı: bağımlılıklar en güncel açık verisiyle yeniden eşleştirilir ve "
+                "secret taraması yapılır. Sonuç aşağıdaki \"Tarama durumu\" sütununda görünür."
             ).format(repo=repo.full_name)
     return render_page(request, "repositories.html", context, user=user)
 
@@ -244,6 +314,8 @@ def trigger_repository(
         raise HTTPException(status_code=404, detail="repo bulunamadi")
     if repo.scan_excluded:
         raise HTTPException(status_code=400, detail="bu repo tarama politikasiyla haric tutulmus")
+    if not repo.is_active:
+        raise HTTPException(status_code=400, detail="bu repo pasif (kaynaginda artik gorunmuyor ya da secimden cikarildi)")
 
     if user.role != "admin":
         viewer_trigger = {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})}

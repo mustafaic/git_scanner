@@ -78,7 +78,7 @@ def test_driver_refuses_to_run_outside_the_isolated_audit(monkeypatch):
 def test_every_outbound_call_site_is_known_to_the_audit():
     """Yeni bir modul ag kutuphanesi kullanirsa: denetim surucusune akis ekle, sonra bu listeyi guncelle."""
     audited = {
-        "core/notifications.py", "orchestrator/discovery.py", "orchestrator/extraction.py", "orchestrator/github_auth.py",
+        "core/notifications.py", "orchestrator/connections.py", "orchestrator/discovery.py", "orchestrator/extraction.py", "orchestrator/github_auth.py",
         "orchestrator/image_refs.py", "orchestrator/main.py", "orchestrator/manifest_extract.py", "orchestrator/mirror.py",
         "orchestrator/refs.py", "orchestrator/sync.py", "orchestrator/triggers.py",
     }

@@ -25,6 +25,7 @@ from app import (
     routes_blast_radius,
     routes_audit,
     routes_auth,
+    routes_connections,
     routes_coverage,
     routes_dashboard,
     routes_export,
@@ -64,6 +65,8 @@ app.include_router(routes_dashboard.router)
 app.include_router(routes_scan_history.router)
 app.include_router(routes_analytics.router)
 app.include_router(routes_health.router)
+# GitHub baglantilari: sabit "/repositories/connections/..." yollari repo_id parametreli yollardan ONCE.
+app.include_router(routes_connections.router)
 app.include_router(routes_repos.router)
 # NOT: export router'i {finding_id}/{secret_id} path-parametreli router'lardan
 # ONCE register edilmeli -- Starlette rotalari eklenme sirasina gore dener,

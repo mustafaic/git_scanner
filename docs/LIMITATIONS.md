@@ -107,21 +107,20 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     11: basit başlanır).
 21. **Egress doğrulama raporu** — bkz. `docs/EGRESS_REPORT.md` (ayrı
     belge, bu oturumda ayrıca üretildi/üretilecek).
-22. **Panelden PAT ile eklenen repo (Faz 1, 2026-11-10): token süresi/iptali
-    otomatik tespit edilmez.** Fine-grained PAT'ler genelde bir son kullanma
-    tarihine sahiptir; süre dolduğunda/admin GitHub'da token'ı iptal ettiğinde
-    sistem bunu SADECE bir sonraki tarama denemesi başarısız olunca fark eder
-    (`scan_runs.status='failed'`) — proaktif bir "token N gün içinde
-    dolacak" uyarısı YOK. Admin `/repositories` sayfasından taramanın
-    gidip gitmediğini elle kontrol etmeli.
-23. **Manuel PAT'lerin izin kapsamı sunucu tarafında doğrulanmaz** (bkz.
+22. **Token süresi yalnız GitHub bağlantılarında izlenir (2026-12-11).** Bağlantı token'ının bitiş tarihi
+    GitHub'ın `github-authentication-token-expiration` başlığından okunur; dolmadan 14 gün önce panelde (Repolar ve
+    bağlantı sayfası) uyarı görünür. E-posta/Teams ile ayrı bir uyarı GÖNDERİLMEZ. Eski yöntemle (tek repo + token)
+    eklenmiş repolarda proaktif uyarı yoktur: süre dolunca repo satırında "Son tarama denemesi başarısız oldu"
+    görünür. Bitiş tarihi bildirmeyen (süresiz classic) token'da uyarı çıkmaz.
+23. **Panelden girilen token'ların (bağlantı ya da tekil) izin kapsamı sunucu tarafında doğrulanmaz** (bkz.
     `docs/THREAT_MODEL.md` madde 11) — panel sadece token'ın repoya erişip
     erişemediğini (`GET /repos/{owner}/{repo}` başarılı mı) kontrol eder,
     gerçek izin setinin (Contents/Metadata Read-only ile sınırlı mı, yoksa
     daha geniş mi) kendisini sorgulamaz; bu admin'in GitHub'da token
     oluştururken dikkat etmesi gereken bir adımdır, panel bunu zorlayamaz.
-24. **PAT ile eklenen bir repo, App de aynı repoyu görmeye başlasa bile
-    `discovered_via='manual_pat'` olarak kalır.** App'in toplu keşfi
+24. **Eski tekil token'la (PAT) eklenen bir repo, App de aynı repoyu görmeye başlasa bile
+    `discovered_via='manual_pat'` olarak kalır** (GitHub bağlantısıyla eklenen repo ise App'e geçer, 2026-12-11).
+    Aynı token'la bir GitHub bağlantısı kurulup repo seçilirse bağlantıya taşınır. App'in toplu keşfi
     (`orchestrator/discovery.py::upsert_repositories`) mevcut bir satırın
     `discovered_via` alanını hiç YAZMAZ (bilerek — sadece kendi keşfettiği
     repo bilgilerini günceller). Pratikte zararsız (repo PAT ile taranmaya
@@ -131,6 +130,15 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     "App'e geçir" gibi bir buton YOK; admin'in token'ı yeniden eklemesi
     (aynı "+ Proje Ekle" formuyla) veya doğrudan veritabanında
     `discovered_via='github_app'` yapması gerekir.
+
+25. **GitHub bağlantısı sınırları (2026-12-11):** keşif modunda token'ın gördüğü en fazla 5.000 repo listelenir
+    (100'lük 50 sayfa); liste modunda bir bağlantıda en fazla 500 repo. Liste 6 saatte bir (ya da "Şimdi senkronize
+    et" ile) yenilenir; arada açılan repo bir sonraki senkronda görünür. Token'ın görmeyi bıraktığı repo pasife alınır
+    (bulguları silinmez).
+26. **Secret taraması her repo taramasının ardından ayrı bir iş olarak çalışır (2026-12-11).** İlk secret taraması
+    reponun tüm git geçmişini klonlar (kalıcı bare mirror, `/mirrors`); büyük repolarda dakikalar sürebilir. Başarısız
+    secret taraması tarama geçmişine "başarısız" yazılır ve yeniden denenmez; bir sonraki yeni commit'te ya da
+    "Şimdi tara" ile yeniden çalışır.
 
 ## V3-1 ile gelen sınırlar (2026-11-24)
 

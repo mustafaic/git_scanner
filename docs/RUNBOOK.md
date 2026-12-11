@@ -137,8 +137,22 @@ Panel → *Bildirimler*:
 - Deneme: `docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py --send`
   → e-posta + Excel eki ve Teams mesajı gelmeli.
 
-GitHub App kurulmadıysa panelden PAT ile eklenen repolar 15 dakikada bir (ya da *Tarama planı*ndaki yoklama
-aralığı daha uzunsa o kadar) kendi token'larıyla kontrol edilir; yeni commit varsa taranır, düzeltilen açık kapanır.
+Repolar nasıl eklenirse eklensin (GitHub App, *Repolar → GitHub bağlantıları*, eski tekil token) *Tarama planı →
+Repo tarama politikası*na göre kontrol edilir: varsayılan **günde bir** (istenirse belirli bir saatte), istenirse **her
+yeni commit'te** (yoklama aralığında). Yeni commit'i olan repo taranır (bağımlılık + secret), düzeltilen açık kapanır.
+Yeni yayımlanan açıklar için kod değişmesi gerekmez: *Tüm repoları yeniden eşleştirme* kendi sıklığında çalışır.
+**Şimdi tara** her zaman hemen tarar.
+
+**GitHub bağlantısı (tek token, çok repo):** *Repolar → GitHub bağlantısı ekle* → ad + token → "token'ın gördüğü
+repoları listele" (isteğe bağlı org filtresi) ya da "yalnız yazdığım repolar". Orchestrator ~15 sn içinde token'ı
+doğrular (`GET /user`), listeyi çıkarır (`GET /user/repos` ya da repo başına `GET /repos/{owner}/{repo}`); keşif
+modunda admin bağlantı sayfasında repoları işaretleyip **Seçimi kaydet ve taramayı başlat**'a basar. Liste 6 saatte bir
+yenilenir. Sorun giderme:
+- *"Token geçersiz, iptal edilmiş ya da süresi dolmuş"* → bağlantı sayfasında **Token'ı yenile**.
+- *Liste boş* → fine-grained token'da repolar seçili mi; SSO'lu organizasyonda token *Configure SSO → Authorize* ile
+  yetkilendirildi mi (yetkisizse GitHub `X-GitHub-SSO: partial-results` döner ve o organizasyonun repoları gelmez).
+- *"Token'ın bu işleme yetkisi yok"* → fine-grained: Contents + Metadata Read-only; classic: `repo`.
+- GHE.com kullanılıyorsa *Ayarlar → GitHub* API adresi `https://api.<şirket>.ghe.com` olmalı.
 
 ### 1.8 Yedek ve izleme
 
