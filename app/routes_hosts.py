@@ -39,6 +39,7 @@ from core.models import (
     CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
 )
 from core.settings_store import DEFAULT_HOST_SCHEDULE, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting, set_setting
+from app.finding_sources import host_source, source_clause
 from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from core.view_policy import actionable_clause
 
@@ -195,14 +196,14 @@ def _host_or_404(db: DbSession, host_id: int) -> Host:
 _DETAIL_SORT_COLUMNS = {
     "package": HostFinding.package_name, "cve": HostFinding.canonical_vulnerability_id,
     "severity": HostFinding.severity_cvss_score,
-    "fix": fix_sort_expr(HostFinding),
+    "fix": fix_sort_expr(HostFinding), "first_seen": HostFinding.first_seen_at,
 }
 
 
 @router.get("/infra/servers/{host_id}")
 def server_detail(
     request: Request, host_id: int, view: str = "", show: str = "", notice: str = "", q: str = "", page: int = 1,
-    sev: str = "", fix: str = "", kev: str = "", sort: str = "", dir: str = "desc",
+    sev: str = "", fix: str = "", kev: str = "", cvss: str = "", sort: str = "", dir: str = "desc",
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
@@ -214,7 +215,7 @@ def server_detail(
     containers = container_assessments(db, _settings.host_image_scan_enabled, host_id)[:500]
     eol_state, eol_date = eol_status(host.os_id, host.os_version_id) if host.os_id else (None, None)
     base = select(HostFinding).where(HostFinding.host_id == host_id, HostFinding.lifecycle_status.in_(OPEN))
-    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES)
+    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES, cvss=cvss)
     base = apply_filters(db, base, HostFinding, filters)
     total = filters.counts[filters.view]
     sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
@@ -398,25 +399,30 @@ def kill_switch(
 _LIST_SORT_COLUMNS = {
     "package": HostFinding.package_name, "cve": HostFinding.canonical_vulnerability_id,
     "severity": HostFinding.severity_cvss_score, "status": HostFinding.lifecycle_status,
-    "fix": fix_sort_expr(HostFinding),
+    "fix": fix_sort_expr(HostFinding), "first_seen": HostFinding.first_seen_at,
 }
 
 
 @router.get("/infra/host-findings")
 def host_findings(
     request: Request, status: str = "", view: str = "", show: str = "", q: str = "", page: int = 1,
-    sev: str = "", fix: str = "", kev: str = "", sort: str = "", dir: str = "desc",
+    sev: str = "", fix: str = "", kev: str = "", cvss: str = "", host: str = "", sort: str = "", dir: str = "desc",
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
     statuses = ["OPEN", "IN_PROGRESS", "REOPENED", "RESOLVED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK"]
-    query = select(HostFinding).where(scope_for_user(db, user).clause(HostFinding))
+    scope = scope_for_user(db, user)
+    query = select(HostFinding).where(scope.clause(HostFinding))
     if status in statuses:
         query = query.where(HostFinding.lifecycle_status == status)
     else:
         status = ""
         query = query.where(HostFinding.lifecycle_status.in_(OPEN))
-    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES)
+    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES, cvss=cvss,
+                            source=host_source(db, scope, host))
+    chosen = source_clause(filters.source, HostFinding.host_id)
+    if chosen is not None:
+        query = query.where(chosen)
     query = apply_filters(db, query, HostFinding, filters)
     total = filters.counts[filters.view]
     sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)

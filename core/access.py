@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set
 
-from sqlalchemy import false, select, true
+from sqlalchemy import delete, false, select, true
 from sqlalchemy.orm import Session
 
 from core.image_refs_parser import normalize_image_reference
@@ -155,6 +155,21 @@ def image_digests_for(session: Session, names: Iterable[str], repo_ids: Iterable
     return frozenset(digests)
 
 
+def image_name_index(session: Session) -> Dict[str, Set[str]]:
+    """Imaj adi (`registry/depo`) -> bilinen digest'ler: repolardaki guncel referanslar + sunucularda calisanlar.
+    Bulgu listelerindeki "Imaj" secimi ve Kaynaklarim sayfasi bir adin TUM surumlerini (digest'lerini) bununla bulur."""
+    out: Dict[str, Set[str]] = {}
+    for ref in session.execute(select(RepoImageRef).where(RepoImageRef.is_current.is_(True))).scalars():
+        name = image_owner_name(ref.image_name)
+        if name:
+            out.setdefault(name, set()).update(d for d in (ref.platform_digest, ref.digest) if d)
+    for inst in session.execute(select(ImageInstance)).scalars():
+        name = _instance_name(inst)
+        if name:
+            out.setdefault(name, set()).update(d for d in (inst.platform_digest, inst.held_digest) if d)
+    return out
+
+
 def scope_for_user(session: Session, user: Optional[User]) -> AccessScope:
     """Yonetici: tam erisim. Goruntuleyici: yalniz atanan kaynaklar (atama yoksa hicbir sey)."""
     if user is None:
@@ -202,9 +217,20 @@ def set_owned(session: Session, user_id: int, kind: str, keys: Iterable[str], *,
     added = sorted(wanted - set(current))
     removed = sorted(set(current) - wanted)
     for key in removed:
+        # Yonetici OTOMATIK atanmis sahibi kaldirdi: o repoda otomatik atama bir daha eklemesin (kilitle).
+        if kind == KIND_REPO and current[key].source == "auto":
+            repo = session.get(Repository, int(key)) if key.isdigit() else None
+            if repo is not None:
+                repo.owner_locked = True
         session.delete(current[key])
     for key in added:
-        session.add(ResourceOwner(user_id=user_id, resource_type=kind, resource_key=key, created_by_user_id=created_by))
+        session.add(ResourceOwner(user_id=user_id, resource_type=kind, resource_key=key, source="manual",
+                                  created_by_user_id=created_by))
+        if kind == KIND_REPO:
+            # Elle atama kazanir: repodaki otomatik sahipler (baska kullanicilar) kaldirilir.
+            session.execute(delete(ResourceOwner).where(
+                ResourceOwner.resource_type == KIND_REPO, ResourceOwner.resource_key == key,
+                ResourceOwner.source == "auto", ResourceOwner.user_id != user_id))
     session.flush()
     return {"added": added, "removed": removed}
 
@@ -317,7 +343,7 @@ def owner_labels(session: Session, keys: Dict[str, Set[str]]) -> Dict[str, List[
 
 __all__ = [
     "AccessScope", "Audience", "FULL_ACCESS", "KINDS", "KIND_HOST", "KIND_IMAGE", "KIND_REPO", "OwnerRecipient",
-    "delete_resource_owners", "image_digests_for", "image_owner_name", "known_image_names", "owned_keys",
+    "delete_resource_owners", "image_digests_for", "image_name_index", "image_owner_name", "known_image_names", "owned_keys",
     "owner_counts", "owner_labels", "owner_recipients", "owners_of", "recipients_for", "resource_choices",
     "scope_for_user", "set_owned",
 ]

@@ -28,7 +28,6 @@ metin ayridir ve yalniz sayi icerir (`build_digest(...)["teams"]`, docs/THREAT_M
 from __future__ import annotations
 
 import datetime as dt
-import html
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
@@ -42,7 +41,8 @@ from core.models import (
     Finding, FindingEvent, Host, HostFinding, HostFindingEvent, HostScan, Image, ImageFinding, ImageFindingEvent,
     ImageInstance, Job, RepoImageRef, Repository, ScanRun, SystemHeartbeat,
 )
-from core.settings_store import SLA_DAYS_KEY, get_setting
+from core import email_html as eh
+from core.settings_store import SLA_DAYS_KEY, get_setting, notification_rules
 from core.sla import compute_due_date, days_remaining, merged_sla_days
 
 HIGH_CVSS_MIN = 7.0
@@ -224,12 +224,13 @@ def _scanned_source(key: str, model: Any) -> Any:
 def category_items(
     session: Session, key: str, since: dt.datetime, patchable: bool, *,
     sla_days: Optional[Dict[str, int]] = None, today: Optional[dt.date] = None, access: AccessScope = FULL_ACCESS,
+    min_cvss: float = HIGH_CVSS_MIN,
 ) -> Dict[str, List[DigestItem]]:
     """{'open': [...], 'closed': [...], 'stale': [...]}: ozet sayilari bu listelerden sayilir, ayrinti listesi de
     bunlari yazar. 'stale' = taramadan cikarilmis kaynaklarda kalan acik bulgular (sayilara girmez)."""
     model, event_model = _MODELS[key]
     sla_days = merged_sla_days(sla_days) if sla_days is not None else merged_sla_days(get_setting(session, SLA_DAYS_KEY))
-    conds = [model.severity_cvss_score >= HIGH_CVSS_MIN, access.clause(model)]
+    conds = [model.severity_cvss_score >= min_cvss, access.clause(model)]
     if patchable:
         conds.append(model.fix_status == PATCH_AVAILABLE)
     in_scope = _scanned_source(key, model)
@@ -437,16 +438,20 @@ def _scoped_scanned(sources: Dict[str, List[Dict[str, Any]]], full: Dict[str, Di
 
 def digest_counts(
     session: Session, since: dt.datetime, *, images: bool, servers: bool, scope: str = "all",
-    now: Optional[dt.datetime] = None, access: AccessScope = FULL_ACCESS,
+    now: Optional[dt.datetime] = None, access: AccessScope = FULL_ACCESS, min_cvss: Optional[float] = None,
 ) -> Dict[str, Any]:
     """{'repos': {...}, 'images': {...}|None, 'servers': {...}|None, 'scanned': {...}, 'not_scanned': {...},
     'since', 'now', 'scope'}. Kapali kategori None: taranmayan alan "0 acik" gibi gosterilmez ('taranamayan != temiz').
     `access`: kaynak sahibine giden ozet yalniz onun kaynaklarini kapsar (core/access.py); varsayilan = her sey."""
     patchable = scope == "patchable"
     now = now or dt.datetime.now(dt.timezone.utc)
+    # CVSS alt siniri: Bildirim ayarlarindaki "gunluk ozet esigi" (varsayilan 7; 2026-12-11).
+    if min_cvss is None:
+        min_cvss = notification_rules(session)["digest_min_cvss"]
     sla_days = merged_sla_days(get_setting(session, SLA_DAYS_KEY))
     wanted = {"repos": True, "images": images, "servers": servers}
-    items = {key: category_items(session, key, since, patchable, sla_days=sla_days, today=now.date(), access=access)
+    items = {key: category_items(session, key, since, patchable, sla_days=sla_days, today=now.date(), access=access,
+                                 min_cvss=min_cvss)
              for key, on in wanted.items() if on}
     counts: Dict[str, Any] = {key: _high_counts(items[key]) if key in items else None for key in wanted}
     counts["items"] = items  # ayrinti listesi (core/digest_report.py) ayni kayitlari yazar: sayilar birebir tutar
@@ -465,6 +470,7 @@ def digest_counts(
     counts["since"] = since
     counts["now"] = now
     counts["scope"] = scope
+    counts["min_cvss"] = min_cvss
     counts["sla_days"] = sla_days
     counts["owner_scope"] = not access.unrestricted
     counts["access"] = access  # ayrinti listesi (core/digest_report.py) ayni kapsami uygular
@@ -494,11 +500,11 @@ _SCANNED_VERB = {"repos": "kontrol edildi", "images": "eşleştirildi", "servers
 OWNER_NOTE = "yalnız sorumlu olduğunuz kaynaklar"
 
 
-def _scope_line(scope: str, owner: bool = False) -> str:
+def _scope_line(scope: str, owner: bool = False, min_cvss: float = HIGH_CVSS_MIN) -> str:
     note = f" ({OWNER_NOTE.capitalize()}.)" if owner else ""
     if scope == "patchable":
-        return f"Kapsam: CVSS {HIGH_CVSS_MIN:g} ve üzeri, yaması yayımlanmış açıklar.{note}"
-    return f"Kapsam: CVSS {HIGH_CVSS_MIN:g} ve üzeri açıklar.{note}"
+        return f"Kapsam: CVSS {min_cvss:g} ve üzeri, yaması yayımlanmış açıklar.{note}"
+    return f"Kapsam: CVSS {min_cvss:g} ve üzeri açıklar.{note}"
 
 
 def _header_lines(counts: Dict[str, Any], tz_name: str) -> List[str]:
@@ -508,7 +514,8 @@ def _header_lines(counts: Dict[str, Any], tz_name: str) -> List[str]:
         lines.append(f"Rapor zamanı: {fmt_time(now, tz_name)} ({tz_label(tz_name)})")
     if since is not None and now is not None:
         lines.append(f"Kapsanan dönem: {fmt_time(since, tz_name)} – {fmt_time(now, tz_name)}")
-    lines.append(_scope_line(counts.get("scope", "all"), bool(counts.get("owner_scope"))))
+    lines.append(_scope_line(counts.get("scope", "all"), bool(counts.get("owner_scope")),
+                             counts.get("min_cvss", HIGH_CVSS_MIN)))
     return lines
 
 
@@ -728,11 +735,11 @@ def _period_text(counts: Dict[str, Any]) -> str:
     return f"son {hours} saat"
 
 
-def _scope_short(scope: str, owner: bool = False) -> str:
+def _scope_short(scope: str, owner: bool = False, min_cvss: float = HIGH_CVSS_MIN) -> str:
     note = f" · {OWNER_NOTE}" if owner else ""
     if scope == "patchable":
-        return f"CVSS {HIGH_CVSS_MIN:g} ve üzeri, yaması yayımlanmış açıklar{note}"
-    return f"CVSS {HIGH_CVSS_MIN:g} ve üzeri tüm açıklar{note}"
+        return f"CVSS {min_cvss:g} ve üzeri, yaması yayımlanmış açıklar{note}"
+    return f"CVSS {min_cvss:g} ve üzeri tüm açıklar{note}"
 
 
 def _status_lines(counts: Dict[str, Any]) -> List[str]:
@@ -761,7 +768,8 @@ def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
     when = f"{fmt_time(now, tz_name)} ({tz_label(tz_name)})" if now is not None else ""
     period = _period_text(counts)
     lines = ["Günlük güvenlik özeti", " · ".join(p for p in (when, period) if p),
-             f"Kapsam: {_scope_short(counts.get('scope', 'all'), bool(counts.get('owner_scope')))}", "", "DURUM"]
+             f"Kapsam: {_scope_short(counts.get('scope', 'all'), bool(counts.get('owner_scope')), counts.get('min_cvss', HIGH_CVSS_MIN))}",
+             "", "DURUM"]
     lines += _status_lines(counts)
     lines.append(f"Açık: {t['open']} · Yeni: {t['new']} · Kapanan: {t['closed']}")
 
@@ -801,166 +809,115 @@ def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
     if attachment_name:
         lines.append(f"Tüm açıklar ekteki Excel dosyasında: {attachment_name}")
     link = _panel_link(panel_url)
-    lines.append(f"Panel: {link}" if link else "Panel linki ayarlanmadı (panel → Bildirimler → Panel adresi).")
+    lines.append(f"Panel: {link}" if link else "Panel linki ayarlanmadı (panel → Bildirim ayarları → Panel adresi).")
     lines.append(_sla_text(counts.get("sla_days")) + ".")
     return "\n".join(lines)
 
 
 # -- HTML --
 
-_C = {"text": "#111827", "muted": "#6B7280", "line": "#E5E7EB", "head": "#F3F4F6", "red": "#B91C1C",
-      "red_bg": "#FDECEC", "amber": "#92400E", "amber_bg": "#FEF3C7", "green": "#166534", "green_bg": "#E8F5EC",
-      "blue": "#1D4ED8"}
-_FONT = "font-family:Segoe UI,Helvetica,Arial,sans-serif;"
-_TD = f"padding:8px 10px;border-bottom:1px solid {_C['line']};vertical-align:top;"
-_TH = f"padding:8px 10px;background:{_C['head']};color:{_C['muted']};font-size:12px;text-align:left;font-weight:600;"
-
-
-def _e(value: Any) -> str:
-    return html.escape(str(value), quote=True)
-
-
-def _pill(text: str, color: str, bg: str) -> str:
-    return (f'<span style="display:inline-block;padding:2px 8px;border-radius:10px;background:{bg};color:{color};'
-            f'font-size:12px;font-weight:600;white-space:nowrap;">{_e(text)}</span>')
-
-
-def _card(label: str, value: int, color: str, bg: str) -> str:
-    # Arka plan td'de (bgcolor): masaustu Outlook div arka planini her zaman cizmez.
-    return (f'<td width="25%" bgcolor="{bg}" style="background:{bg};border:4px solid #ffffff;border-radius:8px;'
-            f'padding:12px;text-align:center;"><div style="font-size:26px;font-weight:700;color:{color};">{value}</div>'
-            f'<div style="font-size:12px;color:{_C["muted"]};">{_e(label)}</div></td>')
-
-
-def _section(title: str, meta: str = "") -> str:
-    meta_html = f' <span style="font-size:12px;font-weight:400;color:{_C["muted"]};">{_e(meta)}</span>' if meta else ""
-    return (f'<div style="margin:24px 0 8px;font-size:16px;font-weight:700;color:{_C["text"]};">'
-            f'{_e(title)}{meta_html}</div>')
-
-
 def _name_html(name: str) -> str:
     """Imaj adi "nginx:1.24 (2e26275ed7a4)" -> ad + gri kisa digest (iki ayni etiketli imaj karismasin)."""
     m = _IMAGE_NAME_RE.match(name)
     if not m:
-        return _e(name)
-    return f'{_e(m.group(1))} <span style="color:{_C["muted"]};font-size:12px;">{_e(m.group(2))}</span>'
+        return eh.esc(name)
+    return f'{eh.esc(m.group(1))} {eh.muted(eh.esc(m.group(2)))}'
 
 
-def _critical_html(rows: List[CriticalRow]) -> str:
+def _critical_rows_html(rows: List[CriticalRow]) -> List[str]:
     if not rows:
-        return (f'<div style="padding:12px;background:{_C["green_bg"]};color:{_C["green"]};border-radius:8px;">'
-                'Acil kapatılması gereken açık yok.</div>')
-    out = [f'<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;">',
-           f'<tr><th width="24%" style="{_TH}">CVE</th><th width="38%" style="{_TH}">Kaynak</th>'
-           f'<th width="14%" style="{_TH}">CVSS</th><th width="24%" style="{_TH}">Durum</th></tr>']
+        return [eh.callout("Acil kapatılması gereken açık yok.", eh.C["green"], eh.C["green_bg"])]
+    table = []
     for r in rows[:CRITICAL_LIST_MAX]:
         item = r.item
         kind = SOURCE_KIND[r.key] + (f" · {r.packages} paket" if r.packages > 1 else "")
         cvss = f"{item.cvss:.1f}" if item.cvss is not None else "-"
         if item.kev:
-            cvss += "<br>" + _pill("aktif istismar", _C["red"], _C["red_bg"])
+            cvss += "<br>" + eh.pill("aktif istismar", eh.C["red"], eh.C["red_bg"])
         if item.overdue:
-            status = _pill(_status_text(item), _C["red"], _C["red_bg"])
+            status = eh.pill(_status_text(item), eh.C["red"], eh.C["red_bg"])
         elif item.due_soon:
-            status = _pill(_status_text(item), _C["amber"], _C["amber_bg"])
+            status = eh.pill(_status_text(item), eh.C["amber"], eh.C["amber_bg"])
         else:
-            status = f'<span style="color:{_C["muted"]};font-size:13px;">{_e(_status_text(item))}</span>'
-        out.append(
-            f'<tr><td style="{_TD}font-weight:600;white-space:nowrap;">{_e(r.vuln)}</td>'
-            f'<td style="{_TD}">{_name_html(r.source)}<div style="color:{_C["muted"]};font-size:12px;">{_e(kind)}</div></td>'
-            f'<td style="{_TD}white-space:nowrap;">{cvss}</td><td style="{_TD}">{status}</td></tr>')
-    out.append("</table>")
+            status = eh.muted(eh.esc(_status_text(item)), 13)
+        table.append([f'<b>{eh.esc(r.vuln)}</b>', f'{_name_html(r.source)}<br>{eh.muted(eh.esc(kind))}', cvss, status])
+    out = [eh.data_table((("CVE", 24, "left"), ("Kaynak", 36, "left"), ("CVSS", 16, "left"), ("Durum", 24, "left")), table)]
     if len(rows) > CRITICAL_LIST_MAX:
-        out.append(f'<div style="color:{_C["muted"]};font-size:13px;margin-top:6px;">… ve '
-                   f'{len(rows) - CRITICAL_LIST_MAX} açık daha (tamamı ekte ve panelde).</div>')
-    return "".join(out)
+        out.append(eh.row(eh.muted(f"… ve {len(rows) - CRITICAL_LIST_MAX} açık daha (tamamı ekte ve panelde).", 13),
+                          pad="6px 0 0 0"))
+    return out
 
 
-def _sources_html(counts: Dict[str, Any], key: str) -> str:
+def _sources_rows_html(counts: Dict[str, Any], key: str) -> List[str]:
     rows = _source_rows(counts, key)
     if not rows:
-        return f'<div style="color:{_C["muted"]};">Taramaya dahil kaynak yok.</div>'
-    out = [f'<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;">',
-           f'<tr><th width="58%" style="{_TH}">Kaynak</th><th width="14%" style="{_TH}text-align:right;">Açık</th>'
-           f'<th width="14%" style="{_TH}text-align:right;">Yeni</th>'
-           f'<th width="14%" style="{_TH}text-align:right;">Kapanan</th></tr>']
+        return [eh.row(eh.muted("Taramaya dahil kaynak yok.", 14))]
 
     def num(value: int, strong: bool = False, color: Optional[str] = None) -> str:
-        style = f"{_TD}text-align:right;"
         if not value:
-            style += f"color:{_C['muted']};"
-        elif color:
-            style += f"color:{color};font-weight:600;"
-        elif strong:
-            style += "font-weight:600;"
-        return f'<td style="{style}">{value}</td>'
+            return f'<span style="color:{eh.C["muted"]};">{value}</span>'
+        if color:
+            return f'<b style="color:{color};">{value}</b>'
+        return f"<b>{value}</b>" if strong else str(value)
 
+    table = []
     for r in rows[:SOURCE_LIST_MAX]:
         note = _source_note(r)
         extra = []
         if r["overdue"]:
-            extra.append(_pill(f"{r['overdue']} gecikmiş", _C["red"], _C["red_bg"]))
+            extra.append(eh.pill(f"{r['overdue']} gecikmiş", eh.C["red"], eh.C["red_bg"]))
         if note:
-            extra.append(_pill(note, _C["amber"], _C["amber_bg"]))
-        extra_html = f'<div style="margin-top:4px;">{" ".join(extra)}</div>' if extra else ""
-        out.append(f'<tr><td style="{_TD}">{_name_html(r["name"])}{extra_html}</td>'
-                   + num(r["open"], strong=True) + num(r["new"]) + num(r["closed"], color=_C["green"]) + "</tr>")
-    out.append("</table>")
+            extra.append(eh.pill(note, eh.C["amber"], eh.C["amber_bg"]))
+        extra_html = f'<br>{" ".join(extra)}' if extra else ""
+        table.append([f'{_name_html(r["name"])}{extra_html}', num(r["open"], strong=True), num(r["new"]),
+                      num(r["closed"], color=eh.C["green"])])
+    out = [eh.data_table((("Kaynak", 52, "left"), ("Açık", 16, "right"), ("Yeni", 16, "right"),
+                          ("Kapanan", 16, "right")), table)]
     if len(rows) > SOURCE_LIST_MAX:
-        out.append(f'<div style="color:{_C["muted"]};font-size:13px;margin-top:6px;">… ve '
-                   f'{len(rows) - SOURCE_LIST_MAX} kaynak daha (panelde).</div>')
-    return "".join(out)
+        out.append(eh.row(eh.muted(f"… ve {len(rows) - SOURCE_LIST_MAX} kaynak daha (panelde).", 13), pad="6px 0 0 0"))
+    return out
 
 
 def _email_html(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
                 attachment_name: Optional[str]) -> str:
+    """Masaustu Outlook dahil her istemcide ayni gorunen (tablo tabanli) gunluk ozet; bkz. core/email_html.py."""
     t = totals(counts)
     now = counts.get("now")
     when = f"{fmt_time(now, tz_name)} ({tz_label(tz_name)})" if now is not None else ""
     sub = " · ".join(p for p in (when, _period_text(counts),
-                                 _scope_short(counts.get("scope", "all"), bool(counts.get("owner_scope")))) if p)
-    late_color, late_bg = (_C["red"], _C["red_bg"]) if t["overdue"] else (_C["green"], _C["green_bg"])
-    parts = [
-        # Masaustu Outlook max-width bilmez: sabit genislikli orta tablo (telefonda width:100% ile daralir).
-        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">'
-        f'<table role="presentation" width="720" cellpadding="0" cellspacing="0" style="width:100%;max-width:720px;">'
-        f'<tr><td style="{_FONT}color:{_C["text"]};padding:16px;text-align:left;">',
-        f'<div style="font-size:22px;font-weight:700;">Günlük güvenlik özeti</div>',
-        f'<div style="font-size:13px;color:{_C["muted"]};margin-top:4px;">{_e(sub)}</div>',
-        '<table width="100%" cellpadding="0" cellspacing="0" style="margin-top:16px;"><tr>',
-        _card("Süresi geçmiş", t["overdue"], late_color, late_bg),
-        _card("Açık", t["open"], _C["text"], _C["head"]),
-        _card("Yeni", t["new"], _C["amber"] if t["new"] else _C["text"], _C["amber_bg"] if t["new"] else _C["head"]),
-        _card("Kapanan", t["closed"], _C["green"] if t["closed"] else _C["text"],
-              _C["green_bg"] if t["closed"] else _C["head"]),
-        "</tr></table>",
-        f'<div style="margin-top:10px;font-size:14px;">{"<br>".join(_e(s) for s in _status_lines(counts))}</div>',
-        _section("Acil kapatılması gerekenler"),
-        _critical_html(critical_rows(counts)),
+                                 _scope_short(counts.get("scope", "all"), bool(counts.get("owner_scope")),
+                                              counts.get("min_cvss", HIGH_CVSS_MIN))) if p)
+    c = eh.C
+    late_color, late_bg = (c["red"], c["red_bg"]) if t["overdue"] else (c["green"], c["green_bg"])
+    rows: List[str] = [
+        eh.row(eh.muted(eh.esc(sub), 13), pad="0 0 14px 0"),
+        eh.stat_cards([
+            ("Süresi geçmiş", t["overdue"], late_color, late_bg),
+            ("Açık", t["open"], c["text"], c["head"]),
+            ("Yeni", t["new"], c["amber"] if t["new"] else c["text"], c["amber_bg"] if t["new"] else c["head"]),
+            ("Kapanan", t["closed"], c["green"] if t["closed"] else c["text"], c["green_bg"] if t["closed"] else c["head"]),
+        ]),
+        eh.row("<br>".join(eh.esc(s) for s in _status_lines(counts)), pad="12px 0 0 0"),
+        eh.heading("Acil kapatılması gerekenler"),
+        *_critical_rows_html(critical_rows(counts)),
     ]
     for key in EMAIL_CATEGORY_ORDER:
         if counts.get(key) is not None:
-            parts += [_section(CATEGORY_LABELS[key], _category_meta(counts, key, tz_name)), _sources_html(counts, key)]
+            rows += [eh.heading(CATEGORY_LABELS[key], _category_meta(counts, key, tz_name)), *_sources_rows_html(counts, key)]
     warnings = _warnings(counts)
     if warnings:
-        parts.append(f'<div style="margin-top:24px;padding:12px;background:{_C["amber_bg"]};color:{_C["amber"]};'
-                     f'border-radius:8px;font-size:14px;"><b>Dikkat</b><br>{"<br>".join(_e(w) for w in warnings)}</div>')
-    footer = []
+        rows += [eh.spacer(20), eh.callout("<b>Dikkat</b><br>" + "<br>".join(eh.esc(w) for w in warnings),
+                                           c["amber"], c["amber_bg"])]
     link = _panel_link(panel_url)
-    if link and link.startswith(("http://", "https://")):
-        footer.append(f'<a href="{_e(link)}" style="display:inline-block;background:{_C["blue"]};color:#ffffff;'
-                      f'text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;">Panelde aç</a>')
-    else:
-        footer.append(f'<div style="color:{_C["muted"]};">Panel linki ayarlanmadı (panel → Bildirimler → Panel adresi).</div>')
+    notes = []
+    if not (link and link.startswith(("http://", "https://"))):
+        notes.append(eh.esc("Panel linki ayarlanmadı (panel → Bildirim ayarları → Panel adresi)."))
     if attachment_name:
-        footer.append(f'<div style="margin-top:10px;">Tüm açıklar ekteki Excel dosyasında: <b>{_e(attachment_name)}</b></div>')
-    footer.append(f'<div style="margin-top:10px;font-size:12px;color:{_C["muted"]};">'
-                  f'{_e(_sla_text(counts.get("sla_days")))}.</div>')
-    parts.append(f'<div style="margin-top:28px;padding-top:16px;border-top:1px solid {_C["line"]};">{"".join(footer)}</div>')
-    parts.append("</td></tr></table></td></tr></table>")
-    return ('<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
-            f'<body style="margin:0;background:#ffffff;">{"".join(parts)}</body></html>')
+        notes.append(f"Tüm açıklar ekteki Excel dosyasında: <b>{eh.esc(attachment_name)}</b>")
+    notes.append(eh.esc(_sla_text(counts.get("sla_days"))) + ".")
+    rows += eh.footer_rows(link=link, link_label="Panelde aç", notes=notes)
+    preheader = f"{t['overdue']} süresi geçmiş · {t['open']} açık · {t['new']} yeni · {t['closed']} kapanan"
+    return eh.document(rows, title="Günlük güvenlik özeti", preheader=preheader, header_title="Günlük güvenlik özeti")
 
 
 def build_digest(

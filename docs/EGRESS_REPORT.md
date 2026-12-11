@@ -44,6 +44,10 @@ installation access token yenileme çağrısı da gözlendi
 > host'una çıkar (`orchestrator/connections.py`): `GET /user` (token sahibi + bitiş tarihi başlığı),
 > `GET /user/repos` (keşif), `GET /repos/{owner}/{repo}` (liste modu); değişim kontrolü aynı GraphQL batch sorgusudur.
 > Bu çağrılar A5 denetim sürücüsünde `github_connection` akışıdır (`tools/egress_audit_driver.py`).
+>
+> **2026-12-11 -- otomatik sahip atama:** `orchestrator/owner_sync.py` repo başına bir `GET /repos/{owner}/{repo}/contributors`
+> çağrısı yapar (aynı host `api.github.com`, aynı kimlik: App / bağlantı token'ı / eski PAT; okuma izni yeter, repo başına
+> 24 saatte bir). Dönenlerden yalnız herkese açık kullanıcı adı + commit sayısı saklanır; e-posta ve ad saklanmaz.
 
 ## Gözlenen pencere 2: günlük mirror sync (elle tetiklendi)
 

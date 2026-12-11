@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header"><h2>{{ _("Varlıklar") }}</h2></div>
 {{ assets_nav("/repositories") }}
-{% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
+{% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 {% if user.role == "admin" %}
 {#- GitHub baglantilari (2026-12-11): tek token'la cok repo. Repolar nasil eklenirse eklensin AYNI kurala gore
@@ -17,7 +17,7 @@
     <thead><tr><th class="col-num">#</th><th>{{ _("Bağlantı") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Taranan repo") }}</th><th>{{ _("Token") }}</th><th>{{ _("Son senkron") }}</th></tr></thead>
     <tbody>
     {% for s in connections %}{% set c = s.conn %}
-      <tr class="row-link" data-href="/repositories/connections/{{ c.id }}">
+      <tr class="row-link" data-href="/repositories/connections/{{ c.id }}" data-live="conn-{{ c.id }}">
         <td class="col-num">{{ loop.index }}</td>
         <td><a class="row-link-target" href="/repositories/connections/{{ c.id }}">{{ c.name }}</a>
           <div class="hint">{% if c.mode == "list" %}{{ _("Repo listesi") }}{% else %}{{ _("Token'ın gördüğü repolar") }}{% if c.owner_filter %} ({{ c.owner_filter }}){% endif %}{% endif %}</div></td>
@@ -128,7 +128,7 @@
   {{ _("Yeni commit'ler %(every)s kontrol edilir; yeni commit'i olan repo hemen taranır.", every=scan_policy.poll_hours | every) }}
   {%- endif %} {{ _("\"Şimdi tara\" her zaman hemen tarar.") }} <a href="/schedule#repo-policy">{{ _("Tarama planı") }}</a>
 </p>
-<div class="table-wrap"{% if auto_refresh %} data-auto-refresh="3"{% endif %}>
+<div class="table-wrap" id="repo-table"{% if auto_refresh %} data-auto-refresh="3" data-live-done="{{ _('Arka plandaki taramalar tamamlandı; tablo güncellendi.') }}"{% endif %}>
 <table>
   <thead>
     <tr>
@@ -156,7 +156,7 @@
       <td>{{ r.visibility }}</td>
       <td>{{ r.default_branch }}</td>
       <td><code class="secret">{{ (r.last_seen_sha or "-")[:12] }}</code></td>
-      <td>
+      <td data-live="repo-status-{{ r.github_repo_id }}">
         {# Tarama politikasi + canli tarama durumu AYNI konuya ait -- ayri
            sutunlara dagitmak yerine tek bir dikey yiginda. #}
         <div class="cell-stack">
@@ -185,7 +185,7 @@
           {% endif %}
         </div>
       </td>
-      <td>{% set n = trigger_status.get(r.github_repo_id, {}).get("open_findings", 0) %}{% if n %}<strong>{{ n | num }}</strong>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td data-live="repo-open-{{ r.github_repo_id }}">{% set n = trigger_status.get(r.github_repo_id, {}).get("open_findings", 0) %}{% if n %}<a href="/findings?repo={{ r.github_repo_id }}&amp;view=all" title="{{ _('Bu reponun tüm açık bulguları') }}"><strong>{{ n | num }}</strong></a>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td class="cell-actions">
         <div class="row-actions">
           {% if can_trigger and r.is_active and not r.scan_excluded %}
@@ -210,6 +210,8 @@
           <details class="popover row-menu">
             <summary class="btn-icon" title="{{ _('Diğer işlemler') }}" aria-label="{{ _('Diğer işlemler') }}">&ctdot;</summary>
             <div class="popover-panel" role="menu">
+              <a class="menu-option" href="/findings?repo={{ r.github_repo_id }}&amp;view=all">{{ _("Tüm bulgularını gör") }}</a>
+              <a class="menu-option" href="/secrets?repo={{ r.github_repo_id }}">{{ _("Secret bulgularını gör") }}</a>
               <a class="menu-option" href="/remediation-brief.md?source=repo&repo={{ r.github_repo_id }}" title="{{ _('Açıkların nasıl kapatılacağını planlaması için bir yapay zeka aracına verilecek Markdown dosyası') }}">{{ _("Yapay zeka brifi (.md)") }}</a>
               {% if user.role == "admin" and r.discovered_via == "connection" and r.connection_id in connection_names %}
               <a class="menu-option" href="/repositories/connections/{{ r.connection_id }}">{{ _("Bağlantıya git") }}</a>

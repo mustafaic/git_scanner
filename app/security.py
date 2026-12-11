@@ -36,4 +36,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
+        if request.url.path.startswith("/static/"):
+            # Surumlu adres (?v=<icerik ozeti>, app/deps.py asset_url) degismez: uzun onbellek guvenli. Surumsuz
+            # istek her seferinde sunucuya sorulur (ETag ile 304) -- tarayici eski CSS/JS'i sezgisel olarak gunlerce
+            # tutmasin (2026-12-11: Chrome yeni kurulumda eski menus.js'i kullaniyordu, "..." menusu acilmiyordu).
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable" if request.query_params.get("v") else "no-cache")
         return response

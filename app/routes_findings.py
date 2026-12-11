@@ -16,6 +16,7 @@ from starlette.requests import Request
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
+from app.finding_sources import repo_source, source_clause
 from app.list_filters import SCA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from app.list_sort import resolve_sort
 from core.access import scope_for_user
@@ -43,25 +44,30 @@ FINDINGS_PAGE_SIZE = 100
 _LIST_SORT_COLUMNS = {
     "package": Finding.package_name, "cve": Finding.canonical_vulnerability_id,
     "severity": Finding.severity_cvss_score, "status": Finding.lifecycle_status,
-    "fix": fix_sort_expr(Finding),
+    "fix": fix_sort_expr(Finding), "first_seen": Finding.first_seen_at,
 }
 
 
 @router.get("/findings")
 def list_findings(
     request: Request, status: str = "", view: str = "", show: str = "", q: str = "", page: int = 1,
-    sev: str = "", fix: str = "", kev: str = "", sort: str = "", dir: str = "desc",
+    sev: str = "", fix: str = "", kev: str = "", cvss: str = "", repo: str = "", sort: str = "", dir: str = "desc",
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
-    query = select(Finding).where(scope_for_user(db, user).clause(Finding))
+    scope = scope_for_user(db, user)
+    query = select(Finding).where(scope.clause(Finding))
     if status:
         query = query.where(Finding.lifecycle_status == status)
     else:
         # Varsayilan gorunum: sadece acik/aktif olanlar.
         query = query.where(Finding.lifecycle_status.in_(["OPEN", "IN_PROGRESS", "REOPENED"]))
     # Gorunum (varsayilan: aksiyon alinabilir) + sutun filtreleri: bkz. app/list_filters.py.
-    filters = parse_filters(view, show, sev, fix, kev, q, SCA_FIX_VALUES)
+    filters = parse_filters(view, show, sev, fix, kev, q, SCA_FIX_VALUES, cvss=cvss,
+                            source=repo_source(db, scope, repo))
+    chosen = source_clause(filters.source, Finding.repo_id)
+    if chosen is not None:
+        query = query.where(chosen)
     query = apply_filters(db, query, Finding, filters)
     total = filters.counts[filters.view]
     sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)

@@ -229,7 +229,7 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
     _put(ws, 1, 1, "Günlük Güvenlik Özeti", font=_TITLE_FONT)
     _put(ws, 2, 1, f"Rapor zamanı: {fmt_time(now, tz_name)} ({tz_label(tz_name)})", font=_MUTED_FONT)
     _put(ws, 3, 1, f"Kapsanan dönem: {fmt_time(since, tz_name)} – {fmt_time(now, tz_name)}", font=_MUTED_FONT)
-    _put(ws, 4, 1, _scope_line(counts.get("scope", "all"), bool(counts.get("owner_scope"))), font=_MUTED_FONT)
+    _put(ws, 4, 1, _scope_line(counts.get("scope", "all"), bool(counts.get("owner_scope")), counts.get("min_cvss", 7.0)), font=_MUTED_FONT)
     row = 5
     if panel_url:
         link = f"{panel_url.rstrip('/')}/"
@@ -257,7 +257,7 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
         row += 1
 
     row += 1
-    _put(ws, row, 1, "KATEGORİLER (CVSS 7 ve üzeri)", font=_SECTION_FONT)
+    _put(ws, row, 1, f"KATEGORİLER (CVSS {counts.get('min_cvss', 7.0):g} ve üzeri)", font=_SECTION_FONT)
     row += 1
     _header(ws, row, ["Kategori", "Hâlâ açık", "Hedef süresi geçmiş", "Kritik", "Yeni (dönemde)", "Kapanan (dönemde)",
                       "Yaması yeni yayımlanan", "Taranan / toplam kaynak"])

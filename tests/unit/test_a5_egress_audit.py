@@ -80,6 +80,7 @@ def test_every_outbound_call_site_is_known_to_the_audit():
     audited = {
         "core/notifications.py", "orchestrator/connections.py", "orchestrator/discovery.py", "orchestrator/extraction.py", "orchestrator/github_auth.py",
         "orchestrator/image_refs.py", "orchestrator/main.py", "orchestrator/manifest_extract.py", "orchestrator/mirror.py",
+        "orchestrator/owner_sync.py",
         "orchestrator/refs.py", "orchestrator/sync.py", "orchestrator/triggers.py",
     }
     # EGRESS_REPORT.md A5'te "denetim disi" olarak aciklananlar.

@@ -2,7 +2,7 @@
 {% from "_macros.html" import confirm_action %}
 {% block content %}
 <div class="page-header"><h2>{{ _("Kullanıcılar") }}</h2></div>
-{% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
+{% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 <details class="card disclosure"{% if error %} open{% endif %}>
   <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("Yeni kullanıcı oluştur") }}</summary>

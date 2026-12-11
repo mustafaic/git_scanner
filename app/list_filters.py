@@ -5,9 +5,16 @@ basligindaki filtre menusu, hucredeki rozete tiklama ve filtre cubugu ayni seyi 
 Parametreler:
   view : actionable (CVSS >= 7 VE yama var) | risk (CVSS >= 7 / KEV / skorsuz) | all
   sev  : ge7 | critical | high | medium | low   (rozet esikleri app/deps.py severity_badge ile ayni)
-  fix  : PATCH_AVAILABLE | NO_FIX_YET | FIX_UNKNOWN | WONT_FIX (| CONSTRAINT_BLOCKED | WORKAROUND, SCA)
-  kev  : 1
+  fix  : PATCHED (yama var) | UNPATCHED (yama yok: yama var DISINDAKI her durum) |
+         PATCH_AVAILABLE | NO_FIX_YET | FIX_UNKNOWN | WONT_FIX (| CONSTRAINT_BLOCKED | WORKAROUND, SCA)
+  kev  : 1 (KEV listesinde, aktif somurulen) | 0 (KEV listesinde degil)
+  cvss : alt sinir, 0-10 arasi ondalik (ör. 7.5 -> CVSS >= 7.5; skoru olmayanlar elenir)
   q    : paket adi / CVE / takma ad serbest metni
+  repo / host / image : kaynak (route'un kendi kaynak turu; bkz. SourceFilter)
+  sort : sutun ya da "sutun:yon" (filtre cubugundaki "Sirala" secimi tek alanla yonu de tasir)
+
+2026-12-11 kullanici istegi: yama var/yok, KEV var/yok, serbest CVSS alt siniri, CVSS artan/azalan siralama ve
+kaynak (repo/sunucu/imaj) secimi TUM bulgu listelerinde ayni sekilde calisir.
 
 Gorunum kurali: URL'de `view` YOKSA ve hicbir acik filtre (sev/fix/kev/q) yoksa gorunum
 "actionable" (varsayilan, 2026-12-06 kullanici karari). Acik bir filtre girilmisse ve `view`
@@ -39,8 +46,26 @@ FIX_LABELS = {
     "PATCH_AVAILABLE": N_("Yama var"), "NO_FIX_YET": N_("Henüz yama yok"), "FIX_UNKNOWN": N_("Bilinmiyor"),
     "WONT_FIX": N_("Düzeltilmeyecek"), "CONSTRAINT_BLOCKED": N_("Sürüm kısıtı"), "WORKAROUND": N_("Geçici çözüm var"),
 }
+# Ozet secenekler: "yama var mi yok mu" tek tikla. UNPATCHED = PATCH_AVAILABLE disindaki her durum (skorsuz/bos dahil).
+FIX_PATCHED = "PATCHED"
+FIX_UNPATCHED = "UNPATCHED"
+FIX_GROUP_LABELS = {FIX_PATCHED: N_("Yaması olanlar"), FIX_UNPATCHED: N_("Yaması olmayanlar")}
 INFRA_FIX_VALUES = ("PATCH_AVAILABLE", "NO_FIX_YET", "FIX_UNKNOWN", "WONT_FIX")
 SCA_FIX_VALUES = tuple(FIX_LABELS)
+
+KEV_LABELS = {"1": N_("KEV listesinde (aktif sömürülen)"), "0": N_("KEV listesinde değil")}
+KEV_CHIP_LABELS = {"1": N_("aktif sömürülen"), "0": N_("listede değil")}
+
+# "Sirala" secimi (filtre cubugu): deger "sutun:yon". "" = listenin varsayilani (KEV once, sonra CVSS azalan).
+SORT_OPTIONS = (
+    ("", N_("Önerilen (KEV önce, CVSS yüksekten)")),
+    ("severity:desc", N_("CVSS: yüksekten düşüğe")),
+    ("severity:asc", N_("CVSS: düşükten yükseğe")),
+    ("first_seen:desc", N_("En yeni bulgu önce")),
+    ("first_seen:asc", N_("En eski bulgu önce")),
+    ("fix:asc", N_("Önce yaması olanlar")),
+    ("package:asc", N_("Paket adı (A-Z)")),
+)
 
 # Etiketler Turkce kaynak metindir; sablonlar `tr()` ile arayuz diline cevirir.
 VIEW_LABELS = {"actionable": N_("Aksiyon alınabilir"), "risk": N_("Yüksek risk"), "all": N_("Tümü")}
@@ -92,6 +117,26 @@ def fix_sort_expr(model: Any):
     return case(*[(model.fix_status == key, rank) for key, rank in _FIX_ORDER.items()], else_=9)
 
 
+def fix_clause(model: Any, fix: str):
+    if fix == FIX_PATCHED:
+        return model.fix_status == "PATCH_AVAILABLE"
+    if fix == FIX_UNPATCHED:
+        return (model.fix_status != "PATCH_AVAILABLE") | model.fix_status.is_(None)
+    return model.fix_status == fix
+
+
+def parse_cvss(raw: Any) -> Optional[float]:
+    """'7,5' / '7.5' -> 7.5; aralik disi ya da sayi olmayan deger -> None (filtre yok)."""
+    text = str(raw or "").strip().replace(",", ".")
+    if not text:
+        return None
+    try:
+        value = round(float(text), 1)
+    except ValueError:
+        return None
+    return value if 0.0 < value <= 10.0 else None
+
+
 def view_clause(model: Any, view: str):
     if view == "actionable":
         return actionable_clause(model)
@@ -111,36 +156,81 @@ class Chip:
 
 
 @dataclass
+class SourceFilter:
+    """Kaynak secimi (repo / sunucu / imaj). `param`: URL parametresi; `value`: secili deger (bos = hepsi);
+    `options`: [(deger, etiket)] -- yalniz kullanicinin kapsamindaki kaynaklar."""
+    param: str
+    name: str
+    value: str = ""
+    options: List[Tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        return next((text for value, text in self.options if value == self.value), self.value)
+
+
+@dataclass
 class FilterState:
     view: str
     view_explicit: bool
     sev: str = ""
     fix: str = ""
-    kev: bool = False
+    kev: str = ""  # "1" = KEV'de, "0" = KEV'de degil, "" = hepsi
     q: str = ""
+    cvss: Optional[float] = None
     counts: Dict[str, int] = field(default_factory=dict)
     fix_values: Tuple[str, ...] = INFRA_FIX_VALUES
+    source: Optional[SourceFilter] = None
 
     @property
     def has_explicit(self) -> bool:
-        return bool(self.sev or self.fix or self.kev or self.q)
+        return bool(self.sev or self.fix or self.kev or self.q or self.cvss is not None
+                    or (self.source and self.source.value))
+
+    @property
+    def cvss_text(self) -> str:
+        return f"{self.cvss:g}" if self.cvss is not None else ""
 
     @property
     def chips(self) -> List[Chip]:
         out: List[Chip] = []
+        if self.source and self.source.value:
+            out.append(Chip(self.source.param, self.source.name, self.source.label, translate=False))
         if self.sev:
             out.append(Chip("sev", N_("Önem"), SEV_LABELS[self.sev]))
+        if self.cvss is not None:
+            out.append(Chip("cvss", "CVSS", f"≥ {self.cvss:g}", translate=False))
         if self.fix:
-            out.append(Chip("fix", N_("Yama"), FIX_LABELS.get(self.fix, self.fix)))
+            out.append(Chip("fix", N_("Yama"), FIX_GROUP_LABELS.get(self.fix) or FIX_LABELS.get(self.fix, self.fix)))
         if self.kev:
-            out.append(Chip("kev", "KEV", N_("aktif sömürülen")))
+            out.append(Chip("kev", "KEV", KEV_CHIP_LABELS[self.kev]))
         if self.q:
             out.append(Chip("q", N_("Arama"), self.q, translate=False))
         return out
 
     @property
+    def clear_params(self) -> Dict[str, None]:
+        """"Filtreleri temizle" linki icin kaldirilacak parametreler."""
+        params = dict.fromkeys(("sev", "fix", "kev", "q", "cvss"))
+        if self.source:
+            params[self.source.param] = None
+        return params
+
+    @property
     def fix_options(self) -> List[Tuple[str, str]]:
         return [(value, FIX_LABELS[value]) for value in self.fix_values]
+
+    @property
+    def fix_group_options(self) -> List[Tuple[str, str]]:
+        return list(FIX_GROUP_LABELS.items())
+
+    @property
+    def kev_options(self) -> List[Tuple[str, str]]:
+        return list(KEV_LABELS.items())
+
+    @property
+    def sort_options(self) -> List[Tuple[str, str]]:
+        return list(SORT_OPTIONS)
 
     @property
     def sev_options(self) -> List[Tuple[str, str]]:
@@ -148,12 +238,16 @@ class FilterState:
 
 
 def parse_filters(view: str = "", show: str = "", sev: str = "", fix: str = "", kev: str = "", q: str = "",
-                  fix_values: Tuple[str, ...] = INFRA_FIX_VALUES) -> FilterState:
+                  fix_values: Tuple[str, ...] = INFRA_FIX_VALUES, cvss: str = "",
+                  source: Optional[SourceFilter] = None) -> FilterState:
     sev = sev if sev in SEV_RANGES else ""
-    fix = fix if fix in fix_values else ""
+    fix = fix if fix in fix_values or fix in FIX_GROUP_LABELS else ""
+    kev = "1" if kev in ("1", "true", "on") else "0" if kev in ("0", "false", "off") else ""
     q = (q or "").strip()
-    state = FilterState(view="", view_explicit=False, sev=sev, fix=fix, kev=kev in ("1", "true", "on"), q=q,
-                        fix_values=fix_values)
+    if source is not None and source.value not in {value for value, _text in source.options}:
+        source.value = ""
+    state = FilterState(view="", view_explicit=False, sev=sev, fix=fix, kev=kev, q=q, cvss=parse_cvss(cvss),
+                        fix_values=fix_values, source=source)
     if view in VIEWS:
         state.view, state.view_explicit = view, True
     elif show == "all":
@@ -167,17 +261,21 @@ def _explicit_where(model: Any, state: FilterState) -> list:
     where = []
     if state.sev:
         where.append(sev_clause(model, state.sev))
+    if state.cvss is not None:
+        where.append(model.severity_cvss_score.is_not(None) & (model.severity_cvss_score >= state.cvss))
     if state.fix:
-        where.append(model.fix_status == state.fix)
-    if state.kev:
+        where.append(fix_clause(model, state.fix))
+    if state.kev == "1":
         where.append(model.kev.is_(True))
+    elif state.kev == "0":
+        where.append(model.kev.is_not(True))
     if state.q:
         where.append(search_clause(model, state.q))
     return where
 
 
 def apply_filters(db: DbSession, query: Any, model: Any, state: FilterState) -> Any:
-    """`query` (durum/sunucu/imaj kapsami zaten uygulanmis) uzerine acik filtreleri ve
+    """`query` (durum/sunucu/imaj kapsami ve KAYNAK secimi zaten uygulanmis) uzerine acik filtreleri ve
     gorunumu uygular; her gorunum sekmesi icin (acik filtreler dahil) sayilari doldurur."""
     query = query.where(*_explicit_where(model, state)) if state.has_explicit else query
     counts: Dict[str, int] = {}

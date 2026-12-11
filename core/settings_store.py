@@ -79,12 +79,30 @@ DEFAULT_TEAMS: dict[str, Any] = {
 #   email_format : "text" = yalniz ozet metni | "both" = ozet metni + ayrinti listesi eki (tek .md dosyasi,
 #                  core/digest_report.py). Eski "md" degeri "both" olarak okunur.
 #                  Teams webhook dosya eki tasiyamaz: Teams'e her zaman kisa metin gider.
+#   critical_min_cvss : ANINDA bildirim esigi (kritik repo / imaj / sunucu bulgusu): CVSS >= bu deger. Varsayilan 9.
+#   kev_always        : True = KEV listesindeki (aktif somurulen) bulgu skoru esigin altinda da bildirilir.
+#   digest_min_cvss   : gunluk ozetin kapsadigi acik/kapanan sayilarinin CVSS alt siniri. Varsayilan 7.
+#   (2026-12-11 kullanici istegi: "biri 7.5 isteyebilir, biri duz 8 ve uzeri" -> 0.1 adimli, 0.1-10 arasi.)
 NOTIFICATION_RULES_KEY = "notification_rules"
 SCOPE_ALL = "all"
 SCOPE_PATCHABLE = "patchable"
 NOTIFICATION_SCOPES = (SCOPE_ALL, SCOPE_PATCHABLE)
 EMAIL_FORMATS = ("text", "both")
-DEFAULT_NOTIFICATION_RULES: dict[str, Any] = {"scope": SCOPE_ALL, "email_format": "both"}
+DEFAULT_CRITICAL_MIN_CVSS = 9.0
+DEFAULT_DIGEST_MIN_CVSS = 7.0
+DEFAULT_NOTIFICATION_RULES: dict[str, Any] = {
+    "scope": SCOPE_ALL, "email_format": "both", "critical_min_cvss": DEFAULT_CRITICAL_MIN_CVSS,
+    "kev_always": True, "digest_min_cvss": DEFAULT_DIGEST_MIN_CVSS,
+}
+
+
+def parse_cvss_threshold(value: Any) -> Optional[float]:
+    """'7,5' / '7.5' / 7.5 -> 7.5 (0.1 hassasiyet); 0.1-10 disi ya da sayi degil -> None."""
+    try:
+        number = round(float(str(value).strip().replace(",", ".")), 1)
+    except (TypeError, ValueError):
+        return None
+    return number if 0.1 <= number <= 10.0 else None
 
 
 def notification_rules(session: Session) -> dict[str, Any]:
@@ -94,6 +112,9 @@ def notification_rules(session: Session) -> dict[str, Any]:
         rules["scope"] = SCOPE_ALL
     if rules["email_format"] not in EMAIL_FORMATS:
         rules["email_format"] = "both"
+    rules["critical_min_cvss"] = parse_cvss_threshold(rules["critical_min_cvss"]) or DEFAULT_CRITICAL_MIN_CVSS
+    rules["digest_min_cvss"] = parse_cvss_threshold(rules["digest_min_cvss"]) or DEFAULT_DIGEST_MIN_CVSS
+    rules["kev_always"] = rules["kev_always"] is not False
     return rules
 
 

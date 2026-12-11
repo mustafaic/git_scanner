@@ -38,8 +38,8 @@ from core.finding_model import (
 from core.lockfile_parser import ParsedComponent
 from core.enrichment import enrich_findings
 from core.config import load_settings
-from core.infra_notifications import sca_email_text
-from core.settings_store import effective_panel_url
+from core.infra_notifications import sca_email_html, sca_email_text
+from core.settings_store import effective_panel_url, notification_rules
 from core.models import DEFAULT_REF, AdvisoryMirrorSync, ComponentSnapshot, Finding, Repository, ScanRun
 from core.access import KIND_REPO, recipients_for
 from core.notifications import (
@@ -140,10 +140,13 @@ def _notify_critical_sca_findings(
     if not created_findings or (not (smtp_settings and notify_recipients) and not teams_settings):
         return
     config = load_settings()
+    rules = notification_rules(session)
     repo_names: Dict[int, str] = {}
     for finding in created_findings:
         cvss = float(finding.severity_cvss_score) if finding.severity_cvss_score is not None else None
-        if not should_notify_critical_sca(kev=finding.kev, cvss_score=cvss, is_baseline=finding.baseline):
+        if not should_notify_critical_sca(kev=finding.kev, cvss_score=cvss, is_baseline=finding.baseline,
+                                          critical_cvss_threshold=rules["critical_min_cvss"],
+                                          kev_always=rules["kev_always"]):
             continue
         # "Yalniz yamasi yayimlanmislar" kapsami: yamasiz bulgu simdi gonderilmez; yama cikinca
         # core/infra_notifications.py::notify_sca_fix_published ayni dedup anahtariyla gonderir.
@@ -158,6 +161,8 @@ def _notify_critical_sca_findings(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}",
                 channel=CHANNEL_EMAIL, recipients=recipients_for(notify_recipients, KIND_REPO, finding.repo_id),
                 subject=subject, body=body, smtp_settings=smtp_settings,
+                html=sca_email_html(finding, repo_names[finding.repo_id],
+                                    effective_panel_url(session, config.panel_base_url), tz_name=config.display_timezone),
             )
         if teams_settings and teams_settings.wants_fix(finding.fix_status):
             teams_text = build_minimal_teams_text(EVENT_CRITICAL_SCA_FINDING)

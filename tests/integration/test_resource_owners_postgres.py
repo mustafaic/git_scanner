@@ -370,7 +370,7 @@ def test_infra_alerts_go_to_owners_only_for_their_resources(db, monkeypatch):
     db.query(HostFinding).update({"baseline": False})
     db.commit()
     box = []
-    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body: box.append((to, body)))
+    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body, html=None: box.append((to, body)))
     smtp = SmtpSettings("smtp.corp.example", 25, False, "scanner@corp.example")
     audience = Audience(["sec@corp.example"], owner_recipients(db, ["corp.example"]))
     notify_infra(db, smtp, audience, None, "https://panel.corp.example")

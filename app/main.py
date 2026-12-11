@@ -33,6 +33,8 @@ from app import (
     routes_health,
     routes_hosts,
     routes_infra,
+    routes_my_resources,
+    routes_owners,
     routes_notifications,
     routes_repos,
     routes_scan_history,
@@ -65,6 +67,8 @@ app.include_router(routes_dashboard.router)
 app.include_router(routes_scan_history.router)
 app.include_router(routes_analytics.router)
 app.include_router(routes_health.router)
+app.include_router(routes_my_resources.router)
+app.include_router(routes_owners.router)
 # GitHub baglantilari: sabit "/repositories/connections/..." yollari repo_id parametreli yollardan ONCE.
 app.include_router(routes_connections.router)
 app.include_router(routes_repos.router)

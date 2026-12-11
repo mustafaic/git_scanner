@@ -418,7 +418,7 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
   sunucularda çalışan imajlar otomatik dahildir. Hiç kaynak atanmamış
   görüntüleyici hiçbir veri görmez. E-posta adresi girilen görüntüleyici,
   kendi kaynaklarındaki kritik bulguları ve yalnız kendi kaynaklarını
-  kapsayan günlük özeti alır (Bildirimler sayfasındaki olay seçimi ve kapsam
+  kapsayan günlük özeti alır (Bildirim ayarları sayfasındaki olay seçimi, kapsam ve CVSS eşikleri
   geçerlidir; kişi kendi sayfasından kapatabilir).
 - Yetki kontrolü **sunucu tarafında** zorlanır; arayüzde bir düğmeyi
   saklamakla yetinilmez (doğrudan istek atmak da 403 döner, bu testlerle
@@ -449,13 +449,39 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
   lockfile'ı olmayanlar, başarısız taramalar, sahibi atanmamış repolar.
   Bir güvenlik aracının kendi kapsama boşluklarını göstermesi, sessizce
   atlamasından iyidir.
-- **Bildirimler** — Kritik bulgu (KEV veya CVSS ≥ 9) ve yeni sır bulgusu
-  **anında**; geri kalan her şey **günlük tek bir özet** içinde. Aynı olay
+- **Bildirimler** (menüde *Bildirim ayarları*) — Kritik bulgu (KEV veya CVSS
+  ≥ 9; eşik panelden 0.1 adımla değiştirilir, ör. 7.5 ya da 8) ve yeni sır
+  bulgusu **anında**; geri kalan her şey **günlük tek bir özet** içinde
+  (özet eşiği varsayılan CVSS 7, o da ayarlanır; KEV'in eşikten bağımsız
+  bildirilmesi bir seçenektir). Aynı olay
   için aynı kişiye iki kez bildirim gitmesi veritabanı seviyesinde
   engellenir. Kanallar: şirket içi e-posta (SMTP) ve isteğe bağlı Microsoft
   Teams. Teams'e gönderilen mesaj **her zaman minimaldir** (yalnızca
   sayılar + panel bağlantısı); repo/paket/CVE/sır detayı Teams'e **asla**
   gönderilmez.
+- **Bulgu filtreleri** (2026-12-11) — Tüm bulgu listelerinde (repo, imaj,
+  sunucu ve sunucu/imaj detayı) aynı filtre çubuğu: kaynak (tek bir repo /
+  imaj / sunucu), paket ya da CVE araması, önem, **en az CVSS** (ör. 7.5),
+  **yama var / yok**, **KEV var / yok** ve sıralama (CVSS yüksekten düşüğe /
+  düşükten yükseğe, en yeni, önce yaması olanlar). Seçimler adres satırında
+  durur; link paylaşılabilir. Görüntüleyici kapsamı dışındaki bir kaynağı
+  adresten de seçemez.
+- **Kaynaklarım** (2026-12-11) — Kişinin sorumlu olduğu her repo, Docker
+  imajı ve sunucu için açık bulgu sayıları (kritik, yüksek, KEV, yaması
+  olan); satıra tıklamak o kaynağın tüm bulgularını açar. Atanan repo ve
+  sunucuların imajları "repo/sunucu üzerinden" diye kendiliğinden listelenir.
+  Kaynak ataması otomatik değildir: yönetici *Kullanıcılar → Kaynaklar*
+  ekranında işaretler.
+- **Otomatik sahip atama** (2026-12-11, *Sahip atama* sayfası, yalnız yönetici) — Bir repoda en çok commit atan
+  kişi o reponun sahibi olur. Sistem repo başına GitHub'ın katkıda bulunanlar listesini okur (kullanıcı adı + commit
+  sayısı; e-posta/ad saklanmaz, bot hesapları sayılmaz) ve kullanıcının GitHub adıyla panel kullanıcısını eşler;
+  eşleşmeyen yazarlar listelenir, açılır listeden tek tıkla eşlenir. Üç mod: *Kapalı*, *Öneri* (sistem önerir,
+  yönetici repo başına ya da toplu onaylar; önerilen başlangıç) ve *Otomatik*. Kurallar: elle yapılan atama her
+  zaman kazanır (elle sahibi olan repoya otomatik atama dokunmaz); yönetici otomatik sahibi kaldırırsa repo kilitlenir;
+  en çok commit atan panelde kayıtlı değilse (ayrılmış / harici) sıradaki eşleşen kişiye bakılır (kapatılabilir);
+  en az commit sayısı eşiği vardır (varsayılan 5); eşitlikte eşit olanların hepsi (en çok 3) sahip olur; mevcut sahip,
+  lider kişinin %80'inin altına inmedikçe değişmez (sahiplik sallanmaz). Yalnız repolar için geçerlidir: sunucu ve
+  imaj sahipliği *Kullanıcılar → Kaynaklar* ekranında elle atanır (sunucu/imaj için commit verisi yoktur).
 - **SLA** — Şiddete göre hedef kapatma süreleri panelden ayarlanır
   (kodda sabit değer yok). Gecikenler ayrıca listelenir. SLA hiçbir bulguyu
   otomatik kapatmaz, yalnızca önceliklendirme göstergesidir.
@@ -494,7 +520,10 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
 
 - **Sistem sağlığı** panelde kendi sayfasındadır (her bileşenin durumu ve son
   başarılı çalışma zamanı); sorun varsa Özet'te uyarı çıkar. Watchdog servisi
-  ayrıca sessiz ölümü yakalar.
+  ayrıca sessiz ölümü yakalar. Yönetici *Güncellemeleri denetle* ile zafiyet
+  veritabanlarını (OSV, KEV, EPSS; açıksa Trivy/Grype) beklemeden denetletir:
+  yeni veri varsa indirilir ve repolar hemen yeniden eşleştirilir, her şey
+  güncelse "Tüm veritabanları zaten güncel" yazar.
 - **Advisory DB tazeliği** panelde gösterilir. 2 günden eski veriyle
   hiçbir bulgu kapatılmaz — yani veri bayatlarsa sistem yanlış sonuç
   üretmek yerine "emin değilim" moduna geçer.
@@ -520,8 +549,10 @@ Sunumda "her şey tamam" demek yerine bunları bilmek daha güvenlidir
 4. **24 saatlik kesintisiz çalışma testi** resmi olarak yapılmadı.
 5. **GitHub Enterprise Server (GHES)** hiç denenmedi; kod destekleyecek
    şekilde yazıldı ama doğrulanmadı.
-6. **CODEOWNERS otomatik okunmuyor** — repo→ekip eşlemesi şu an CSV ile
-   panelden yüklenir.
+6. **CODEOWNERS okunmuyor** — otomatik sahip atama "en çok commit atan"a göre
+   çalışır; CODEOWNERS dosyası dikkate alınmaz. Commit e-postası GitHub
+   hesabına bağlı olmayan katkılar sayılmaz. GitHub, çok büyük repolar için
+   katkı listesini vermeyebilir (o repo "Veri bekleniyor" kalır).
 7. **Sahip bazlı ayrı günlük özet yok** — günlük özet tüm alıcılara aynı
    konsolide içerikle gider.
 8. **Tek orchestrator varsayılır** — ikinci bir kopya çalıştırılırsa bazı

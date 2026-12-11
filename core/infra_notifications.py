@@ -27,6 +27,8 @@ from core.models import (
     Finding, FindingEvent, Host, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent, ImageInstance,
     NotificationLog, Repository,
 )
+from core import email_html as eh
+from core.settings_store import notification_rules
 from core.notifications import (
     CHANNEL_EMAIL, CHANNEL_TEAMS, EVENT_CRITICAL_SCA_FINDING, TEAMS_RECIPIENT, SmtpSettings, TeamsSettings,
     build_minimal_teams_text, record_and_maybe_send, record_and_maybe_send_teams, send_email, send_teams_message,
@@ -36,7 +38,7 @@ LOG = logging.getLogger(__name__)
 
 EVENT_CRITICAL_INFRA_FINDING = "critical_infra_finding"
 EVENT_HOST_KEY_MISMATCH = "host_key_mismatch"
-CRITICAL_CVSS = 9.0
+CRITICAL_CVSS = 9.0  # varsayilan; gercek esik Bildirim ayarlarindan (core/settings_store.py notification_rules)
 WINDOW_HOURS = 48
 MAX_ITEMS_PER_RUN = 5000  # guvenlik siniri; 48 saatlik pencere icin cok yuksek
 MAX_LINES = 50
@@ -61,6 +63,13 @@ def _clean(value: Any, limit: int = 120) -> str:
     return _CTRL_RE.sub(" ", str(value if value is not None else "")).strip()[:limit]
 
 
+def _critical_clause(session: Session, model: Any) -> Any:
+    """Anlik bildirim kosulu: CVSS >= esik (Bildirim ayarlari, varsayilan 9) ya da (acik ise) KEV listesinde."""
+    rules = notification_rules(session)
+    by_score = model.severity_cvss_score >= rules["critical_min_cvss"]
+    return or_(model.kev.is_(True), by_score) if rules["kev_always"] else by_score
+
+
 def _critical_rows(session: Session, model: Any, event_model: Any, since: dt.datetime) -> List[Any]:
     # KEV'e sonradan giren VE yamasi sonradan yayimlanan bulgu da pencereye girer: ayni bulgu (kanal, alici)
     # basina yine BIR KEZ gonderilir (dedup anahtari bulgu kimligi).
@@ -69,7 +78,7 @@ def _critical_rows(session: Session, model: Any, event_model: Any, since: dt.dat
     return list(session.execute(
         select(model).where(
             model.lifecycle_status.in_(_OPEN), model.baseline.is_(False),
-            or_(model.kev.is_(True), model.severity_cvss_score >= CRITICAL_CVSS),
+            _critical_clause(session, model),
             or_(model.first_seen_at >= since, model.id.in_(recent_event)),
         ).order_by(model.kev.desc(), model.severity_cvss_score.desc().nullslast(), model.id).limit(MAX_ITEMS_PER_RUN)
     ).scalars().all())
@@ -200,12 +209,14 @@ def send_batch(
 
     def email(recipient: str) -> Callable[[List[Item]], None]:
         def run(fresh: List[Item]) -> None:
-            lines = [i.line for i in fresh[:MAX_LINES]]
-            if len(fresh) > MAX_LINES:
-                lines.append(f"... ve {len(fresh) - MAX_LINES} kayıt daha (panelde).")
+            shown = [i.line for i in fresh[:MAX_LINES]]
+            more = max(len(fresh) - MAX_LINES, 0)
+            lines = shown + ([f"... ve {more} kayıt daha (panelde)."] if more else [])
             body = "\n".join([intro, f"Bildirim zamanı: {stamp} · son {WINDOW_HOURS} saatte tespit edilenler.", "",
                               *lines, "", f"Panel: {link}"])
-            send_email(smtp, recipient, subject.format(n=len(fresh)), body)
+            subj = subject.format(n=len(fresh))
+            page = _batch_email_html(subj, intro, stamp, WINDOW_HOURS, shown, more, link)
+            send_email(smtp, recipient, subj, body, html=page)
 
         return run
 
@@ -274,6 +285,59 @@ def sca_email_text(finding: Finding, repo_name: Optional[str], panel_base_url: O
     return subject, "\n".join(lines)
 
 
+def sca_email_html(finding: Finding, repo_name: Optional[str], panel_base_url: Optional[str], *,
+                   tz_name: str = "UTC", fix_published: bool = False) -> str:
+    """`sca_email_text`'in HTML esi (Outlook dahil; bkz. core/email_html.py). Ayni alanlar, ayni metinler."""
+    cvss = float(finding.severity_cvss_score) if finding.severity_cvss_score is not None else None
+    c = eh.C
+    score = eh.esc(f"{cvss:.1f}" if cvss is not None else "-")
+    if finding.kev:
+        score += " " + eh.pill("KEV · aktif sömürülüyor", c["red"], c["red_bg"])
+    if finding.fix_status == "PATCH_AVAILABLE":
+        fix = eh.pill(f"Güncelle → {_clean(finding.fix_version)}" if finding.fix_version else "Yama var", c["green"], c["green_bg"])
+    else:
+        fix = eh.pill("Henüz yama yok", c["amber"], c["amber_bg"])
+    title = "Yaması yayımlanan kritik repo bulgusu" if fix_published else "Yeni kritik repo bulgusu"
+    when = f"{fmt_time(finding.first_seen_at, tz_name)} ({tz_label(tz_name)})"
+    rows = [
+        eh.row(eh.muted(f"Tespit zamanı: {eh.esc(when)}", 13), pad="0 0 10px 0"),
+        eh.kv_table([
+            ("Repo", f"<b>{eh.esc(_clean(repo_name) if repo_name else finding.repo_id)}</b>"),
+            ("Dosya", eh.esc(_clean(finding.lockfile_path, 300))),
+            ("Paket", eh.esc(f"{_clean(finding.package_name)}@{_clean(finding.version)}")),
+            ("Zafiyet", f"<b>{eh.esc(_clean(finding.canonical_vulnerability_id))}</b>"),
+            ("CVSS", score),
+            ("Yapılacak", fix),
+        ]),
+        *eh.footer_rows(link=_link(panel_base_url, f"/findings/{finding.id}") if panel_base_url else None,
+                        link_label="Panelde aç", notes=[]),
+    ]
+    return eh.document(rows, title=title, preheader=f"{_clean(finding.package_name)} · {_clean(finding.canonical_vulnerability_id)}",
+                       header_title=title)
+
+
+def _batch_email_html(subject: str, intro: str, stamp: str, window: int, lines: List[str], more: int, link: str) -> str:
+    """Konsolide altyapi bildirimi (kritik imaj/sunucu bulgulari, host anahtari uyusmazligi): her satir bir kayit."""
+    c = eh.C
+    table = []
+    for line in lines:
+        kind, _sep, rest = line.partition("] ") if line.startswith("[") else ("", "", line)
+        label = kind.lstrip("[")
+        shown = rest if label else line
+        pill = eh.pill(label, c["blue"], c["blue_bg"]) + " " if label else ""
+        table.append([f"{pill}{eh.esc(shown)}"])
+    rows = [
+        eh.row(eh.esc(intro), pad="0 0 4px 0"),
+        eh.row(eh.muted(f"Bildirim zamanı: {eh.esc(stamp)} · son {window} saatte tespit edilenler.", 13), pad="0 0 12px 0"),
+        eh.data_table((("Kayıt", 100, "left"),), table),
+    ]
+    if more:
+        rows.append(eh.row(eh.muted(f"… ve {more} kayıt daha (panelde).", 13), pad="6px 0 0 0"))
+    rows += eh.footer_rows(link=link, link_label="Panelde aç", notes=[])
+    title = subject
+    return eh.document(rows, title=title, preheader=intro, header_title=title)
+
+
 def notify_sca_fix_published(
     session: Session, smtp: Optional[SmtpSettings], recipients: Sequence[str], teams: Optional[TeamsSettings],
     panel_base_url: Optional[str] = None, now: Optional[dt.datetime] = None, *, tz_name: str = "UTC",
@@ -290,7 +354,7 @@ def notify_sca_fix_published(
         select(Finding).where(
             Finding.id.in_(fixed), Finding.lifecycle_status.in_(_OPEN), Finding.baseline.is_(False),
             Finding.fix_status == "PATCH_AVAILABLE",
-            or_(Finding.kev.is_(True), Finding.severity_cvss_score >= CRITICAL_CVSS),
+            _critical_clause(session, Finding),
         ).order_by(Finding.id).limit(MAX_ITEMS_PER_RUN)
     ).scalars().all()
     if not rows:
@@ -305,7 +369,9 @@ def notify_sca_fix_published(
             sent += record_and_maybe_send(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}", channel=CHANNEL_EMAIL,
                 recipients=recipients_for(recipients, KIND_REPO, finding.repo_id), subject=subject, body=body,
-                smtp_settings=smtp)
+                smtp_settings=smtp,
+                html=sca_email_html(finding, names.get(finding.repo_id), panel_base_url, tz_name=tz_name,
+                                    fix_published=True))
         if teams:
             text = build_minimal_teams_text(EVENT_CRITICAL_SCA_FINDING, panel_base_url=panel_base_url)
             sent += record_and_maybe_send_teams(

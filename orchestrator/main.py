@@ -43,6 +43,7 @@ from core.metrics import (
 )
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.models import (
+    AuditLog,
     DEFAULT_REF, ComponentSnapshot, Finding, GithubConnection, Job, ManifestDependency, Repository, RepoCredential,
     RepoOnboardingRequest, SystemHeartbeat,
 )
@@ -73,6 +74,14 @@ from core.settings_store import (
     get_setting,
     notification_rules,
 )
+from core.update_check import (
+    RESULT_CURRENT, RESULT_FAILED, RESULT_UPDATED, STATUS_DONE, STATUS_PENDING, STATUS_RUNNING, save_state,
+    update_state,
+)
+from core.owner_assignment import (
+    OWNER_SYNC_REQUEST_KEY, assignment_settings, run_auto_assignment, save_sync_state, sync_state, MODE_OFF,
+)
+from orchestrator.owner_sync import BATCH_PER_RUN as OWNER_BATCH, sync_contributors
 from orchestrator.canary import record_canary_result, run_canary
 from orchestrator.connections import connection_poll_batches, connections_due, sync_connection
 from orchestrator.discovery import (
@@ -776,22 +785,59 @@ def _send_daily_digest(
         )
 
 
-def _run_mirror_sync() -> None:
+# Ayni indirme/eslestirme isini periyodik dongu ile elle "Guncellemeleri denetle" (core/update_check.py) ayni anda
+# calistirmasin: is basina kilit. Elle istek, suren periyodik isin bitmesini bekler.
+_job_locks: Dict[str, threading.Lock] = {name: threading.Lock() for name in ("mirror", "trivy", "grype", "hat_b")}
+
+
+def _last_checksums(sources: List[str]) -> Dict[str, Optional[str]]:
+    """Kaynak -> son BASARILI senkronun icerik ozeti (elle denetimde "guncellendi mi" karari icin)."""
+    from core.models import AdvisoryMirrorSync
+
+    out: Dict[str, Optional[str]] = {}
+    with session_scope() as session:
+        for source in sources:
+            out[source] = session.execute(
+                select(AdvisoryMirrorSync.checksum).where(
+                    AdvisoryMirrorSync.source == source, AdvisoryMirrorSync.succeeded.is_(True))
+                .order_by(AdvisoryMirrorSync.synced_at.desc()).limit(1)
+            ).scalar_one_or_none()
+    return out
+
+
+def _collect(collect: Optional[List[Dict[str, Any]]], result: Any, previous: Optional[str]) -> None:
+    if collect is None:
+        return
+    if not result.succeeded:
+        state = RESULT_FAILED
+    elif result.checksum == "skipped_up_to_date" or (previous is not None and result.checksum == previous):
+        state = RESULT_CURRENT
+    else:
+        state = RESULT_UPDATED
+    collect.append({"source": result.source, "result": state, "error": (result.error or "")[:200] or None})
+
+
+def _run_mirror_sync(collect: Optional[List[Dict[str, Any]]] = None) -> None:
     """V3 R3: mirror (OSV/KEV/EPSS) senkronu ARTIK kendi periyodunda ve
     kaynak basina AYRI transaction'da (PERF.md 1: eskiden tek ~3 dk'lik
     transaction). Sonunda KEV/EPSS zenginlestirmesi (V3-0 B1) tum acik
-    bulgulara uygulanir -- yeni KEV eklemeleri/EPSS degisimleri burada yakalanir."""
-    for ecosystem in OSV_ECOSYSTEMS:
-        result = sync_osv_ecosystem_db(Path(settings.db_cache_dir), ecosystem)
+    bulgulara uygulanir -- yeni KEV eklemeleri/EPSS degisimleri burada yakalanir.
+    `collect`: elle denetimde kaynak basina sonuc (updated/current/failed) buraya eklenir."""
+    with _job_locks["mirror"]:
+        previous = _last_checksums([f"osv-{e}" for e in OSV_ECOSYSTEMS] + ["kev", "epss"]) if collect is not None else {}
+        for ecosystem in OSV_ECOSYSTEMS:
+            result = sync_osv_ecosystem_db(Path(settings.db_cache_dir), ecosystem)
+            with session_scope() as session:
+                apply_mirror_result(session, result)
+            _collect(collect, result, previous.get(result.source))
+        for sync_fn in (sync_kev, sync_epss):
+            result = sync_fn()
+            with session_scope() as session:
+                apply_mirror_result(session, result)
+            _collect(collect, result, previous.get(result.source))
         with session_scope() as session:
-            apply_mirror_result(session, result)
-    for sync_fn in (sync_kev, sync_epss):
-        result = sync_fn()
-        with session_scope() as session:
-            apply_mirror_result(session, result)
-    with session_scope() as session:
-        stats = enrich_findings(session)
-        _write_heartbeat(session, "mirror_sync", stats)
+            stats = enrich_findings(session)
+            _write_heartbeat(session, "mirror_sync", stats)
 
 
 def _has_inventory(session: Any) -> bool:
@@ -805,6 +851,11 @@ def _has_inventory(session: Any) -> bool:
 def _run_hat_b_full_match() -> None:
     """V3 R3: tam eslestirme (yeni advisory'yi yakalayan TEK yol) -- varsayilan
     6 saatte bir (HAT_B_INTERVAL_HOURS)."""
+    with _job_locks["hat_b"]:
+        _run_hat_b_full_match_locked()
+
+
+def _run_hat_b_full_match_locked() -> None:
     staging_dir = Path(settings.staging_dir)
     with session_scope() as session:
         if not _has_inventory(session):
@@ -845,12 +896,21 @@ def _recent_trivy_attempt(session: Any, min_gap_seconds: int = 3600) -> bool:
     return last is not None and (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < min_gap_seconds
 
 
-def _run_trivy_db_sync() -> None:
-    """V3-2 D4: Trivy zafiyet DB'sini surumlu dizine indir (orchestrator); worker salt-okunur kullanir."""
+def _run_trivy_db_sync(min_gap_seconds: int = 3600, collect: Optional[List[Dict[str, Any]]] = None) -> None:
+    """V3-2 D4: Trivy zafiyet DB'sini surumlu dizine indir (orchestrator); worker salt-okunur kullanir.
+    Elle denetimde (`collect`) daha kisa bekleme araligi kullanilir ve sonuc listeye eklenir."""
+    with _job_locks["trivy"]:
+        _run_trivy_db_sync_locked(min_gap_seconds, collect)
+
+
+def _run_trivy_db_sync_locked(min_gap_seconds: int, collect: Optional[List[Dict[str, Any]]]) -> None:
     with session_scope() as session:
-        if _recent_trivy_attempt(session):
+        if _recent_trivy_attempt(session, min_gap_seconds):
+            if collect is not None:
+                collect.append({"source": "trivy-db", "result": RESULT_CURRENT, "error": None, "recent": True})
             return
     result = sync_trivy_db(settings.trivy_binary, Path(settings.trivy_db_dir), settings.trivy_db_repository)
+    _collect(collect, result, None)
     with session_scope() as session:
         apply_mirror_result(session, result)
         if result.succeeded:
@@ -864,17 +924,25 @@ def _run_trivy_db_sync() -> None:
             LOG.error("Trivy DB senkronu basarisiz: %s", result.error)
 
 
-def _run_grype_db_sync() -> None:
+def _run_grype_db_sync(min_gap_seconds: int = 3600, collect: Optional[List[Dict[str, Any]]] = None) -> None:
     """K4: Grype DB'sini surumlu dizine indir (orchestrator); worker salt-okunur kullanir."""
+    with _job_locks["grype"]:
+        _run_grype_db_sync_locked(min_gap_seconds, collect)
+
+
+def _run_grype_db_sync_locked(min_gap_seconds: int, collect: Optional[List[Dict[str, Any]]]) -> None:
     from core.models import AdvisoryMirrorSync
 
     with session_scope() as session:  # basarisiz indirme saatte birden sik denenmez
         last = session.execute(
             select(func.max(AdvisoryMirrorSync.synced_at)).where(AdvisoryMirrorSync.source == "grype-db")).scalar_one_or_none()
-        if last is not None and (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < 3600:
+        if last is not None and (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < min_gap_seconds:
+            if collect is not None:
+                collect.append({"source": "grype-db", "result": RESULT_CURRENT, "error": None, "recent": True})
             return
     root = Path(settings.grype_db_dir)
     result = sync_grype_db(settings.grype_binary, root, settings.grype_db_update_url)
+    _collect(collect, result, None)
     with session_scope() as session:
         apply_mirror_result(session, result)
         if result.succeeded:
@@ -890,6 +958,133 @@ def _run_grype_db_sync() -> None:
 
 def _grype_db_loop() -> None:
     _interval_loop("Grype DB mirror", "mirror_grype", _advisory_db_sync_interval_hours, _run_grype_db_sync)
+
+
+# Elle "Guncellemeleri denetle" (core/update_check.py): Trivy/Grype yalniz bu orchestrator onlari indiriyorsa.
+_TRIVY_DB_ENABLED = settings.image_scan_enabled or (settings.host_scan_enabled and not settings.host_dry_inventory)
+_MANUAL_DB_MIN_GAP_SECONDS = 120  # elle denetimde Trivy/Grype icin: az once denendiyse yeniden indirilmez
+
+
+def _process_update_request(resume_running: bool = False) -> bool:
+    """Bekleyen elle denetim istegi varsa calistirir. `resume_running`: orchestrator yeniden basladiysa yarim
+    kalan ("running") istek de yeniden calistirilir. Donen: bir istek islendi mi."""
+    now = dt.datetime.now(dt.timezone.utc)
+    with session_scope() as session:
+        state = update_state(session)
+        status = state.get("status")
+        if status != STATUS_PENDING and not (resume_running and status == STATUS_RUNNING):
+            return False
+        state.update(status=STATUS_RUNNING, started_at=now, results=[], error=None, rematched=False)
+        save_state(session, state)
+    LOG.info("Elle veritabani denetimi basladi (isteyen: %s)", state.get("requested_by"))
+    results: List[Dict[str, Any]] = []
+    error: Optional[str] = None
+    rematched = False
+    try:
+        _run_mirror_sync(collect=results)
+        if _TRIVY_DB_ENABLED:
+            _run_trivy_db_sync(_MANUAL_DB_MIN_GAP_SECONDS, collect=results)
+            if settings.grype_enabled:
+                _run_grype_db_sync(_MANUAL_DB_MIN_GAP_SECONDS, collect=results)
+        # Yeni OSV verisi ancak tam eslestirmeyle bulguya donusur (normalde 6 saatte bir): hemen calistir.
+        if any(r["source"].startswith("osv-") and r["result"] == RESULT_UPDATED for r in results):
+            _run_hat_b_full_match()
+            rematched = True
+    except Exception:  # noqa: BLE001 - sonuc yine yazilmali; ayrinti logda
+        LOG.exception("Elle veritabani denetimi basarisiz")
+        error = "unexpected_error"
+    with session_scope() as session:
+        state = update_state(session)
+        state.update(status=STATUS_DONE, finished_at=dt.datetime.now(dt.timezone.utc), results=results,
+                     rematched=rematched, error=error)
+        save_state(session, state)
+    LOG.info("Elle veritabani denetimi bitti: %s", {r["source"]: r["result"] for r in results})
+    return True
+
+
+OWNER_SYNC_CHECK_SECONDS = 10      # elle "yenile" istegi icin yoklama
+OWNER_SYNC_PERIODIC_SECONDS = 3600  # kural aciksa saatte bir bayat repo var mi diye bakilir (24 saatte bir cekilir)
+_OWNER_SYNC_MAX_BATCHES = 20       # tek tur siniri: 20 x 60 = 1200 repo
+
+
+def _owner_token_for(session: Any, repo: Any) -> str:
+    return resolve_auth_for_repo(session, repo, _auth, _repo_token_fernet_key()).get_token()
+
+
+def _owner_sync_run(older_than: Optional[dt.datetime]) -> Dict[str, Any]:
+    """Bayat repolarin katki verisini ceker, sonra (mod 'auto' ise) otomatik atamayi uygular."""
+    checked = failed = 0
+    for _ in range(_OWNER_SYNC_MAX_BATCHES):
+        with session_scope() as session:
+            result = sync_contributors(session, _github_base_url(session), _owner_token_for, older_than=older_than,
+                                       limit=OWNER_BATCH)
+        checked += result["checked"]
+        failed += result["failed"]
+        if result["checked"] + result["failed"] < OWNER_BATCH or result["checked"] == 0:
+            break  # son parti ya da hicbiri ilerlemedi (hepsi hatali): sonsuz donguye girme
+    changes: List[Dict[str, Any]] = []
+    with session_scope() as session:
+        changes = run_auto_assignment(session)
+        for change in changes:
+            session.add(AuditLog(actor_username="otomatik", action="owner_auto_assigned", target_type="repo",
+                                 target_id=str(change["repo_id"]), detail=change))
+    return {"checked": checked, "failed": failed, "changes": len(changes)}
+
+
+def _owner_sync_tick(last_periodic: float) -> float:
+    """Elle istek varsa hemen, yoksa kural aciksa saatte bir calisir. Donen: son periyodik calisma zamani."""
+    import time as _time
+
+    with session_scope() as session:
+        state = sync_state(session)
+        mode = assignment_settings(session)["mode"]
+    requested = state.get("status") == "pending"
+    periodic = mode != MODE_OFF and _time.monotonic() - last_periodic >= OWNER_SYNC_PERIODIC_SECONDS
+    if not requested and not periodic:
+        return last_periodic
+    older_than = None
+    if requested:
+        with session_scope() as session:
+            state = sync_state(session)
+            state.update(status="running", started_at=dt.datetime.now(dt.timezone.utc).isoformat())
+            save_sync_state(session, state)
+        older_than = state.get("requested_at")
+    outcome: Dict[str, Any] = {}
+    error: Optional[str] = None
+    try:
+        outcome = _owner_sync_run(older_than)
+    except Exception:  # noqa: BLE001
+        LOG.exception("Sahip atama (katki verisi) senkronu basarisiz")
+        error = "unexpected_error"
+    if requested:
+        with session_scope() as session:
+            state = sync_state(session)
+            state.update(status="done", finished_at=dt.datetime.now(dt.timezone.utc), error=error, **outcome)
+            save_sync_state(session, state)
+    return _time.monotonic() if periodic or requested else last_periodic
+
+
+def _owner_sync_loop() -> None:
+    import time as _time
+
+    last_periodic = _time.monotonic() - OWNER_SYNC_PERIODIC_SECONDS  # acilista bir kez bakilir (kural aciksa)
+    while not _stop_event.is_set():
+        try:
+            last_periodic = _owner_sync_tick(last_periodic)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Sahip atama dongusunde beklenmeyen hata")
+        _stop_event.wait(OWNER_SYNC_CHECK_SECONDS)
+
+
+def _update_check_loop() -> None:
+    first = True
+    while not _stop_event.is_set():
+        try:
+            _process_update_request(resume_running=first)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Elle veritabani denetimi dongusunde beklenmeyen hata")
+        first = False
+        _stop_event.wait(10)
 
 
 def _notify_infra() -> None:
@@ -1034,9 +1229,11 @@ async def lifespan(_app: FastAPI):
         threading.Thread(target=_daily_digest_loop, daemon=True, name="daily-digest-loop"),
         threading.Thread(target=_canary_loop, daemon=True, name="canary-loop"),
         threading.Thread(target=_ref_check_loop, daemon=True, name="ref-check-loop"),
+        threading.Thread(target=_update_check_loop, daemon=True, name="update-check-loop"),
+        threading.Thread(target=_owner_sync_loop, daemon=True, name="owner-sync-loop"),
     ]
     # V3-2/V3-3: varsayilan KAPALI; DB mirror ortak. Kuru envanter modu DB indirmez.
-    if settings.image_scan_enabled or (settings.host_scan_enabled and not settings.host_dry_inventory):
+    if _TRIVY_DB_ENABLED:
         threads.append(threading.Thread(target=_trivy_db_loop, daemon=True, name="trivy-db-loop"))
         if settings.grype_enabled:
             threads.append(threading.Thread(target=_grype_db_loop, daemon=True, name="grype-db-loop"))

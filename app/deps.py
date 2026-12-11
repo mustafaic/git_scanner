@@ -6,6 +6,7 @@ modulune import BAGIMLILIGI yoktur (sadece core.* ve kendi modelleri)."""
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import datetime as dt
 import logging
 from pathlib import Path
@@ -63,6 +64,29 @@ def url_with(**changes: Any) -> str:
 
 
 templates.env.globals["url_with"] = url_with
+
+
+def _static_version() -> str:
+    """app/static icerigindan kisa bir ozet: sablonlar CSS/JS'i `?v=<ozet>` ile ister. Yeni surum kurulunca
+    adres degisir ve tarayici ESKI dosyayi onbellekten kullanamaz (2026-12-11: sirket bilgisayarinda Chrome
+    onceki surumun menus.js/CSS'ini onbellekten kullaniyordu; "..." menusu acilmiyordu)."""
+    digest = hashlib.sha256()
+    static_dir = Path(__file__).resolve().parent / "static"
+    for path in sorted(static_dir.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(static_dir).as_posix().encode("utf-8"))
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+STATIC_VERSION = _static_version()
+
+
+def asset_url(path: str) -> str:
+    return f"/static/{path}?v={STATIC_VERSION}"
+
+
+templates.env.globals["asset_url"] = asset_url
 templates.env.globals["VIEW_LABELS"] = list_filters.VIEW_LABELS
 templates.env.globals["VIEW_HINTS"] = list_filters.VIEW_HINTS
 templates.env.filters["sev_bucket"] = list_filters.sev_bucket

@@ -19,6 +19,59 @@
   {% endif %}
 </div>
 
+{#- Guncellemeleri denetle (2026-12-11): yonetici istegi kaydeder, orchestrator OSV / KEV / EPSS (ve aciksa Trivy /
+    Grype) veritabanlarini indirir; sonuc kaynak basina "guncellendi / zaten guncel / basarisiz". Surerken kart
+    sayfa yenilenmeden guncellenir (app/static/nav.js). -#}
+<div class="card" id="db-updates"{% if update.busy %} data-auto-refresh="5" data-live-done="{{ _('Güncelleme denetimi tamamlandı; sonuç aşağıda.') }}"{% endif %}>
+  <div data-live="db-update-state">
+  <div class="card-head">
+    <h3>{{ _("Zafiyet veritabanı güncellemeleri") }}</h3>
+    {% if user.role == "admin" %}
+    <form method="post" action="/health/check-updates" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn-primary" type="submit"{% if update.busy %} disabled{% endif %}>
+        <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+        {{ _("Güncellemeleri denetle") }}
+      </button>
+    </form>
+    {% endif %}
+  </div>
+  <p class="hint">{{ _("Veritabanları kendiliğinden düzenli aralıklarla güncellenir; bu düğme beklemeden hemen denetler. Yeni veri varsa indirilir ve repolar yeni veriyle hemen yeniden eşleştirilir; her şey güncelse bu söylenir.") }}</p>
+  {% if update.busy %}
+  <p><span class="badge badge-info">{{ _("Denetleniyor…") }}</span>
+    <span class="hint">{% if update.status == "pending" %}{{ _("İstek sırada; orchestrator birkaç saniye içinde başlar.") }}{% else %}{{ _("Veritabanları indiriliyor; birkaç dakika sürebilir.") }}{% endif %}
+    {% if update.requested_by %}{{ _("İsteyen:") }} {{ update.requested_by }}, {{ update.requested_at | ts }}.{% endif %}</span></p>
+  {% elif update.status == "done" %}
+  <p>
+    {#- data-toast-result: denetim canli izlenirken bittiginde bu metin kose bildirimi olur (nav.js). -#}
+    {% if update.error %}<span class="badge badge-danger" data-toast-result="error">{{ _("Denetim yarıda kaldı") }}</span>
+    {% elif update.summary.failed %}<span class="badge badge-warning" data-toast-result="warning">{{ _("%(n)s kaynak indirilemedi", n=update.summary.failed) }}</span>
+    {% elif update.summary.updated %}<span class="badge badge-success" data-toast-result="ok">{{ _("%(n)s kaynak güncellendi", n=update.summary.updated) }}</span>
+    {% else %}<span class="badge badge-success" data-toast-result="ok">{{ _("Tüm veritabanları zaten güncel") }}</span>{% endif %}
+    <span class="hint">{{ _("Son denetim:") }} {{ update.finished_at | ts }}{% if update.requested_by %} ({{ update.requested_by }}){% endif %}.
+    {% if update.rematched %}{{ _("Repolar yeni veriyle yeniden eşleştirildi.") }}{% endif %}</span>
+  </p>
+  {% if update.results %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>{{ _("Kaynak") }}</th><th>{{ _("Sonuç") }}</th></tr></thead>
+    <tbody>
+      {% for r in update.results %}
+      <tr><td>{{ r.label }}</td>
+        <td>{% if r.result == "updated" %}<span class="badge badge-success">{{ _("Güncellendi") }}</span>
+          {% elif r.result == "current" %}<span class="badge badge-neutral">{{ _("Zaten güncel") }}</span>{% if r.recent %} <span class="hint">{{ _("(az önce indirildi)") }}</span>{% endif %}
+          {% else %}<span class="badge badge-danger">{{ _("İndirilemedi") }}</span>{% if r.error %} <span class="hint">{{ r.error }}</span>{% endif %}{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% else %}
+  <p class="muted">{{ _("Henüz elle denetim yapılmadı.") }}</p>
+  {% endif %}
+  </div>
+</div>
+
 <div class="card">
   <h3>{{ _("Servisler ve döngüler") }}</h3>
   <div class="table-wrap">

@@ -102,7 +102,7 @@ def _setting(session, key):
 
 def test_patchable_scope_waits_for_the_patch_then_notifies_once(session, monkeypatch):
     mails, posts = [], []
-    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body: mails.append((subject, body)))
+    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body, html=None: mails.append((subject, body)))
     monkeypatch.setattr(infra_notifications, "send_teams_message", lambda url, title, body: posts.append(body))
     smtp = SmtpSettings("smtp.corp.example", 25, False, "scanner@corp.example", scope="patchable")
     teams = TeamsSettings("https://t.example/x", {"critical_infra_finding": True}, scope="all")
@@ -277,7 +277,10 @@ def test_notification_rules_form_saves_matrix_scope_and_format(session):
         "csrf_token": token, "scope": "patchable", "email_format": "both",
         "email_critical_sca_finding": "true", "email_daily_digest": "true", "teams_daily_digest": "true"})
     assert r.status_code == 200 and "Bildirim kuralları kaydedildi." in r.text
-    assert _setting(session, "notification_rules") == {"scope": "patchable", "email_format": "both"}
+    # Esik alanlari gonderilmezse varsayilanlar (anlik 9, ozet 7, KEV her zaman) yazilir.
+    assert _setting(session, "notification_rules") == {
+        "scope": "patchable", "email_format": "both", "critical_min_cvss": 9.0, "digest_min_cvss": 7.0,
+        "kev_always": True}
     assert _setting(session, "notifications")["events"] == {
         "critical_sca_finding": True, "new_secret_finding": False, "daily_digest": True,
         "critical_infra_finding": False, "host_key_mismatch": False}
@@ -299,6 +302,37 @@ def test_notification_rules_form_saves_matrix_scope_and_format(session):
     assert viewer.get("/notifications/digest-list.xlsx").status_code == 403
     assert admin.get("/reports/host/1.md").status_code == 404, "kaynak basina rapor kaldirildi"
     assert viewer.post("/settings/notification-rules", data={"csrf_token": _csrf(viewer, "/notifications")}).status_code == 403
+
+
+def test_cvss_thresholds_are_configurable_and_drive_alerts_and_digest(session, monkeypatch):
+    """2026-12-11: anlik bildirim ve gunluk ozet esikleri panelden (0.1 adim, ör. 7.5); KEV kurali secilebilir."""
+    admin = _client(session)
+    token = _csrf(admin, "/notifications")
+    base = {"csrf_token": token, "scope": "all", "email_format": "text", "email_critical_infra_finding": "true",
+            "kev_rule_present": "true"}
+    for bad in ("0", "10.5", "abc"):
+        r = admin.post("/settings/notification-rules", data={**base, "critical_min_cvss": bad, "digest_min_cvss": "7"})
+        assert r.status_code == 400 and "CVSS eşiği 0.1 ile 10 arasında" in r.text, bad
+    r = admin.post("/settings/notification-rules", data={**base, "critical_min_cvss": "7,5", "digest_min_cvss": "8"})
+    assert r.status_code == 200
+    rules = _setting(session, "notification_rules")
+    assert (rules["critical_min_cvss"], rules["digest_min_cvss"], rules["kev_always"]) == (7.5, 8.0, False)
+    page = admin.get("/notifications").text
+    assert 'value="7.5"' in page and "CVSS ≥ 7.5" in page and "CVSS 8 ve üzeri" in page
+
+    mails = []
+    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body, html=None: mails.append(body))
+    smtp = SmtpSettings("smtp.corp.example", 25, False, "scanner@corp.example")
+    host = _host(session, "app-75")
+    _ingest(session, host, [_vuln("CVE-2099-75", score=7.6), _vuln("CVE-2099-74", score=7.4, name="zlib")])
+    notify_infra(session, smtp, ["sec@corp.example"], None, "https://panel")
+    session.commit()
+    assert len(mails) == 1 and "CVE-2099-75" in mails[0] and "CVE-2099-74" not in mails[0], "esik 7.5: 7.6 gider, 7.4 gitmez"
+
+    counts = digest_counts(session, dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1), images=False, servers=True)
+    assert counts["min_cvss"] == 8.0
+    assert all(i.cvss >= 8.0 for i in counts["items"]["servers"]["open"]), "ozet esigi 8: 7.x acilar sayilmaz"
+    assert "CVSS 8 ve üzeri" in build_digest(counts, panel_url=None)["body"]
 
 
 def test_orchestrator_reads_rules_into_channel_settings(session, monkeypatch):

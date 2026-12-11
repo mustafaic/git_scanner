@@ -39,7 +39,7 @@
 <div class="page-header"><h2>{{ _("Tarama planı") }}</h2></div>
 <p class="hint">{{ _("Ne zaman, neyin tarandığı. Saatler %(tz)s olarak gösterilir.", tz=tz_label()) }}{% if not is_admin %} {{ _("Planı yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
 <nav class="toc" aria-label="{{ _('Tarama planı bölümleri') }}"><a href="#plan-now">{{ _("Sıklıklar") }}</a><a href="#repo-policy">{{ _("Repo tarama politikası") }}</a><a href="#scan-scope">{{ _("Taranacak kaynaklar") }}</a><a href="#host-plan">{{ _("Sunucular") }}</a></nav>
-{% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
+{% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 <div class="card" id="plan-now">
   <h3>{{ _("Tarama sıklıkları") }}</h3>

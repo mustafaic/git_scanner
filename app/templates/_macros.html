@@ -236,7 +236,7 @@
     {% for chip in filters.chips %}
     <a class="chip" href="{{ url_with(**{chip.param: none}) }}" title="{{ _('Bu filtreyi kaldır') }}">{{ tr(chip.name) }}: <strong>{{ tr(chip.value) if chip.translate else chip.value }}</strong><span aria-hidden="true">&times;</span></a>
     {% endfor %}
-    <a class="chip chip-clear" href="{{ url_with(sev=none, fix=none, kev=none, q=none) }}">{{ _("Filtreleri temizle") }}</a>
+    <a class="chip chip-clear" href="{{ url_with(**filters.clear_params) }}">{{ _("Filtreleri temizle") }}</a>
   </div>
   {% endif %}
 </div>
@@ -286,33 +286,79 @@
 </div>
 {%- endmacro %}
 
-{# Bulgu listelerinin filtre cubugu: durum (varsa), arama, onem, yama. Gorunum ve siralama
-   gizli alan olarak korunur. `statuses`: None ise durum secimi yok (detay sayfalari). #}
+{# Bulgu listelerinin filtre cubugu (2026-12-11 genisletildi): durum (varsa), kaynak (repo/sunucu/imaj; varsa),
+   arama, onem, CVSS alt siniri (ör. 7.5), yama var/yok, KEV var/yok ve siralama. Ayni parametreler tum bulgu
+   listelerinde gecerli (app/list_filters.py). Gorunum gizli alan olarak korunur. `statuses`: None ise durum
+   secimi yok (detay sayfalari). Secimler aninda uygulanir; metin/CVSS alani Enter ya da "Uygula" ile. #}
 {% macro finding_filter_bar(filters, action, statuses=none, status_filter="", sort="", dir="desc", status_default=_("Açık/Aktif (varsayılan)")) -%}
-<form method="get" action="{{ action }}" class="filter-bar">
-  {% if statuses is not none %}
-  <label for="status">{{ _("Durum") }}</label>
-  <select name="status" id="status" class="auto-submit">
-    <option value="" {% if not status_filter %}selected{% endif %}>{{ status_default }}</option>
-    {% for s in statuses %}<option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
-  </select>
-  {% endif %}
-  <label for="q">{{ _("Paket adı veya CVE") }}</label>
-  <input type="text" name="q" id="q" value="{{ filters.q }}" placeholder="{{ _('ör. openssl, CVE-2026-...') }}">
-  <button class="btn" type="submit">{{ _("Ara") }}</button>
-  <label for="sev">{{ _("Önem") }}</label>
-  <select name="sev" id="sev" class="auto-submit">
-    <option value="" {% if not filters.sev %}selected{% endif %}>{{ _("Tümü") }}</option>
-    {% for value, text in filters.sev_options %}<option value="{{ value }}" {% if filters.sev == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
-  </select>
-  <label for="fix">{{ _("Yama") }}</label>
-  <select name="fix" id="fix" class="auto-submit">
-    <option value="" {% if not filters.fix %}selected{% endif %}>{{ _("Tümü") }}</option>
-    {% for value, text in filters.fix_options %}<option value="{{ value }}" {% if filters.fix == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
-  </select>
-  {% if filters.kev %}<input type="hidden" name="kev" value="1">{% endif %}
+{% set order = (sort ~ ":" ~ dir) if sort else "" %}
+<form method="get" action="{{ action }}" class="filter-bar filter-bar-findings" role="search" aria-label="{{ _('Bulgu filtreleri') }}">
+  <div class="filter-row">
+    {% if statuses is not none %}
+    <div class="filter-field">
+      <label for="status">{{ _("Durum") }}</label>
+      <select name="status" id="status" class="auto-submit">
+        <option value="" {% if not status_filter %}selected{% endif %}>{{ status_default }}</option>
+        {% for s in statuses %}<option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    {% if filters.source %}
+    <div class="filter-field">
+      <label for="f-{{ filters.source.param }}">{{ tr(filters.source.name) }}</label>
+      <select name="{{ filters.source.param }}" id="f-{{ filters.source.param }}" class="auto-submit">
+        <option value="" {% if not filters.source.value %}selected{% endif %}>{{ _("Tümü") }}</option>
+        {% for value, text in filters.source.options %}<option value="{{ value }}" {% if filters.source.value == value %}selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <div class="filter-field filter-grow">
+      <label for="q">{{ _("Paket adı veya CVE") }}</label>
+      <input type="text" name="q" id="q" value="{{ filters.q }}" placeholder="{{ _('ör. openssl, CVE-2026-...') }}">
+    </div>
+  </div>
+  <div class="filter-row">
+    <div class="filter-field">
+      <label for="sev">{{ _("Önem") }}</label>
+      <select name="sev" id="sev" class="auto-submit">
+        <option value="" {% if not filters.sev %}selected{% endif %}>{{ _("Tümü") }}</option>
+        {% for value, text in filters.sev_options %}<option value="{{ value }}" {% if filters.sev == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-field">
+      <label for="cvss">{{ _("CVSS en az") }}</label>
+      <input type="number" name="cvss" id="cvss" class="input-cvss" min="0.1" max="10" step="0.1" inputmode="decimal" value="{{ filters.cvss_text }}" placeholder="{{ _('ör. 7.5') }}" title="{{ _('Bu skor ve üzerindeki bulgular (skoru olmayanlar gizlenir)') }}">
+    </div>
+    <div class="filter-field">
+      <label for="fix">{{ _("Yama") }}</label>
+      <select name="fix" id="fix" class="auto-submit">
+        <option value="" {% if not filters.fix %}selected{% endif %}>{{ _("Tümü") }}</option>
+        {% for value, text in filters.fix_group_options %}<option value="{{ value }}" {% if filters.fix == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
+        <optgroup label="{{ _('Ayrıntılı durum') }}">
+        {% for value, text in filters.fix_options %}<option value="{{ value }}" {% if filters.fix == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
+        </optgroup>
+      </select>
+    </div>
+    <div class="filter-field">
+      <label for="kev">KEV</label>
+      <select name="kev" id="kev" class="auto-submit">
+        <option value="" {% if not filters.kev %}selected{% endif %}>{{ _("Tümü") }}</option>
+        {% for value, text in filters.kev_options %}<option value="{{ value }}" {% if filters.kev == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-field">
+      <label for="sort">{{ _("Sırala") }}</label>
+      <select name="sort" id="sort" class="auto-submit">
+        {% for value, text in filters.sort_options %}<option value="{{ value }}" {% if order == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
+        {% if order and order not in filters.sort_options | map("first") | list %}<option value="{{ order }}" selected>{{ _("Sütun başlığına göre") }}</option>{% endif %}
+      </select>
+    </div>
+    <div class="filter-field filter-submit">
+      <button class="btn" type="submit">{{ _("Uygula") }}</button>
+      {% if filters.has_explicit %}<a class="btn btn-ghost" href="{{ url_with(**filters.clear_params) }}">{{ _("Temizle") }}</a>{% endif %}
+    </div>
+  </div>
   {% if filters.view_explicit %}<input type="hidden" name="view" value="{{ filters.view }}">{% endif %}
-  {% if sort %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">{% endif %}
 </form>
 {%- endmacro %}
 

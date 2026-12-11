@@ -26,7 +26,8 @@ from core.access import (
     KIND_HOST, KIND_IMAGE, KIND_REPO, owned_keys, owner_counts, owner_labels, resource_choices, scope_for_user, set_owned,
 )
 from core.config import load_settings
-from core.models import ApiToken, Session as UserSession, User
+from core.models import ApiToken, ResourceOwner, Session as UserSession, User
+from core.owner_assignment import run_auto_assignment, set_github_login
 from core.notifications import parse_domains, split_recipients
 
 router = APIRouter()
@@ -184,9 +185,11 @@ def _resources_page(request: Request, db: DbSession, user: User, target: User, *
         known = {c["key"] for c in choices[kind]}
         choices[kind] += [{"key": k, "label": k, "missing": True} for k in sorted(keys[kind] - known)]
     scope = scope_for_user(db, target)
+    auto_repos = {key for (key,) in db.execute(select(ResourceOwner.resource_key).where(
+        ResourceOwner.user_id == target.id, ResourceOwner.resource_type == KIND_REPO, ResourceOwner.source == "auto"))}
     return render_page(
         request, "user_resources.html",
-        {"target": target, "choices": choices, "owned": keys, "labels": owner_labels(db, keys),
+        {"target": target, "choices": choices, "owned": keys, "labels": owner_labels(db, keys), "auto_repos": auto_repos,
          "image_digest_count": len(scope.image_digests), "error": error, "flash_ok": flash_ok,
          "mail_domains": parse_domains(_settings.smtp_allowed_recipient_domains)},
         user=user, status_code=status_code)
@@ -211,6 +214,7 @@ def update_user_resources(
     request: Request,
     user_id: int,
     email: str = Form(""),
+    github_login: Optional[str] = Form(None),
     repo: List[str] = Form([]),
     host: List[str] = Form([]),
     image: List[str] = Form([]),
@@ -234,8 +238,19 @@ def update_user_resources(
         changes[kind] = set_owned(db, target.id, kind, wanted, created_by=user.id)
     email_changed = (target.email or None) != clean_email
     target.email = clean_email
+    login_changed = False
+    if github_login is not None:  # alan formda yoksa (eski istemci) eslesme korunur
+        before = target.github_login
+        login_error = set_github_login(db, target, github_login)
+        if login_error:
+            db.rollback()
+            return _resources_page(request, db, user, target, error=_(login_error), status_code=400)
+        login_changed = target.github_login != before
     record_audit(db, user, "user_resources_updated", "user", str(target.id), {
-        "username": target.username, "email_changed": email_changed,
+        "username": target.username, "email_changed": email_changed, "github_login_changed": login_changed,
         **{f"{kind}_{op}": changes[kind][op] for kind in changes for op in ("added", "removed") if changes[kind][op]},
     })
+    if login_changed:
+        for change in run_auto_assignment(db, user.id):
+            record_audit(db, user, "owner_assigned", "repo", str(change["repo_id"]), change)
     return RedirectResponse(f"/users/{target.id}/resources?saved=1", status_code=303)

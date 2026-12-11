@@ -441,8 +441,8 @@ def test_viewer_can_only_reach_own_token_write_endpoints_all_other_writes_blocke
     assert users_resp.status_code == 403
     settings_resp = client.get("/settings")
     assert settings_resp.status_code == 403
-    # "Sahipler" ozelligi 2026-12-06'da tamamen kaldirildi: rota artik yok.
-    assert client.get("/owners").status_code == 404
+    # "Sahip atama" (2026-12-11, otomatik atama) yalniz yonetici.
+    assert client.get("/owners").status_code == 403
 
     # TEK istisna (kullanici karari): kendi read-only API token'ini yonetmek.
     token_resp = client.post("/tokens", data={"name": "viewer-own-token", "expires_in_days": "", "csrf_token": csrf})

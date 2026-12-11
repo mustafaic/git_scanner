@@ -491,3 +491,14 @@ engeli yalnız `docker-compose.egress.yml` kurulduysa ve yalnız orchestrator i�
 | Excel eki (`core/digest_report.py`, 2026-12-08) | Taranan sistemlerden gelen paket / kaynak adıyla formül enjeksiyonu; IP / erişim bilgisi sızması | `=`, `+`, `-`, `@` ile başlayan hücre metin olarak yazılır (formül değil); kontrol karakterleri temizlenir; IP / SSH bilgisi yazılmaz; yalnız e-posta (Teams'e gitmez) | `test_digest_excel_cells_are_text_not_formulas_and_urgency_is_readable`, `test_digest_list_rows_match_the_digest_numbers_and_leak_no_access_details` |
 | Kapanmış açığın "açık" görünmesi | Yanlış alarm, rapora güven kaybı | PAT repoları App olmadan da 15 dk'da bir kontrol edilir; taramadan çıkarılmış / devre dışı kaynağın açıkları "Hâlâ açık"a girmez, ayrı satırda | `test_pat_repos_are_polled_without_a_github_app_and_count_as_checked`, `test_findings_of_disabled_or_excluded_sources_are_not_counted_as_still_open` |
 | Uzun süre kapanmayan kritik açık gözden kaçar | Gecikmiş açık sayılar arasında kaybolur | Panel SLA ayarıyla hedef tarih; özetin en üstünde "Dikkat gerektirenler", gecikmede konu satırında [ACİL] / [DİKKAT]; Excel'de gecikmiş satır en üstte ve kırmızı | `test_overdue_critical_finding_reaches_the_subject_and_tops_the_excel_list` |
+
+
+## Otomatik sahip atama: katkı verisi (2026-12-11)
+
+`repo_contributors` yalnız **herkese açık GitHub kullanıcı adı + commit sayısı** tutar (GitHub `contributors` ucu);
+commit e-postası, yazar adı ve commit içeriği saklanmaz (secret bulgularındaki "yazar kaydedilmez" kararıyla uyumlu:
+burada kişi tanımlayıcı olarak panel kullanıcısıyla eşleştirilen GitHub adı kullanılır ve yalnız yönetici görür).
+Panel GitHub'a bağlanmaz; veriyi orchestrator mevcut repo kimliğiyle (App / bağlantı token'ı / PAT) okur. Sahiplik
+verilmesi görünürlük verir (görüntüleyici sahibi olduğu repoların bulgularını görür) -- bu yüzden varsayılan mod
+**Kapalı**, önerilen başlangıç **Öneri**'dir (insan onayı); tüm atamalar `owner_assigned` / `owner_auto_assigned`
+olarak denetim kaydına yazılır. Elle atama otomatiğin önündedir; sahip kaldırmak repoyu kilitler.

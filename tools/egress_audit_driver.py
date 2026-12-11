@@ -172,6 +172,17 @@ def main() -> int:
 
     flow("github_connection", connection)
 
+    def contributors() -> None:
+        """Otomatik sahip atama (2026-12-11): repo basina `GET /repos/{owner}/{repo}/contributors` (ayni host)."""
+        from orchestrator.owner_sync import fetch_contributors
+
+        try:
+            fetch_contributors(api, "ghp_audit_synthetic_token", f"{org}/{name}")
+        except Exception:  # noqa: BLE001
+            traceback.print_exc(limit=1)
+
+    flow("github_contributors", contributors)
+
     def graphql_and_tree() -> None:
         with session_scope() as session:
             repo = session.get(Repository, 1)

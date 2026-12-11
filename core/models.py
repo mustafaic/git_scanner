@@ -81,6 +81,10 @@ class Repository(Base):
     # V3-2 D1: imaj referanslarinin (Dockerfile/compose) son BASARILI toplanma zamani;
     # NULL = hic toplanmadi (ozellik yeni acildiysa geri-doldurma isi bunu hedefler).
     image_refs_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Otomatik sahip atama (2026-12-11): contributors verisinin son basarili cekilis zamani; `owner_locked` = bu
+    # repoda otomatik atama yapma (yonetici elle karar verdi / otomatik sahibi kaldirdi).
+    contributors_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    owner_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
     discovered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -411,12 +415,30 @@ class User(Base):
     # NULL = kisisel bildirim yok. `notify_email` kullanicinin kendi tercihidir (Bildirimler sayfasi).
     email: Mapped[Optional[str]] = mapped_column(String(254), nullable=True)
     notify_email: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    # Otomatik sahip atama (2026-12-11): bu kullanicinin GitHub kullanici adi. Repoda en cok commit atan kisiyi
+    # panel kullanicisina esler (core/owner_assignment.py). NULL = eslesmemis. Buyuk/kucuk harf ayrimi yok (benzersiz).
+    github_login: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class RepoContributor(Base):
+    """Reponun en cok commit atan kisileri (GitHub `contributors` verisi, varsayilan dal): yalniz kamuya acik
+    GitHub kullanici adi + commit sayisi -- e-posta / ad SAKLANMAZ. Orchestrator doldurur, panel yalniz okur."""
+
+    __tablename__ = "repo_contributors"
+    __table_args__ = (UniqueConstraint("repo_id", "login", name="uq_repo_contributors"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    repo_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("repositories.github_repo_id", ondelete="CASCADE"), nullable=False, index=True)
+    login: Mapped[str] = mapped_column(String(100), nullable=False)
+    contributions: Mapped[int] = mapped_column(Integer, nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class ResourceOwner(Base):
@@ -436,6 +458,9 @@ class ResourceOwner(Base):
         BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     resource_type: Mapped[str] = mapped_column(String(10), nullable=False)
     resource_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    # 'manual' = yonetici atadi; 'auto' = en cok commit atan kisi kuraliyla atandi (core/owner_assignment.py).
+    # Otomatik atama yalniz 'auto' satirlari yonetir; 'manual' satirlara ve elle degisen repolara dokunmaz.
+    source: Mapped[str] = mapped_column(String(10), nullable=False, default="manual", server_default="manual")
     created_by_user_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

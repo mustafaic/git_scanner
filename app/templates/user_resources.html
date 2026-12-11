@@ -3,7 +3,7 @@
 <a class="back-link" href="/users">{{ _("&larr; Kullanıcılar") }}</a>
 <div class="page-header"><h2>{{ _("%(user)s: sahip olduğu kaynaklar", user=target.username) }}</h2></div>
 <p class="page-sub">{% if target.role == "admin" %}{{ _("Bu kullanıcı yönetici: tüm kaynakları görür; buradaki atama görünürlüğü değiştirmez.") }}{% else %}{{ _("Bu kullanıcı panelde yalnız burada işaretli kaynakların verilerini görür ve yalnız onlar için bildirim alır.") }}{% endif %}</p>
-{% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
+{% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 {% macro resource_card(kind, title, hint, rows) -%}
 <div class="card">
@@ -12,7 +12,7 @@
   {% if rows %}
   <div class="check-list">
     {% for r in rows %}
-    <label class="checkbox-row"><input type="checkbox" name="{{ kind }}" value="{{ r.key }}" {% if r.key in owned[kind] %}checked{% endif %}> {{ r.label }}{% if r.missing %} <span class="badge badge-neutral" title="{{ _('Kaynak artık bulunamıyor (silinmiş ya da artık kullanılmıyor). İşareti kaldırarak atamayı silebilirsiniz.') }}">{{ _("bulunamadı") }}</span>{% endif %}</label>
+    <label class="checkbox-row"><input type="checkbox" name="{{ kind }}" value="{{ r.key }}" {% if r.key in owned[kind] %}checked{% endif %}> {{ r.label }}{% if kind == "repo" and r.key in auto_repos %} <span class="badge badge-info" title="{{ _('En çok commit atan kişi olduğu için otomatik atandı. İşareti kaldırırsanız bu repoda otomatik atama kapanır.') }}">{{ _("otomatik") }}</span>{% endif %}{% if r.missing %} <span class="badge badge-neutral" title="{{ _('Kaynak artık bulunamıyor (silinmiş ya da artık kullanılmıyor). İşareti kaldırarak atamayı silebilirsiniz.') }}">{{ _("bulunamadı") }}</span>{% endif %}</label>
     {% endfor %}
   </div>
   {% else %}
@@ -27,7 +27,13 @@
     <h3>{{ _("Bildirim adresi") }}</h3>
     <label for="email">{{ _("E-posta") }}</label>
     <input class="input-md" type="email" id="email" name="email" value="{{ target.email or '' }}" autocomplete="off">
-    <p class="hint">{{ _("Sahibi olduğu kaynaklardaki kritik bulgular ve kendi kaynaklarını kapsayan günlük özet bu adrese gider (Bildirimler sayfasında e-posta kanalı açıksa). Boş bırakılırsa kişisel bildirim gönderilmez.") }}{% if mail_domains %} {{ _("İzinli alan adları: %(d)s.", d=mail_domains | join(", ")) }}{% endif %}</p>
+    <p class="hint">{{ _("Sahibi olduğu kaynaklardaki kritik bulgular ve kendi kaynaklarını kapsayan günlük özet bu adrese gider (Bildirim ayarları sayfasında e-posta kanalı açıksa). Boş bırakılırsa kişisel bildirim gönderilmez.") }}{% if mail_domains %} {{ _("İzinli alan adları: %(d)s.", d=mail_domains | join(", ")) }}{% endif %}</p>
+  </div>
+  <div class="card">
+    <h3>{{ _("GitHub kullanıcı adı") }}</h3>
+    <label for="github_login">{{ _("GitHub kullanıcı adı") }}</label>
+    <input class="input-md" type="text" id="github_login" name="github_login" value="{{ target.github_login or '' }}" maxlength="100" placeholder="{{ _('ör. ali-yilmaz') }}" autocomplete="off">
+    <p class="hint">{{ _("Repoda en çok commit atan kişiyi bu kullanıcıyla eşleştirmek için kullanılır (Sahip atama sayfası). Boş bırakılırsa bu kullanıcıya otomatik repo atanmaz.") }} <a href="/owners">{{ _("Sahip atama") }}</a></p>
   </div>
   <div class="analytics-grid">
     {{ resource_card("repo", _("Repolar"), _("SCA ve secret bulguları, tarama geçmişi."), choices.repo) }}

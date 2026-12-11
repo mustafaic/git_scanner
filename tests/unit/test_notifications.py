@@ -358,6 +358,9 @@ def test_digest_email_lists_critical_findings_then_every_scanned_source_per_cate
     assert page.index("Acil kapatılması gerekenler") < page.index("Repolar") < page.index("Sunucular") < page.index(
         "Docker imajları")
     assert "5 gün gecikti" in page and "aktif istismar" in page and "GHSA-y" not in page
+    from tests.unit.test_email_html import assert_outlook_safe  # Word motoru (masaustu Outlook) kurallari
+
+    assert_outlook_safe(page)
     assert "GHSA-y" not in result["body"], "suresi icindeki yuksek (kritik olmayan) acik listede yok: Excel'de"
     assert "acme/pay" not in result["teams"] and "CVE-" not in result["teams"], "Teams metni isim icermez"
 
@@ -365,7 +368,7 @@ def test_digest_email_lists_critical_findings_then_every_scanned_source_per_cate
     counts.update(repos=_high_counts(many), items={"repos": many})
     body = build_digest(counts)["body"]
     assert "… ve 5 açık daha (tamamı ekte ve panelde)." in body
-    assert "Panel linki ayarlanmadı (panel → Bildirimler → Panel adresi)." in body
+    assert "Panel linki ayarlanmadı (panel → Bildirim ayarları → Panel adresi)." in body
 
 
 def test_digest_email_shows_one_line_for_one_cve_in_several_packages_of_the_same_source():

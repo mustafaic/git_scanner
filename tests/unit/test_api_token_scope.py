@@ -22,7 +22,11 @@ def test_every_script_the_panel_loads_is_served_from_our_own_static_dir():
     NOT (2026-11-11): daha once vendor edilen htmx hicbir sayfada
     kullanilmadigi icin kaldirildi; panelin tum JS'i artik kendi kodumuz."""
     base_html = (_REPO_ROOT / "app" / "templates" / "base.html").read_text(encoding="utf-8")
-    sources = re.findall(r'<script\s+src="([^"]+)"', base_html)
+    # Surumlu adres (2026-12-11): src="{{ asset_url('menus.js') }}" -> /static/menus.js?v=<ozet>.
+    sources = [
+        "/static/" + m.group(1) if m.group(1) else m.group(2)
+        for m in re.finditer(r'<script\s+src="(?:\{\{ asset_url\(\'([^\']+)\'\) \}\}|([^"]+))"', base_html)
+    ]
 
     assert sources, "base.html hicbir script yuklemiyor -- beklenmeyen durum"
     for src in sources:

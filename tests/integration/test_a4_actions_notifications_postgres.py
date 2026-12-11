@@ -189,7 +189,7 @@ def test_engines_never_override_a_suppressed_status(session):
 def outbox(monkeypatch):
     box = {"email": [], "teams": [], "fail": False}
 
-    def email(smtp, to, subject, body):
+    def email(smtp, to, subject, body, html=None):
         if box["fail"]:
             raise OSError("smtp yok")
         box["email"].append((to, subject, body))
@@ -415,7 +415,7 @@ def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session
     assert f"Tüm açıklar ekteki Excel dosyasında: {name}" in mails[0][2]
     assert "Panel: https://panel.corp.example/" in mails[0][2]
     page = mails[0][4]  # HTML surumu: ayni icerik, ayni ek adi
-    assert page.startswith("<!DOCTYPE html>") and "GHSA-1" in page and name in page
+    assert page.startswith("<!DOCTYPE html") and "GHSA-1" in page and name in page
     assert 'href="https://panel.corp.example/"' in page
     assert name.startswith("guvenlik-ozeti-") and name.endswith(".xlsx") and isinstance(listing, bytes)
     from io import BytesIO

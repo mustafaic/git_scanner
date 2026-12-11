@@ -35,7 +35,7 @@ from core.schedule import DIGEST_INTERVAL_CHOICES, effective_digest_interval_hou
 from core.settings_store import (
     DEFAULT_DIGEST_SCHEDULE, DEFAULT_NOTIFICATIONS, DEFAULT_TEAMS, DIGEST_SCHEDULE_KEY, EMAIL_FORMATS,
     NOTIFICATIONS_KEY, NOTIFICATION_EVENTS, NOTIFICATION_RULES_KEY, NOTIFICATION_SCOPES, PANEL_URL_KEY, TEAMS_KEY,
-    effective_panel_url, get_setting, notification_rules, set_setting,
+    effective_panel_url, get_setting, notification_rules, parse_cvss_threshold, set_setting,
 )
 
 LOG = logging.getLogger(__name__)
@@ -66,6 +66,26 @@ EVENTS = (
      N_("Planlanan saatte: CVSS 7 ve üzeri açıkların kapanan ve hâlâ açık sayıları.")),
 )
 assert {e[0] for e in EVENTS} == set(NOTIFICATION_EVENTS)
+# Esige bagli olaylarin GUNCEL aciklamasi (2026-12-11: esikler Bildirim ayarlarindan degistirilebilir). Yukaridaki
+# sabit metinler eski/varsayilan halidir; sayfa bunlari kurallara gore yeniden yazar.
+_WHEN_CRITICAL = {
+    ("critical_sca_finding", True): N_("Bir repoda KEV listesinde olan ya da CVSS ≥ %(cvss)s yeni bir bağımlılık zafiyeti bulununca, hemen."),
+    ("critical_sca_finding", False): N_("Bir repoda CVSS ≥ %(cvss)s yeni bir bağımlılık zafiyeti bulununca, hemen."),
+    ("critical_infra_finding", True): N_("Bir imaj ya da sunucuda KEV listesinde olan ya da CVSS ≥ %(cvss)s yeni bir zafiyet bulununca."),
+    ("critical_infra_finding", False): N_("Bir imaj ya da sunucuda CVSS ≥ %(cvss)s yeni bir zafiyet bulununca."),
+}
+_WHEN_DIGEST = N_("Planlanan saatte: CVSS %(cvss)s ve üzeri açıkların kapanan ve hâlâ açık sayıları.")
+
+
+def _event_when(key: str, default: str, rules: Dict[str, Any]) -> str:
+    """Olay aciklamasi, guncel esiklerle (cevrilmis metin)."""
+    if (key, rules["kev_always"]) in _WHEN_CRITICAL:
+        return _(_WHEN_CRITICAL[(key, rules["kev_always"])]) % {"cvss": f"{rules['critical_min_cvss']:g}"}
+    if key == "daily_digest":
+        return _(_WHEN_DIGEST) % {"cvss": f"{rules['digest_min_cvss']:g}"}
+    return _(default)
+
+
 # Yama kavrami olan olaylar: "Yalniz yamasi yayimlanmislar" kapsami bunlara uygulanir.
 PATCH_SCOPED_EVENTS = ("critical_sca_finding", "critical_infra_finding", "daily_digest")
 
@@ -239,12 +259,12 @@ def _notifications_context(db: DbSession, user: Optional[User] = None) -> dict:
     beat = db.get(SystemHeartbeat, "daily_digest")
     last_digest = beat.last_success_at if beat else None
     channels = _channel_states(db, notifications, teams)
+    rules = notification_rules(db)
     events = [
-        {"key": key, "field": field, "label": label, "when": when,
+        {"key": key, "field": field, "label": label, "when": _event_when(key, when, rules),
          "email": bool(email_events.get(key, True)), "teams": bool(teams_events.get(key, False))}
         for key, field, label, when in EVENTS
     ]
-    rules = notification_rules(db)
     return {
         "rules": rules,
         "scope_labels": SCOPE_LABELS,
@@ -445,6 +465,10 @@ def update_notification_rules(
     request: Request,
     scope: str = Form("all"),
     email_format: str = Form("both"),
+    critical_min_cvss: str = Form("9"),
+    digest_min_cvss: str = Form("7"),
+    kev_always: bool = Form(False),
+    kev_rule_present: bool = Form(False),
     email_critical_sca_finding: bool = Form(False),
     teams_critical_sca_finding: bool = Form(False),
     email_new_secret_finding: bool = Form(False),
@@ -459,10 +483,16 @@ def update_notification_rules(
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
 ):
-    """"Ne gonderilsin" tablosu: olay x kanal secimi + kapsam (hepsi / yalniz yamali) + e-posta bicimi, TEK form.
+    """"Ne gonderilsin" tablosu: olay x kanal secimi + kapsam (hepsi / yalniz yamali) + e-posta bicimi + CVSS
+    esikleri (anlik bildirim ve gunluk ozet; 0.1-10, ör. 7.5) + KEV kurali, TEK form.
     Olay alanlari `email_<olay>` / `teams_<olay>` adlariyla gelir (isaretli olmayan gelmez = kapali)."""
     if scope not in NOTIFICATION_SCOPES or email_format not in EMAIL_FORMATS:
         return _page(request, db, user, status_code=400, error=_("Geçersiz bildirim kuralı."))
+    critical_cvss = parse_cvss_threshold(critical_min_cvss)
+    digest_cvss = parse_cvss_threshold(digest_min_cvss)
+    if critical_cvss is None or digest_cvss is None:
+        return _page(request, db, user, status_code=400,
+                     error=_("CVSS eşiği 0.1 ile 10 arasında bir sayı olmalı (ör. 7.5)."))
     flags = locals()
     email_events = {key: bool(flags[f"email_{key}"]) for key in NOTIFICATION_EVENTS}
     teams_events = {key: bool(flags[f"teams_{key}"]) for key in NOTIFICATION_EVENTS}
@@ -472,7 +502,11 @@ def update_notification_rules(
     teams = {**DEFAULT_TEAMS, **(get_setting(db, TEAMS_KEY) or {})}
     teams["events"] = teams_events
     set_setting(db, TEAMS_KEY, teams, updated_by_user_id=user.id)
-    rules = {"scope": scope, "email_format": email_format}
+    # Onay kutusu isaretsizken hic gonderilmez: formda isaret alani (`kev_rule_present`) yoksa (eski istemci)
+    # mevcut KEV kurali korunur.
+    keep_kev = notification_rules(db)["kev_always"]
+    rules = {"scope": scope, "email_format": email_format, "critical_min_cvss": critical_cvss,
+             "digest_min_cvss": digest_cvss, "kev_always": bool(kev_always) if kev_rule_present else keep_kev}
     set_setting(db, NOTIFICATION_RULES_KEY, rules, updated_by_user_id=user.id)
     record_audit(db, user, "settings_notification_rules_updated", "settings", NOTIFICATION_RULES_KEY,
                  {**rules, "email_events": email_events, "teams_events": teams_events})

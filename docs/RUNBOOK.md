@@ -116,9 +116,13 @@ indirilir (birkaç dakika). Panel → *Sistem sağlığı* yeşile dönmeli, *Re
 
 ### 1.7b Bildirim ayarları (ilk gün)
 
-Panel → *Bildirimler*:
+Panel → *Bildirim ayarları*:
 
 - **Kapsam:** "Yalnız yaması yayımlanmışlar" (CVSS 7+ ve yaması olan açıklar).
+- **CVSS eşikleri:** *Anlık bildirim eşiği* (varsayılan 9: bu skor ve üzerindeki yeni repo/imaj/sunucu bulgusu hemen
+  bildirilir) ve *Günlük özet eşiği* (varsayılan 7). 0.1 adımlıdır (ör. 7.5). "KEV listesindekileri eşiğin altında da
+  bildir" işaretliyse aktif sömürülen açık skorundan bağımsız gider. Kaynak sahiplerine giden bildirimler de aynı
+  eşikleri kullanır.
 - **E-posta biçimi:** "Özet metni + açık listesi eki (Excel)". Ek tek bir `.xlsx` dosyasıdır (Windows ve Mac'te
   açılır): *Özet*, *Açık bulgular* (en acil olan en üstte; kırmızı = hedef kapanma süresi geçmiş, turuncu = 2 gün
   içinde doluyor), *Kapananlar*, *Kapsam* (taranan / taranamayan / taramadan çıkarılmış kaynaklar).
@@ -259,6 +263,14 @@ bildirim için e-posta adresini girin (izinli alan adlarından biri olmalı).
 Kaynak atanmamış viewer panelde hiçbir veri görmez. Kimin bildirim alıp
 alamadığı Bildirimler → "Kaynak sahipleri" tablosunda nedenleriyle görünür.
 
+**Otomatik sahip atama** (*Sahip atama*, yalnız yönetici): önce kuralı **Öneri** moduna alın — sistem commit verisini
+çeker (repo başına 24 saatte bir; ~15 repo birkaç saniye). *GitHub kullanıcı eşleştirme* bölümünde eşleşmeyen yazarları
+panel kullanıcılarına bağlayın (ya da *Kullanıcılar → Kaynaklar* ekranındaki GitHub kullanıcı adı alanı), sonra
+"Bekleyen N öneriyi uygula". Sonuçtan memnunsanız **Otomatik**'e alın. Okuma izni yeter (fine-grained token: Metadata
+okuma; GitHub App: Metadata read). "Eşleşme yok" = repoda en az *en az commit sayısı* commit'i olan, panelde eşleşmiş
+aktif kullanıcı yok. Hata ayıklama: `owner_assigned` / `owner_auto_assigned` denetim kayıtları; elle atama
+`resource_owners.source='manual'`, otomatik `'auto'`.
+
 ## 4. Parola sıfırlama
 
 - **Panelden** (admin başka bir kullanıcının parolasını unuttuğunda):
@@ -333,6 +345,13 @@ yöneticisinde) yedekleyin.
    sonra `trivy image --input app.tar --scanners vuln ...` (bayraklar `adapters/trivy_image.py`; `.jar` atlanır).
 3. Açığı olan Python paketini `requirements.txt`'de, aracı Dockerfile'da (resmî SHA256 ile) güncelleyin.
 4. Testler, canary (`system_heartbeats` içinde `canary`) ve dış trafik denetimi (§16.1).
+
+**Zafiyet veritabanlarını elle denetleme:** *Sistem sağlığı → Zafiyet veritabanı güncellemeleri → Güncellemeleri
+denetle* (yalnız yönetici). Panel internete çıkmaz; isteği kaydeder, orchestrator ~10 sn içinde OSV / KEV / EPSS
+(açıksa Trivy / Grype) indirmesini başlatır. Kaynak başına sonuç: *Güncellendi*, *Zaten güncel* ya da *İndirilemedi*
+(hata metniyle). OSV verisi değiştiyse tam eşleştirme (Hat B) hemen çalışır. Trivy/Grype son 2 dakikada indirildiyse
+yeniden indirilmez. Periyodik döngü aynı anda çalışıyorsa denetim onun bitmesini bekler (iş başına kilit). İstek
+denetim kaydına (`advisory_update_requested`) yazılır.
 
 `docker compose up -d` yalnız platform servislerini başlatır; `backup` / `restore` ve test servisleri
 profillidir, adıyla çalıştırılır (`run --rm backup`).
@@ -716,9 +735,20 @@ Teams bildirimleri*: webhook'u kaydedin, "Günlük özet" olayını açın, "Tes
 |---|---|
 | `/` Özet | Repo, Docker imajı ve sunucu için ayrı özet; sağlık sorunu varsa uyarı |
 | `/analytics/repos`, `/images`, `/servers` | Ayrıntılı analiz, 90 günlük eğilim, SLA, öncelikli bulgular |
-| `/health` Sistem sağlığı | Servis / döngü durumu, veri tazeliği, iş kuyruğu, kill-switch |
+| `/health` Sistem sağlığı | Servis / döngü durumu, veri tazeliği, iş kuyruğu, kill-switch, *Güncellemeleri denetle* |
+| `/my-resources` Kaynaklarım | Sorumlu olunan repo / imaj / sunucu başına açık bulgu sayıları; satır = o kaynağın tüm bulguları |
+| `/notifications` Bildirim ayarları | Olay × kanal seçimi, kapsam, CVSS eşikleri, kaynak sahipleri, günlük özet |
 | `/coverage` | Taranamayanlar |
 | `/blast-radius` | Zafiyet ya da paket: etkilenenler; paket adında kurulu envanter |
+
+Bulgu listeleri ortak parametreleri kabul eder: `repo` / `image` / `host` (kaynak), `q`, `sev`, `cvss` (alt sınır, ör.
+`7.5`), `fix` (`PATCHED`, `UNPATCHED` ya da ayrıntılı durum), `kev` (`1` / `0`), `sort` (`severity:desc`,
+`severity:asc`, `first_seen:desc` ...). Örnek: `/findings?repo=123&cvss=8&kev=1&sort=severity:desc`.
+
+Statik dosyalar (CSS/JS) içerik özetli adresle (`?v=...`) verilir; sürüm güncellemesinden sonra tarayıcı eski dosyayı
+kullanamaz (yine de sorun görülürse Ctrl+F5). Arka plan işi sürerken (tarama sırada, bağlantı doğrulanıyor, veritabanı
+denetimi) sayfa yeniden YÜKLENMEZ; yalnız değişen hücreler yerinde güncellenir. İşlem sonuçları sağ üst köşede birkaç
+saniye görünen bildirimle gösterilir.
 
 Sağlık sayfasının gecikme eşikleri watchdog ile aynıdır (`core/health.py`: 2 × periyot + 1 saat). `app` ve
 `orchestrator` aynı periyot ayarlarını almalıdır (compose bunu yapar).

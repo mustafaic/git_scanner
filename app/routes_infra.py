@@ -29,6 +29,7 @@ from core.config import load_settings
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.models import Image, ImageFinding, ImageFindingEvent, User
 from app.i18n import N_, gettext as _, safe_next
+from app.finding_sources import image_source, source_clause
 from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
 from core.view_policy import image_default_view_clause
 
@@ -89,7 +90,7 @@ FINDINGS_PAGE_SIZE = 100
 _DETAIL_SORT_COLUMNS = {
     "package": ImageFinding.package_name, "cve": ImageFinding.canonical_vulnerability_id,
     "severity": ImageFinding.severity_cvss_score,
-    "fix": fix_sort_expr(ImageFinding),
+    "fix": fix_sort_expr(ImageFinding), "first_seen": ImageFinding.first_seen_at,
 }
 _LIST_SORT_COLUMNS = {**_DETAIL_SORT_COLUMNS, "status": ImageFinding.lifecycle_status}
 
@@ -137,7 +138,7 @@ def infra_images(request: Request, db: DbSession = Depends(get_db), user: User =
 @router.get("/infra/images/{digest}")
 def infra_image_detail(
     request: Request, digest: str, view: str = "", show: str = "", q: str = "", page: int = 1,
-    sev: str = "", fix: str = "", kev: str = "", sort: str = "", dir: str = "desc",
+    sev: str = "", fix: str = "", kev: str = "", cvss: str = "", sort: str = "", dir: str = "desc",
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
@@ -149,7 +150,7 @@ def infra_image_detail(
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
     refs = referenced_by_digest(db, [digest], scope).get(digest, [])
     base = select(ImageFinding).where(ImageFinding.image_digest == digest, ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
-    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES)
+    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES, cvss=cvss)
     base = apply_filters(db, base, ImageFinding, filters)
     total = filters.counts[filters.view]
     sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
@@ -204,7 +205,7 @@ def unexclude_image(
 @router.get("/infra/findings")
 def infra_findings(
     request: Request, status: str = "", view: str = "", show: str = "", q: str = "", page: int = 1,
-    sev: str = "", fix: str = "", kev: str = "", sort: str = "", dir: str = "desc",
+    sev: str = "", fix: str = "", kev: str = "", cvss: str = "", image: str = "", sort: str = "", dir: str = "desc",
     db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     page = max(page, 1)
@@ -215,7 +216,11 @@ def infra_findings(
     else:
         status = ""
         query = query.where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES))
-    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES)
+    source, image_digests = image_source(db, scope, image)
+    filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES, cvss=cvss, source=source)
+    chosen = source_clause(filters.source, ImageFinding.image_digest, digests=image_digests)
+    if chosen is not None:
+        query = query.where(chosen)
     query = apply_filters(db, query, ImageFinding, filters)
     total = filters.counts[filters.view]
     sort, dir, order_expr = resolve_sort(_LIST_SORT_COLUMNS, sort, dir)

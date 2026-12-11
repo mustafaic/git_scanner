@@ -10,9 +10,9 @@
   {% else %}<span class="badge badge-success">{{ _("Açık") }}</span>{% endif %}
 {%- endmacro %}
 
-<div class="page-header"><h2>{{ _("Bildirimler") }}</h2></div>
+<div class="page-header"><h2>{{ _("Bildirim ayarları") }}</h2></div>
 <p class="hint">{{ _("Hangi olayda hangi kanala ne gittiği. Teams'e yalnız sayı ve panel linki gider; repo, paket, CVE ya da sunucu adı yalnız kurum içi e-postada yer alır.") }}{% if not is_admin %} {{ _("Ayarları yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
-{% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
+{% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 {% if not is_admin %}
 {# ---- Kisisel: sahip olunan kaynaklarin bildirimleri (2026-12-10) ---- #}
@@ -129,6 +129,14 @@
       </select>
     </div>
     <div class="field">
+      <label for="critical_min_cvss">{{ _("Anlık bildirim eşiği (CVSS ≥)") }}</label>
+      <input class="input-cvss" type="number" id="critical_min_cvss" name="critical_min_cvss" min="0.1" max="10" step="0.1" inputmode="decimal" value="{{ '%g' % rules.critical_min_cvss }}" required>
+    </div>
+    <div class="field">
+      <label for="digest_min_cvss">{{ _("Günlük özet eşiği (CVSS ≥)") }}</label>
+      <input class="input-cvss" type="number" id="digest_min_cvss" name="digest_min_cvss" min="0.1" max="10" step="0.1" inputmode="decimal" value="{{ '%g' % rules.digest_min_cvss }}" required>
+    </div>
+    <div class="field">
       <label for="email_format">{{ _("E-posta biçimi") }}</label>
       <select class="input-sm" id="email_format" name="email_format">
         {% for key, label in email_format_labels.items() %}<option value="{{ key }}" {% if rules.email_format == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}
@@ -136,10 +144,13 @@
     </div>
     <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
   </div>
+  <input type="hidden" name="kev_rule_present" value="true">
+  <label class="checkbox-row"><input type="checkbox" name="kev_always" value="true" {% if rules.kev_always %}checked{% endif %}> {{ _("KEV listesindeki (aktif sömürülen) bulguları skoru eşiğin altında olsa da hemen bildir") }}</label>
+  <p class="hint">{{ _("Eşikler 0.1 adımlıdır: ör. 7.5 yazılırsa CVSS 7.5 ve üzeri bildirilir, 8 yazılırsa 8 ve üzeri. Anlık eşik kritik repo/imaj/sunucu bulgusu e-postalarını ve Teams mesajlarını, özet eşiği günlük özetteki sayıları ve ekteki listeyi belirler. Kaynak sahiplerine giden bildirimler de aynı eşikleri kullanır.") }}</p>
   <p class="hint">{{ _("\"Yalnız yaması yayımlanmış olanlar\" seçilirse yaması olmayan kritik bulgu hemen bildirilmez; yaması yayımlandığı turda bildirilir. Secret ve host anahtarı olaylarında yama kavramı yoktur, her zaman gönderilir. Açık listesi yalnız e-postaya eklenir: özetteki sayıların arkasındaki bulguları (kaynak, CVE, paket, sürüm, hedef kapanma tarihi) en acil olan en üstte tek bir Excel dosyasında listeler; Windows ve Mac'te açılır.") }}</p>
   </form>
   {% else %}
-  <p class="hint">{{ _("Kapsam:") }} {{ tr(scope_labels[rules.scope]) }} · {{ _("E-posta biçimi:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
+  <p class="hint">{{ _("Kapsam:") }} {{ tr(scope_labels[rules.scope]) }} · {{ _("Anlık bildirim eşiği:") }} CVSS ≥ {{ '%g' % rules.critical_min_cvss }}{% if rules.kev_always %} {{ _("(KEV her zaman)") }}{% endif %} · {{ _("Günlük özet eşiği:") }} CVSS ≥ {{ '%g' % rules.digest_min_cvss }} · {{ _("E-posta biçimi:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
   {% endif %}
   <p class="hint">{{ _("Kanal kapalıysa (—) o kanaldan hiçbir olay gitmez. Aynı olay aynı kanala bir kez gönderilir.") }}</p>
 </div>

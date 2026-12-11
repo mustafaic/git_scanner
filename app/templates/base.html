@@ -5,15 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scanner Panel</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/components.css">
-  <script src="/static/theme.js"></script>
-  <script src="/static/nav.js"></script>
-  <script src="/static/charts.js"></script>
-  <script src="/static/rows.js"></script>
-  <script src="/static/menus.js"></script>
-  <script src="/static/modals.js"></script>
-  <script src="/static/checks.js"></script>
+  <link rel="stylesheet" href="{{ asset_url('css/tokens.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('css/components.css') }}">
+  <script src="{{ asset_url('theme.js') }}"></script>
+  <script src="{{ asset_url('toast.js') }}"></script>
+  <script src="{{ asset_url('nav.js') }}"></script>
+  <script src="{{ asset_url('charts.js') }}"></script>
+  <script src="{{ asset_url('rows.js') }}"></script>
+  <script src="{{ asset_url('menus.js') }}"></script>
+  <script src="{{ asset_url('modals.js') }}"></script>
+  <script src="{{ asset_url('checks.js') }}"></script>
 </head>
 {#- Ortak ikonlar (Lucide tarzi, stroke = currentColor). Emoji ikon kullanilmaz. -#}
 {% set i_brand %}<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="M8.5 12h7"/></svg></span>{% endset %}
@@ -60,6 +61,11 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
         {{ _("Bulgular") }}
       </a>
+      {#- Kaynaklarim (2026-12-11): sorumlu olunan repo / sunucu / imaj basina bulgu ozeti. -#}
+      <a href="/my-resources" {% if path.startswith("/my-resources") %}class="active" aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5 1.4 0 2.7.4 3.7 1.2"/><path d="M15 13.5h6M15 17h6M15 20.5h4"/></svg>
+        {{ _("Kaynaklarım") }}
+      </a>
       <a href="/repositories" {% if path.startswith("/repositories") or path.startswith("/infra/servers") or path.startswith("/infra/images") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>
         {{ _("Varlıklar") }}
@@ -82,8 +88,10 @@
         {{ _("Tarama planı") }}
       </a>
       <a href="/notifications" {% if path.startswith("/notifications") %}class="active" aria-current="page"{% endif %}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
-        {{ _("Bildirimler") }}
+        {#- 2026-12-11: "Bildirimler" + zil bir gelen kutusu gibi okunuyordu; sayfa ne zaman kime e-posta/Teams
+            gidecegini AYARLAR. Ad "Bildirim ayarlari", ikon giden mesaj (kagit ucak). -#}
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 2.5 10.6 13.4"/><path d="M21.5 2.5 14.6 21.5l-4-8.1-8.1-4 19-6.9Z"/></svg>
+        {{ _("Bildirim ayarları") }}
       </a>
       <a href="/health" {% if path.startswith("/health") or path.startswith("/coverage") or path == "/infra" %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg>
@@ -94,6 +102,10 @@
       <a href="/users" {% if path.startswith("/users") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>
         {{ _("Kullanıcılar") }}
+      </a>
+      <a href="/owners" {% if path.startswith("/owners") %}class="active" aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5"/><path d="m17 11 2 2 3.5-4"/></svg>
+        {{ _("Sahip atama") }}
       </a>
       <a href="/audit-log" {% if path.startswith("/audit-log") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
@@ -134,8 +146,8 @@
   </aside>
   {% endif %}
   <main>
-    {% if flash_error %}<div class="flash flash-error" role="alert">{{ tr(flash_error) }}</div>{% endif %}
-    {% if flash_ok %}<div class="flash flash-ok" role="status">{{ tr(flash_ok) }}</div>{% endif %}
+    {% if flash_error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(flash_error) }}</div>{% endif %}
+    {% if flash_ok %}<div class="flash flash-ok" role="status" data-toast>{{ tr(flash_ok) }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
   {% if user %}

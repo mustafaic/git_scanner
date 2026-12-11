@@ -17,6 +17,7 @@ from starlette.requests import Request
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, get_repo_names, render_page, require_admin, require_user
+from app.finding_sources import repo_source, source_clause
 from core.access import scope_for_user
 from core.models import SecretFinding, SecretFindingEvent, User
 
@@ -26,8 +27,17 @@ _MANUAL_ALLOWED_STATUSES = {"OPEN", "ROTATED", "FALSE_POSITIVE", "ACCEPTED_RISK"
 
 
 @router.get("/secrets")
-def list_secrets(request: Request, status: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
-    query = select(SecretFinding).where(scope_for_user(db, user).clause(SecretFinding))
+def list_secrets(request: Request, status: str = "", repo: str = "", db: DbSession = Depends(get_db),
+                 user: User = Depends(require_user)):
+    scope = scope_for_user(db, user)
+    query = select(SecretFinding).where(scope.clause(SecretFinding))
+    # Kaynak secimi (2026-12-11): tek bir reponun secret bulgulari (app/finding_sources.py, kapsam disi deger yok sayilir).
+    source = repo_source(db, scope, repo)
+    if source.value not in {value for value, _text in source.options}:
+        source.value = ""
+    chosen = source_clause(source, SecretFinding.repo_id)
+    if chosen is not None:
+        query = query.where(chosen)
     if status:
         query = query.where(SecretFinding.lifecycle_status == status)
     else:
@@ -37,7 +47,7 @@ def list_secrets(request: Request, status: str = "", db: DbSession = Depends(get
     repo_names = get_repo_names(db, [s.repo_id for s in secrets_list])
     return render_page(
         request, "secret_findings.html",
-        {"secrets": secrets_list, "repo_names": repo_names, "status_filter": status,
+        {"secrets": secrets_list, "repo_names": repo_names, "status_filter": status, "source": source,
          "allowed_statuses": sorted(_MANUAL_ALLOWED_STATUSES)},
         user=user,
     )

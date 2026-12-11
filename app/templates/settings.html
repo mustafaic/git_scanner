@@ -2,7 +2,7 @@
 {% block content %}
 <h2>{{ _("Ayarlar") }}</h2>
 <nav class="toc" aria-label="{{ _('Ayarlar bölümleri') }}"><a href="#integrations">{{ _("Entegrasyonlar") }}</a><a href="#other">{{ _("SLA") }}</a></nav>
-{% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
+{% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 <h2 class="section-title" id="integrations">{{ _("Entegrasyonlar") }}</h2>
 

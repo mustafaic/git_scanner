@@ -143,13 +143,15 @@ def should_notify_new_secret(is_baseline: bool) -> bool:
 
 
 def should_notify_critical_sca(
-    *, kev: bool, cvss_score: Optional[float], is_baseline: bool, critical_cvss_threshold: float = 9.0
+    *, kev: bool, cvss_score: Optional[float], is_baseline: bool, critical_cvss_threshold: float = 9.0,
+    kev_always: bool = True,
 ) -> bool:
     """master_prompt.md 6: 'KEV'de olan veya CVSS >= 9 (config) SCA
-    bulgusu (baseline degil)' -> ANINDA."""
+    bulgusu (baseline degil)' -> ANINDA. Esik ve KEV kurali Bildirim ayarlari sayfasindan
+    (core/settings_store.py notification_rules: critical_min_cvss, kev_always)."""
     if is_baseline:
         return False
-    if kev:
+    if kev and kev_always:
         return True
     return cvss_score is not None and cvss_score >= critical_cvss_threshold
 
