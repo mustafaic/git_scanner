@@ -51,6 +51,7 @@ from app.i18n import LanguageMiddleware
 from app.security import SecurityHeadersMiddleware
 from core.config import load_settings
 from core.db import init_engine, session_scope
+from core import diagnostics
 from core.logging_setup import configure_logging
 
 settings = load_settings()
@@ -58,6 +59,8 @@ configure_logging("app", settings.log_level)
 init_engine(settings.database_url)
 
 app = FastAPI()
+if diagnostics.enabled():
+    app.add_middleware(diagnostics.IncidentMiddleware, service="app")
 app.add_middleware(SecurityHeadersMiddleware)
 # En dista: dil contextvar'i tum alt katmanlara (route'lar, render) gecsin.
 app.add_middleware(LanguageMiddleware)

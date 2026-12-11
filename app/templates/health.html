@@ -19,6 +19,61 @@
   {% endif %}
 </div>
 
+{% if user.role == "admin" %}
+<section class="card" id="diagnostics">
+  <div class="card-head">
+    <h3>{{ _("Tanılama günlükleri") }}</h3>
+    {% if diagnostics %}
+    <div class="page-actions">
+      <span class="badge badge-neutral">{{ diagnostics.total }} {{ _("kayıt") }}</span>
+      <span class="badge badge-warning">{{ diagnostics.warnings }} {{ _("uyarı") }}</span>
+      <span class="badge badge-danger">{{ diagnostics.errors }} {{ _("hata") }}</span>
+    </div>
+    {% endif %}
+  </div>
+  {% if diagnostics %}
+  <p class="hint">{{ _("Raporda panel, orchestrator ve watchdog servislerinin uyarıları, hataları, yeniden başlatmaları ve sistemin güncel durumu yer alır. Paylaşmadan önce içeriği kontrol edin.") }}</p>
+  <div class="diagnostic-controls">
+    <form class="inline-fields" method="post" action="/health/logs/download">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="field">
+        <label for="log-range">{{ _("Zaman aralığı") }}</label>
+        <select class="input-sm" name="hours" id="log-range">
+          <option value="1">{{ _("Son 1 saat") }}</option>
+          <option value="24" selected>{{ _("Son 24 saat") }}</option>
+          {% if diagnostics.retention_days >= 7 %}<option value="168">{{ _("Son 7 gün") }}</option>{% endif %}
+          <option value="0">{{ _("Tüm kayıtlar") }}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="log-format">{{ _("Dosya biçimi") }}</label>
+        <select class="input-sm" name="fmt" id="log-format">
+          <option value="json">JSON</option><option value="txt">TXT</option><option value="csv">CSV</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary">{{ _("Raporu indir") }}</button>
+    </form>
+    <form class="inline-fields" method="post" action="/health/logs/retention"
+          data-confirm="{{ _('Saklama süresi değiştirilsin mi?') }}"
+          data-confirm-body="{{ _('Yeni süreden daha eski tanılama kayıtları kalıcı olarak silinir.') }}"
+          data-confirm-label="{{ _('Kaydet') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="field">
+        <label for="log-days">{{ _("Saklama süresi") }}</label>
+        <select class="input-sm" name="days" id="log-days">
+          {% for day in retention_choices %}<option value="{{ day }}"{% if diagnostics.retention_days == day %} selected{% endif %}>{% if day == 1 %}{{ _("1 gün") }}{% else %}{{ day }} {{ _("gün") }}{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn">{{ _("Kaydet") }}</button>
+    </form>
+  </div>
+  <p class="hint">{{ _("En yeni 25.000 kayıt saklanır. Süresi dolanlar otomatik silinir. Denetim geçmişi bu ayardan etkilenmez.") }}</p>
+  {% else %}
+  <p class="hint">{{ _("Günlük deposuna erişilemiyor. Tanılama biriminin bağlı ve yazılabilir olduğunu kontrol edin.") }}</p>
+  {% endif %}
+</section>
+{% endif %}
+
 {#- Guncellemeleri denetle (2026-12-11): yonetici istegi kaydeder, orchestrator OSV / KEV / EPSS (ve aciksa Trivy /
     Grype) veritabanlarini indirir; sonuc kaynak basina "guncellendi / zaten guncel / basarisiz". Surerken kart
     sayfa yenilenmeden guncellenir (app/static/nav.js). -#}

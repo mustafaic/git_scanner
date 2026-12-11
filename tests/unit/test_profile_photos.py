@@ -43,11 +43,15 @@ def test_animated_first_frame_and_transparent_background():
 
 
 def test_large_uploads_and_invalid_content():
+    assert MAX_UPLOAD == 10 * 1024 * 1024
     src = BytesIO()
     Image.new("RGB", (1600, 1100)).save(src, "BMP")
     assert 2 * 1024 * 1024 < len(src.getvalue()) < MAX_UPLOAD
     _photos(UploadFile(BytesIO(src.getvalue())))
     with pytest.raises(ValueError):
         _photos(UploadFile(BytesIO(src.getvalue()), size=MAX_UPLOAD + 1))
+    _photos(UploadFile(BytesIO(src.getvalue().ljust(MAX_UPLOAD, b"\0"))))
+    with pytest.raises(ValueError):
+        _photos(UploadFile(BytesIO(src.getvalue().ljust(MAX_UPLOAD + 1, b"\0"))))
     with pytest.raises(OSError):
         _photos(UploadFile(BytesIO(b"<svg/>"), filename="looks-like-a-photo.jpg"))

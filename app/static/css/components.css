@@ -1474,8 +1474,12 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   .user-identity { gap: .35rem; }
 }
 
-.avatar-zoom { display: inline-flex; border-radius: 50%; cursor: zoom-in; flex: none; }
-.avatar-zoom:is(:hover, :focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+.avatar-zoom { display: inline-flex; border-radius: 50%; cursor: pointer; flex: none; }
+.avatar-zoom .who-avatar { border: 0; }
+.avatar-zoom:hover img, .avatar-zoom:focus-visible img { transform: scale(1.09); }
+@media (prefers-reduced-motion: no-preference) {
+  .avatar-zoom img { transition: transform 150ms var(--ease); }
+}
 .account-identity { position: relative; }
 .account-identity > .avatar-zoom {
   position: absolute;
@@ -1485,18 +1489,25 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   transform: translateY(-50%);
 }
 .account-identity > .avatar-zoom + .account-menu > summary { padding-left: calc(30px + 1.2rem); }
-dialog.photo-viewer { width: fit-content; max-width: 94vw; max-height: 94dvh; }
+dialog.photo-viewer {
+  --photo-size: min(640px, 92vw, 88dvh);
+  width: var(--photo-size);
+  max-width: none;
+  max-height: none;
+  background: transparent;
+  border: 0;
+  overflow: hidden;
+}
 dialog.photo-viewer::backdrop { backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-.photo-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem .75rem .55rem 1rem; }
-.photo-bar strong { max-width: min(64vw, 26rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .photo-viewer img:not([hidden]) {
   display: block;
-  width: auto;
-  min-width: min(24rem, 86vw);
-  max-width: min(92vw, 90rem);
+  width: 100%;
+  aspect-ratio: 1;
   height: auto;
-  max-height: calc(90dvh - 4rem);
-  object-fit: contain;
-  background: var(--surface-2);
+  object-fit: cover;
 }
-.photo-viewer .modal-body { padding: 1rem; }
+.photo-viewer .modal-body { padding: 1rem; margin: 0; background: var(--surface); }
+
+.diagnostic-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem 1.5rem; justify-content: space-between; }
+.diagnostic-controls .inline-fields { gap: .75rem; }
+.diagnostic-controls select.input-sm { min-width: 7rem; margin: 0; }

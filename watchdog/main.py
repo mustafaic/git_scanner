@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import signal
 import time
 from typing import Optional
 
@@ -19,6 +20,7 @@ from sqlalchemy import text
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
 from core.health import components
+from core import diagnostics
 from core.logging_setup import configure_logging
 from core.schedule import effective_scan_schedule
 
@@ -107,4 +109,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    def shutdown(*_):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, shutdown)
+    with diagnostics.monitor("watchdog"):
+        main()

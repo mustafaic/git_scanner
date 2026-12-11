@@ -23,7 +23,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="photo">{{ _("Profil resmi") }}</label>
       <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp,image/tiff,image/avif,image/heic,image/heif,.heic,.heif,.jfif,.tif" aria-describedby="photo-hint">
-      <div class="hint" id="photo-hint">{{ _("JPEG, PNG, WebP, HEIC/HEIF, AVIF, GIF, BMP, TIFF · En fazla 15 MB ve 50 megapiksel. Hareketli görsellerin ilk karesi kullanılır.") }}</div>
+      <div class="hint" id="photo-hint">{{ _("JPEG, PNG, WebP, HEIC/HEIF, AVIF, GIF, BMP, TIFF · En fazla 10 MB ve 50 megapiksel. Hareketli görsellerin ilk karesi kullanılır.") }}</div>
       {% if target.avatar_version %}<label class="checkbox-row"><input type="checkbox" name="remove_photo" value="true">{{ _("Resmi kaldır") }}</label>{% endif %}
       <label for="full-name">{{ _("Ad soyad") }}</label>
       <input id="full-name" name="full_name" type="text" maxlength="120" autocomplete="name" value="{{ entered.full_name or '' }}">

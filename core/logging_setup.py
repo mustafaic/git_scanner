@@ -15,6 +15,8 @@ import threading
 from datetime import datetime, timezone
 from typing import Optional
 
+from core import diagnostics
+
 _secret_lock = threading.Lock()
 _registered_secrets: list[str] = []
 
@@ -68,3 +70,5 @@ def configure_logging(service_name: str, level: str = "INFO") -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter(service_name))
     root.addHandler(handler)
+    if diagnostics.enabled() and service_name in diagnostics.SERVICES:
+        root.addHandler(diagnostics.IncidentHandler(service_name))

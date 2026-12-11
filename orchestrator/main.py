@@ -32,6 +32,7 @@ from core.digest import build_digest, digest_counts
 from core.digest_report import digest_list_filename, digest_list_xlsx
 from core.enrichment import enrich_findings
 from core.infra_notifications import notify_infra, notify_sca_fix_published
+from core import diagnostics
 from core.logging_setup import configure_logging
 from core.metrics import (
     GITHUB_RATE_LIMIT_REMAINING,
@@ -1249,6 +1250,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+if diagnostics.enabled():
+    app.add_middleware(diagnostics.IncidentMiddleware, service="orchestrator")
 
 
 @app.get("/healthz")

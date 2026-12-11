@@ -537,3 +537,37 @@ def test_active_navigation_after_settings_posts(db):
         r = c.post("/settings/" + path, data={"csrf_token": _csrf(c), **values})
         assert f'href="/{section}" class="active"' in r.text and 'href="/settings" class="active"' not in r.text
         assert r.text.count('aria-current="page"') == 1
+
+
+def test_admin_diagnostic_exports_and_retention(db, tmp_path, monkeypatch):
+    from core import diagnostics
+
+    monkeypatch.setenv("DIAGNOSTICS_DIR", str(tmp_path))
+    diagnostics.record("app", "ERROR", "request_exception")
+    _user(db, "admin", "admin")
+    _user(db, "observer")
+    admin, viewer = _login("admin"), _login("observer")
+    assert 'id="diagnostics"' in admin.get("/health").text
+    assert 'id="diagnostics"' not in viewer.get("/health").text
+    for endpoint in ("retention", "download"):
+        path = "/health/logs/" + endpoint
+        assert viewer.post(path, data={"csrf_token": _csrf(viewer), "days": 7}).status_code == 403
+        assert admin.post(path, data={"days": 7}).status_code == 403
+    token = _csrf(admin)
+    assert admin.post("/health/logs/retention", data={"csrf_token": token, "days": 200}).status_code == 422
+    r = admin.post("/health/logs/retention", data={"csrf_token": token, "days": 7})
+    assert r.status_code == 200 and diagnostics.snapshot()["retention_days"] == 7
+    for fmt in ("json", "txt", "csv", "html"):
+        r = admin.post("/health/logs/download", data={"csrf_token": token, "fmt": fmt, "hours": 24})
+        if fmt == "html":
+            assert r.status_code == 422
+            continue
+        assert r.status_code == 200 and "no-store" in r.headers["cache-control"]
+        assert r.headers["content-disposition"].endswith("." + fmt + '"')
+        assert "request_exception" in r.text and "repo_jobs" in r.text
+        assert "observer" not in r.text and "admin" not in r.text and token not in r.text
+        if fmt == "json":
+            assert "failed_hosts" not in r.json()["health"]
+            assert r.json()["retention_days"] == 7
+    assert db.query(AuditLog).filter_by(action="diagnostics_exported").count() == 3
+    assert db.query(AuditLog).filter_by(action="diagnostics_retention_changed").count() == 1

@@ -24,7 +24,7 @@ from core.models import RepoContributor, Repository, Session as UserSession, Use
 
 router = APIRouter()
 register_heif_opener(thumbnails=False)
-MAX_UPLOAD = 15 * 1024 * 1024
+MAX_UPLOAD = 10 * 1024 * 1024
 MAX_PIXELS = 50_000_000
 PHOTO_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF", "AVIF", "HEIF")
 # Bound peak memory when several people upload large phone photos at once.
@@ -116,7 +116,7 @@ def save_profile(request: Request, full_name: str = Form(""), email: str = Form(
         try:
             avatar, large = _photos(photo)
         except (OSError, ValueError, SyntaxError, EOFError, OverflowError, Image.DecompressionBombError):
-            error = _("Fotoğraf okunamadı. Desteklenen bir biçim seçin (en fazla 15 MB ve 50 megapiksel).")
+            error = _("Fotoğraf okunamadı. Desteklenen bir biçim seçin (en fazla 10 MB ve 50 megapiksel).")
     if error:
         return _profile(request, db, user, user, error=error, entered={"full_name": full_name, "email": email})
     changes = {"email_changed": address != user.email, "name_changed": (full_name or None) != user.full_name,

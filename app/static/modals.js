@@ -84,7 +84,7 @@ document.addEventListener('DOMContentLoaded', function () {
       var link = event.target.closest('a.avatar-zoom');
       if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      viewer.querySelector('#photo-caption').textContent = link.dataset.photoName;
+      photo.alt = link.dataset.photoName;
       error.hidden = true;
       photo.hidden = false;
       photo.src = link.href;

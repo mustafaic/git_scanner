@@ -22,3 +22,5 @@ docs/INVENTORY_REPORT.md
 **/*.inventory.json
 **/inventory.csv
 **/inventory_summary.json
+**/stackguard-diagnostics*.json
+**/stackguard-????-??-??T??????Z.*

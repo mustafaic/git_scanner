@@ -160,14 +160,8 @@
     {% block content %}{% endblock %}
   </main>
   {% if user %}
-  <dialog class="modal photo-viewer" id="photo-viewer" aria-labelledby="photo-caption">
-    <div class="photo-bar">
-      <strong id="photo-caption"></strong>
-      <button type="button" class="btn btn-ghost" data-modal-close="photo-viewer" aria-label="{{ _('Kapat') }}" autofocus>
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
-      </button>
-    </div>
-    <img alt="{{ _('Profil resmi') }}">
+  <dialog class="modal photo-viewer" id="photo-viewer" aria-label="{{ _('Profil resmi') }}">
+    <img alt="">
     <p class="modal-body" hidden>{{ _("Fotoğraf yüklenemedi.") }}</p>
   </dialog>
   {#- Ortak onay penceresi: <form data-confirm="..."> gonderilirken acilir (app/static/modals.js). -#}

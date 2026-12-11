@@ -266,12 +266,13 @@ için yönetici olarak *Kullanıcı ekle* düğmesine basın. Görüntüleyici h
 oluşturulduğunda kişinin kaynaklarını düzenleme ekranı açılır.
 
 Kullanıcı sol alttaki hesap menüsünden *Profilim* sayfasını açar. Bildirim adresi
-tanımlı alan adı kısıtlarına uymalıdır. Profil resmi olarak en çok 15 MB ve 50 megapiksel boyutunda JPEG, PNG,
+tanımlı alan adı kısıtlarına uymalıdır. Profil resmi olarak en çok 10 MB ve 50 megapiksel boyutunda JPEG, PNG,
 WebP, HEIC/HEIF, AVIF, GIF, BMP veya TIFF yüklenebilir. Panel ilk kareyi
 kullanır ve konum dahil görselin üst verilerini kaldırır. 0023 geçişiyle
 192 × 192 küçük resme ek olarak uzun kenarı en çok 1600 piksel olan,
 oranı korunmuş bir JPEG kaydedilir. Eski fotoğraflarda yüksek çözünürlük
-için dosyayı yeniden yükleyin. Fotoğrafa tıklayarak büyütüp Esc ile kapatabilirsiniz.
+için dosyayı yeniden yükleyin. Fotoğrafı tıklayarak büyütün. Önizleme merkezden kare
+kırpılır ve ekrana göre en fazla 640 × 640 piksel gösterilir. Dışına tıklayarak veya Esc ile kapatabilirsiniz.
 Kendi parolasını değiştiren kullanıcının diğer panel oturumları kapanır.
 Yönetici parolayı sıfırladığında kişinin tüm panel oturumları kapanır.
 
@@ -372,6 +373,35 @@ yöneticisinde) yedekleyin.
    sonra `trivy image --input app.tar --scanners vuln ...` (bayraklar `adapters/trivy_image.py`; `.jar` atlanır).
 3. Açığı olan Python paketini `requirements.txt`'de, aracı Dockerfile'da (resmî SHA256 ile) güncelleyin.
 4. Testler, canary (`system_heartbeats` içinde `canary`) ve dış trafik denetimi (§16.1).
+
+**Tanılama günlükleri**
+
+Yönetici olarak *Sistem sağlığı → Tanılama günlükleri* bölümünden son saati, son 24 saati,
+son 7 günü veya eldeki tüm kayıtları seçin. *Raporu indir* düğmesiyle JSON, TXT veya CSV alın.
+Zamanlar UTC, süreler saniye cinsindendir. Raporun sağlık özeti indirme anına aittir.
+Sayaçlar saklanan tüm kayıtları gösterir. Zaman seçimi yalnızca indirilen olayları filtreler.
+
+- Panel, orchestrator ve watchdog kendi başlangıçlarını, kapanışlarını, uyarılarını ve
+  hatalarını kaydeder. Her biri dakikada bir son çalışma zamanını günceller. Son sinyal
+  üç dakikadan eskiyse durumu `stale` olur. `previous_stop_unconfirmed` önceki çalışmanın
+  kapanış kaydı olmadığını, `heartbeat_gap` sinyalde boşluk olduğunu gösterir. Bu olaylarda
+  `location` son bilinen sinyal zamanıdır. Bu bilgiler tek başına kesintinin nedenini kanıtlamaz.
+- HTTP 5xx yanıtları için yol şablonu, istisnalarda hata sınıfı ve varsa uygulama içi
+  dosya, satır ve fonksiyon bilgileri yer alır. İstek içeriği, sorgu parametreleri, ham hata
+  mesajları ve yerel değişkenler alınmaz. Worker ve executor için kuyruk özeti bulunur.
+  Ayrıntılı incelemede sunucu ve Docker kayıtlarına da bakın. Raporu dışarı vermeden önce
+  gözden geçirin. Sistem kendiliğinden bir yapay zekâ servisine veri göndermez.
+- Kayıtlar yerel Docker `diagnostics` biriminde PostgreSQL'den ayrı tutulur. Varsayılan
+  14 gün, seçenekler 1, 7, 14, 30, 60 ve 90 gündür. En yeni 25.000 olay saklanır.
+  Süreyi kısaltınca eski olaylar hemen silinir. Bu ayar denetim geçmişini ve Docker
+  çıktılarını değiştirmez. Panelden indirmeler ve süre değişiklikleri denetim kaydına girer.
+- Panel veya PostgreSQL çalışmıyorsa uygulama imajı ve birim mevcutken sunucuda aşağıdaki
+  komutla olayları ve son servis sinyallerini alabilirsiniz. Bu dosyada anlık veritabanı
+  özeti olmaz. Docker birimini silmek geçmişi de siler.
+
+```bash
+docker compose -f deploy/docker-compose.yml run --rm -T --no-deps app python -m core.diagnostics > stackguard-diagnostics.json
+```
 
 **Zafiyet veritabanlarını elle denetleme:** *Sistem sağlığı → Zafiyet veritabanı güncellemeleri → Güncellemeleri
 denetle* (yalnız yönetici). Panel internete çıkmaz; isteği kaydeder, orchestrator ~10 sn içinde OSV / KEV / EPSS
@@ -762,7 +792,7 @@ Teams bildirimleri*: webhook'u kaydedin, "Günlük özet" olayını açın, "Tes
 |---|---|
 | `/` Özet | Repo, Docker imajı ve sunucu için ayrı özet; sağlık sorunu varsa uyarı |
 | `/analytics/repos`, `/images`, `/servers` | Ayrıntılı analiz, 90 günlük eğilim, SLA, öncelikli bulgular |
-| `/health` Sistem sağlığı | Servis / döngü durumu, veri tazeliği, iş kuyruğu, kill-switch, *Güncellemeleri denetle* |
+| `/health` Sistem sağlığı | Servis / döngü durumu, veri tazeliği, iş kuyruğu, kill-switch, tanılama günlükleri, *Güncellemeleri denetle* |
 | `/my-resources` Kaynaklarım | Sorumlu olunan repo / imaj / sunucu başına açık bulgu sayıları; satır = o kaynağın tüm bulguları |
 | `/notifications` Bildirim ayarları | Olay × kanal seçimi, kapsam, CVSS eşikleri, kaynak sahipleri, günlük özet |
 | `/coverage` | Taranamayanlar |
