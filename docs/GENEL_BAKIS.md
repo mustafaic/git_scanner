@@ -484,7 +484,7 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
   *Otomatik atama* modunda sistem en çok commit atan etkin ve eşleşmiş
   kullanıcıyı atar. Bir commit yeterlidir. Eşitlikte en çok üç kişi atanır.
   İlk sırada eşleşme yoksa sıradaki kişiye geçme seçeneği kapatılabilir.
-  Kilitli repolarda otomatik atama yapılmaz. GitHub eşleştirmelerini
+  Elle atanan sorumlular korunur. GitHub eşleştirmelerini
   *Kullanıcılar* ekranında yalnız yönetici değiştirebilir.
 - **SLA** — Şiddete göre hedef kapatma süreleri panelden ayarlanır
   (kodda sabit değer yok). Gecikenler ayrıca listelenir. SLA hiçbir bulguyu

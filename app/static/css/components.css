@@ -563,7 +563,9 @@ details.disclosure > summary + * { margin-top: var(--space-3); }
 .card-row > .text > * + * { margin-top: 0.25rem; }
 
 /* ---- Onay penceresi (native <dialog>) ---- */
+html:has(dialog:modal), body:has(dialog:modal) { overflow: hidden; overscroll-behavior: none; }
 dialog.modal {
+  overscroll-behavior: contain;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -1442,7 +1444,11 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 
 .profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; }
 .profile-fields input { width: 100%; max-width: 26rem; }
-.owner-selection { margin-top: 0.75rem; }
+.user-resources-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-section); }
+.user-resources-form .card, .user-resources-form > p { margin: 0; min-width: 0; }
+.user-resources-form .analytics-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+.user-resources-form .checkbox-row { flex: none; align-items: baseline; overflow-wrap: anywhere; }
+.card.owner-selection { margin-top: 0.75rem; }
 .owner-selection .check-list { margin-block: 0.5rem; overflow-y: auto; max-height: 45vh; min-width: 0; }
 
 .asset-image-name, .asset-owners { overflow-wrap: anywhere; }
@@ -1457,7 +1463,16 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .profile-grid .disclosure { margin-top: 1rem; }
 .profile-entry { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 
-#owner-picker { width: min(34rem, 94vw); }
+#owner-picker { width: min(34rem, 94vw); max-height: 92dvh; }
+#owner-picker .owner-selection { display: flex; flex-direction: column; max-height: 92dvh; }
+#owner-picker .check-list { min-height: 5rem; max-height: 50dvh; overscroll-behavior: contain; }
+#owner-picker .check-list > label { flex-shrink: 0; }
+#owner-picker .modal-title { max-height: 15dvh; overflow: auto; }
+#owner-picker .modal-actions { flex-shrink: 0; }
+@media (max-height: 480px) {
+  #owner-picker .owner-selection { padding: .75rem; }
+  #owner-picker .modal-actions, #owner-picker .hint { margin-block: .2rem; }
+}
 .owner-selection .checkbox-row { overflow-wrap: anywhere; }
 .owner-selection .checkbox-row .hint { margin-left: auto; }
 #owner-mapping .table-wrap { max-height: 23rem; }
@@ -1490,7 +1505,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 }
 .account-identity > .avatar-zoom + .account-menu > summary { padding-left: calc(30px + 1.2rem); }
 dialog.photo-viewer {
-  --photo-size: min(640px, 92vw, 88dvh);
+  --photo-size: min(520px, 92vw, 88dvh);
   width: var(--photo-size);
   max-width: none;
   max-height: none;
@@ -1511,3 +1526,5 @@ dialog.photo-viewer::backdrop { backdrop-filter: blur(8px); -webkit-backdrop-fil
 .diagnostic-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem 1.5rem; justify-content: space-between; }
 .diagnostic-controls .inline-fields { gap: .75rem; }
 .diagnostic-controls select.input-sm { min-width: 7rem; margin: 0; }
+
+.asset-delete:is(:hover, :focus-visible) { color: var(--danger-text); }

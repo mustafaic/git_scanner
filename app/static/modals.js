@@ -125,6 +125,7 @@ document.addEventListener('DOMContentLoaded', function () {
       if (form.dataset.confirmed === '1') { delete form.dataset.confirmed; return; }
       // Tarayicinin kendi dogrulamasi (required vb.) once calisir; gecersiz formda onay sorulmaz.
       event.preventDefault();
+      closeMenus(form);
       form._confirmSubmitter = event.submitter && event.submitter.name ? event.submitter : null;
       var title = form.getAttribute('data-confirm');
       var body = form.getAttribute('data-confirm-body') || '';
@@ -152,6 +153,15 @@ document.addEventListener('DOMContentLoaded', function () {
   var picker = document.getElementById('owner-picker');
   if (!picker || !picker.showModal) return;
   var content = picker.querySelector('.owner-content');
+  // Scroll over the heading or controls should move the list, never the page below.
+  picker.addEventListener('wheel', function (event) {
+    var list = content.querySelector('.check-list');
+    if (!list || event.ctrlKey || !event.deltaY || list.contains(event.target) || event.target === picker) return;
+    if (picker.scrollHeight > picker.clientHeight || event.target.scrollHeight > event.target.clientHeight) return;
+    event.preventDefault();
+    var unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientHeight : 1;
+    list.scrollTop += event.deltaY * unit;
+  }, { passive: false });
   var latest = 0;
   document.addEventListener('click', async function (event) {
     var link = event.target.closest('a[data-owner-picker]');

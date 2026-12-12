@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.i18n import N_, gettext as _, safe_next
+from app.asset_deletion import remove_repo
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
@@ -213,6 +214,8 @@ def list_repositories(
     request: Request, checked: Optional[int] = None, db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
     context = _repositories_context(db, user)
+    if request.query_params.get("delete_busy"):
+        context["flash_error"] = _("Tarama sürüyor. Silmek için taramanın bitmesini bekleyin.")
     if checked is not None:
         repo = db.get(Repository, checked)
         if repo is not None and scope_for_user(db, user).can_repo(repo.github_repo_id):
@@ -277,6 +280,19 @@ def dismiss_onboarding_request(
         raise HTTPException(status_code=404, detail="istek bulunamadi")
     record_audit(db, user, "repo_onboarding_request_dismissed", "repo_onboarding_request", str(request_id), {"owner": req.owner, "repo_name": req.repo_name})
     db.delete(req)
+    return RedirectResponse("/repositories", status_code=303)
+
+
+@router.post("/repositories/{repo_id}/delete")
+def delete_repository(repo_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+                      _csrf: None = Depends(require_csrf)):
+    repo = db.get(Repository, repo_id, with_for_update=True)
+    if repo is None:
+        raise HTTPException(404, detail="repo bulunamadi")
+    detail = remove_repo(db, repo)
+    if detail is None:
+        return RedirectResponse("/repositories?delete_busy=1", status_code=303)
+    record_audit(db, user, "repository_deleted", "repository", str(repo_id), detail)
     return RedirectResponse("/repositories", status_code=303)
 
 

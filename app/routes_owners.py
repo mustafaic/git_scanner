@@ -17,7 +17,7 @@ from app.i18n import N_, gettext as _
 from core import owner_assignment as oa
 from app.routes_users import _users_page
 from core.access import owner_names_by_key, resource_options
-from core.models import Repository, User
+from core.models import User
 
 router = APIRouter()
 
@@ -28,18 +28,10 @@ _NOTICES = {
     "busy": N_("Zaten süren bir yenileme var; bitmesini bekleyin."),
     "applied": N_("Sahip önerileri uygulandı."),
     "nothing": N_("Uygulanacak öneri yok."),
-    "locked": N_("Bu repoda otomatik atama kapatıldı."),
-    "unlocked": N_("Bu repoda otomatik atama yeniden açıldı."),
     "saved": N_("Sorumlular kaydedildi."),
 }
 _STATUS_ORDER = {oa.STATUS_SUGGEST: 0, oa.STATUS_NO_MATCH: 1, oa.STATUS_NO_DATA: 2, oa.STATUS_OK: 3, oa.STATUS_MANUAL: 4,
-                 oa.STATUS_LOCKED: 5, "inactive": 6}
-
-
-def _tab_of(status: str) -> str:
-    if status in (oa.STATUS_MANUAL, oa.STATUS_LOCKED):
-        return "manual"
-    return status
+                 "inactive": 5}
 
 
 @router.get("/owners")
@@ -59,10 +51,10 @@ def owners_page(request: Request, tab: str = "all", notice: str = "", kind: str 
     counts: Dict[str, int] = {t: 0 for t in _TABS}
     counts["all"] = len(plans)
     for plan in plans:
-        status_tab = _tab_of(plan.status)
+        status_tab = plan.status
         if status_tab in counts:
             counts[status_tab] += 1
-    shown = [p for p in plans if tab == "all" or _tab_of(p.status) == tab]
+    shown = [p for p in plans if tab == "all" or p.status == tab]
     shown.sort(key=lambda p: (_STATUS_ORDER.get(p.status, 9), p.repo.full_name.lower()))
     users = db.execute(select(User).where(User.is_active.is_(True)).order_by(User.username)).scalars().all()
     sync = oa.sync_state(db)
@@ -125,20 +117,6 @@ def apply_one(repo_id: int, tab: str = Form("all"), db: DbSession = Depends(get_
     changes = oa.apply_plan(db, plans, actor_id=user.id)
     _audit_changes(db, user, changes)
     return _back("applied" if changes else "nothing", tab if tab in _TABS else "all")
-
-
-@router.post("/owners/repos/{repo_id}/lock")
-def toggle_lock(repo_id: int, tab: str = Form("all"), db: DbSession = Depends(get_db),
-                user: User = Depends(require_admin), _csrf: None = Depends(require_csrf)):
-    repo = db.get(Repository, repo_id)
-    if repo is None:
-        raise HTTPException(status_code=404, detail="repo bulunamadi")
-    repo.owner_locked = not repo.owner_locked
-    record_audit(db, user, "owner_auto_locked" if repo.owner_locked else "owner_auto_unlocked", "repo", str(repo_id),
-                 {"repo": repo.full_name})
-    if not repo.owner_locked:
-        _audit_changes(db, user, oa.run_auto_assignment(db, user.id))
-    return _back("locked" if repo.owner_locked else "unlocked", tab if tab in _TABS else "all")
 
 
 @router.post("/owners/map")

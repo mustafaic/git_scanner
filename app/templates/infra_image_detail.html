@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import brief_menu, result_pagination, sort_th, confirm_action, finding_filter_bar, view_tabs, active_filters, package_cell, vuln_cell, severity_cell, action_cell %}
+{% from "_macros.html" import asset_delete, brief_menu, result_pagination, sort_th, confirm_action, finding_filter_bar, view_tabs, active_filters, package_cell, vuln_cell, severity_cell, action_cell %}
 {% block content %}
 <div class="page-header">
   <h2>{{ _("İmaj") }} <code>{{ image.digest[:19] }}</code></h2>
@@ -7,6 +7,7 @@
     {{ brief_menu("/remediation-brief.md?source=image&image=" ~ (image.digest | urlencode)) }}
     <a class="btn" href="/infra/images">{{ _("Tüm imajlar") }}</a>
     {% if user.role == "admin" %}
+    {{ asset_delete("image", image.digest, image.digest[:19], csrf_token, true) }}
     {% if image.scan_excluded %}
     <form method="post" action="/infra/images/{{ image.digest }}/unexclude" class="inline" data-confirm="{{ _('Taramaya yeniden dahil edilsin mi?') }}" data-confirm-body="{{ _('Bir sonraki tarama turunda yeniden taranır ve bulguları güncellenir.') }}" data-confirm-label="{{ _('Dahil et') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

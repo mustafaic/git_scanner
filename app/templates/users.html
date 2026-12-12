@@ -92,13 +92,15 @@
         {% if admin and u.locked_until and u.locked_until > now %} <span class="badge badge-warning" title="{{ _('Art arda hatalı giriş: %(t)s tarihine kadar giriş yapamaz. Parola sıfırlamak kilidi kaldırır.', t=u.locked_until | ts) }}">{{ _("Geçici kilitli") }}</span>{% endif %}
       </td>
       {% if admin %}<td class="cell-actions">
-        <div class="row-actions">
-          <a class="btn" href="/users/{{ u.id }}/resources">{{ _("Profili düzenle") }}</a>
+        <details class="popover row-menu">
+          <summary class="btn-icon" title="{{ _('Diğer işlemler') }}" aria-label="{{ _('%(user)s için işlemler', user=u.username) }}">&ctdot;</summary>
+          <div class="popover-panel">
+          <a class="menu-option" href="/users/{{ u.id }}/resources">{{ _("Profili düzenle") }}</a>
           {% call confirm_action(
                id="reset-pw-" ~ u.id,
                action="/users/" ~ u.id ~ "/reset-password",
                csrf_token=csrf_token,
-               trigger_label=_("Parola sıfırla"),
+               trigger_class="menu-option", trigger_label=_("Parola sıfırla"),
                title=_("%(user)s için parola sıfırlanacak", user=u.username),
                body=_("Yeni parola eskisinin yerini alır."),
                confirm_label=_("Parolayı sıfırla"),
@@ -112,7 +114,7 @@
                  id="deactivate-user-" ~ u.id,
                  action="/users/" ~ u.id ~ "/toggle-active",
                  csrf_token=csrf_token,
-                 trigger_label=_("Devre dışı bırak"),
+                 trigger_class="menu-option", trigger_label=_("Devre dışı bırak"),
                  title=_("%(user)s devre dışı bırakılsın mı?", user=u.username),
                  body=_("Açık oturumlar kapanır ve giriş engellenir."),
                  confirm_label=_("Devre dışı bırak"),
@@ -122,7 +124,7 @@
                  id="activate-user-" ~ u.id,
                  action="/users/" ~ u.id ~ "/toggle-active",
                  csrf_token=csrf_token,
-                 trigger_label=_("Aktif et"),
+                 trigger_class="menu-option", trigger_label=_("Aktif et"),
                  title=_("%(user)s yeniden aktif edilsin mi?", user=u.username),
                  body=_("Bu kullanıcı yeniden panele giriş yapabilir hale gelir."),
                  confirm_label=_("Aktif et"),
@@ -132,13 +134,14 @@
                  id="delete-user-" ~ u.id,
                  action="/users/" ~ u.id ~ "/delete",
                  csrf_token=csrf_token,
-                 trigger_label=_("Sil"),
+                 trigger_class="menu-option", trigger_label=_("Sil"),
                  title=_("%(user)s kalıcı olarak silinsin mi?", user=u.username),
                  body=_("Hesap, açık oturumları ve API token'ları silinir. Bu işlem geri alınamaz; denetim kaydındaki geçmiş işlemleri kullanıcı adıyla kalır. Yalnız erişimi durdurmak istiyorsanız “Devre dışı bırak” yeterlidir."),
                  confirm_label=_("Kullanıcıyı sil"),
                  variant="danger") }}
           {% endif %}
-        </div>
+          </div>
+        </details>
       </td>{% endif %}
     </tr>
     {% else %}

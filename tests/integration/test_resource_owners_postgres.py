@@ -53,7 +53,7 @@ def engine():
 @pytest.fixture(autouse=True)
 def _clean(engine):
     with engine.begin() as conn:
-        for t in ("notification_log", "resource_owners", "host_finding_events", "host_findings", "host_scans", "image_instances",
+        for t in ("jobs", "secret_finding_events", "notification_log", "resource_owners", "host_finding_events", "host_findings", "host_scans", "image_instances",
                   "hosts", "image_finding_events", "image_findings", "images", "repo_image_refs", "secret_findings",
                   "finding_events", "finding_sources", "findings", "scan_runs", "scan_triggers", "api_tokens", "audit_log",
                   "sessions", "users", "repositories", "settings"):
@@ -571,3 +571,71 @@ def test_admin_diagnostic_exports_and_retention(db, tmp_path, monkeypatch):
             assert r.json()["retention_days"] == 7
     assert db.query(AuditLog).filter_by(action="diagnostics_exported").count() == 3
     assert db.query(AuditLog).filter_by(action="diagnostics_retention_changed").count() == 1
+
+
+def test_asset_deletion_cleans_panel_data_and_checks_permissions(db):
+    from core.models import FindingEvent, FindingSource, ImageFindingEvent, Job, RepoContributor, SecretFindingEvent
+
+    mine, theirs = _seed(db)
+    admin = _user(db, "operator", "admin")
+    viewer = _user(db, "observer")
+    set_owned(db, viewer.id, KIND_REPO, ["1", "2"])
+    set_owned(db, viewer.id, KIND_HOST, [str(mine), str(theirs)])
+    set_owned(db, viewer.id, KIND_IMAGE, ["reg.corp/team/api"])
+    db.add(RepoContributor(repo_id=1, login="example", contributions=10))
+    job = Job(repo_id=1, job_type="repo_check", status="running", idempotency_key="remove-demo")
+    db.add(job)
+    finding = db.scalar(select(Finding).where(Finding.repo_id == 1))
+    secret = db.scalar(select(SecretFinding).where(SecretFinding.repo_id == 1))
+    img_finding = db.scalar(select(ImageFinding).where(ImageFinding.image_digest == D_OWN))
+    db.add_all([
+        FindingEvent(finding_id=finding.id, event_type="created"),
+        SecretFindingEvent(secret_finding_id=secret.id, event_type="created"),
+        ImageFindingEvent(finding_id=img_finding.id, event_type="created"),
+    ])
+    run = ScanRun(repo_id=1, run_type="extraction", status="success", started_at=NOW)
+    image_run = ScanRun(run_type="image_scan", status="success", started_at=NOW, details={"digest": D_OWN})
+    db.add_all([run, image_run])
+    db.flush()
+    db.add(FindingSource(finding_id=finding.id, scan_run_id=run.id, raw_vulnerability_id="demo"))
+    finding_id, secret_id, img_finding_id = finding.id, secret.id, img_finding.id
+    run_id, image_run_id = run.id, image_run.id
+    db.commit()
+
+    root, guest = _login(admin.username), _login(viewer.username)
+    paths = ("/repositories/1/delete", f"/infra/servers/{mine}/delete", f"/infra/images/{D_OWN}/delete")
+    for path in paths:
+        assert guest.post(path, data={"csrf_token": _csrf(guest)}).status_code == 403
+        assert root.post(path).status_code == 403
+
+    csrf = _csrf(root)
+    blocked = root.post(paths[0], data={"csrf_token": csrf}, follow_redirects=False)
+    assert blocked.headers["location"] == "/repositories?delete_busy=1"
+    assert db.get(Repository, 1) is not None
+    job.status = "done"
+    db.commit()
+    for path in paths:
+        assert root.post(path, data={"csrf_token": csrf}, follow_redirects=False).status_code == 303
+        assert root.post(path, data={"csrf_token": csrf}, follow_redirects=False).status_code == 404
+    db.expire_all()
+
+    assert db.get(Repository, 1) is None
+    assert db.get(Repository, 2) is not None
+    assert db.get(Host, mine) is None and db.get(Host, theirs) is not None
+    assert db.get(Image, D_OWN) is None and db.get(Image, D_OTHER) is not None
+    assert db.get(Finding, finding_id) is None
+    assert db.get(SecretFinding, secret_id) is None
+    assert db.get(ImageFinding, img_finding_id) is None
+    assert db.get(ScanRun, run_id) is None and db.get(ScanRun, image_run_id) is None
+    assert db.scalar(select(FindingEvent).filter_by(finding_id=finding_id)) is None
+    assert db.scalar(select(SecretFindingEvent).filter_by(secret_finding_id=secret_id)) is None
+    assert db.scalar(select(ImageFindingEvent).filter_by(finding_id=img_finding_id)) is None
+    assert db.scalar(select(FindingSource).filter_by(finding_id=finding_id)) is None
+    assert db.scalar(select(RepoContributor).filter_by(repo_id=1)) is None
+    ref = db.scalar(select(RepoImageRef).filter_by(repo_id=2))
+    assert ref.image_name and ref.platform_digest is None and ref.digest is None
+    owners = list(db.scalars(select(ResourceOwner).filter_by(user_id=viewer.id)))
+    assert {(o.resource_type, o.resource_key) for o in owners} == {
+        ("repo", "2"), ("host", str(theirs)), ("image", "reg.corp/team/api")
+    }
+    assert {"repository_deleted", "host_deleted", "image_deleted"} <= set(db.scalars(select(AuditLog.action)))

@@ -11,7 +11,7 @@
   {% if rows %}
   <div class="check-list">
     {% for r in rows %}
-    <label class="checkbox-row"><input type="checkbox" name="{{ kind }}" value="{{ r.key }}" {% if r.key in owned[kind] %}checked{% endif %}> {{ r.label }}{% if kind == "repo" and r.key in auto_repos %} <span class="badge badge-info" title="{{ _('En çok commit atan kişi olduğu için otomatik atandı. İşareti kaldırırsanız bu repoda otomatik atama kapanır.') }}">{{ _("otomatik") }}</span>{% endif %}{% if r.missing %} <span class="badge badge-neutral" title="{{ _('Kaynak artık bulunamıyor (silinmiş ya da artık kullanılmıyor). İşareti kaldırarak atamayı silebilirsiniz.') }}">{{ _("bulunamadı") }}</span>{% endif %}</label>
+    <label class="checkbox-row"><input type="checkbox" name="{{ kind }}" value="{{ r.key }}" {% if r.key in owned[kind] %}checked{% endif %}> {{ r.label }}{% if kind == "repo" and r.key in auto_repos %} <span class="badge badge-info" title="{{ _('Otomatik atama açıksa kaldırılan kişi bir sonraki eşleştirmede yeniden atanabilir.') }}">{{ _("otomatik") }}</span>{% endif %}{% if r.missing %} <span class="badge badge-neutral" title="{{ _('Kaynak artık bulunamıyor (silinmiş ya da artık kullanılmıyor). İşareti kaldırarak atamayı silebilirsiniz.') }}">{{ _("bulunamadı") }}</span>{% endif %}</label>
     {% endfor %}
   </div>
   {% else %}
@@ -20,7 +20,7 @@
 </div>
 {%- endmacro %}
 
-<form method="post" action="/users/{{ target.id }}/resources">
+<form class="user-resources-form" method="post" action="/users/{{ target.id }}/resources">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="card">
     <h3>{{ _("Profil") }}</h3>

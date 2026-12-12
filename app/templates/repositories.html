@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import assets_nav, confirm_action, connection_status %}
+{% from "_macros.html" import asset_delete, assets_nav, confirm_action, connection_status %}
 {% block content %}
 <div class="page-header"><h2>{{ _("Varlıklar") }}</h2></div>
 {{ assets_nav("/repositories") }}
@@ -242,6 +242,7 @@
                    body=_("%(repo)s panelden eklenmiş bir repo. Token kaldırılırsa bu repo artık taranamaz ve otomatik olarak taramadan çıkarılır. Taramaya geri almak için token'ı yeniden girmeniz gerekir.", repo=r.full_name),
                    confirm_label=_("Token'ı kaldır")) }}
               {% endif %}
+              {% if user.role == "admin" %}{{ asset_delete("repo", r.github_repo_id, r.full_name, csrf_token) }}{% endif %}
             </div>
           </details>
         </div>

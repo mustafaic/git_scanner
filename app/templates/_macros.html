@@ -409,3 +409,30 @@
 {% macro owner_button(kind, key) -%}
 <a class="btn" data-owner-picker href="/users/resource-owners?resource={{ kind }}:{{ key | string | urlencode }}" aria-haspopup="dialog">{{ _("Sorumlular") }}</a>
 {%- endmacro %}
+
+{% macro asset_delete(kind, key, name, csrf_token, text_button=false) -%}
+{% if kind == "repo" %}
+  {% set path = "/repositories/" ~ key %}
+  {% set label = _("Repoyu sil") %}
+  {% set title = _("%(name)s panelden silinsin mi?", name=name) %}
+  {% set body = _("Repo kaydı, tarama geçmişi, bulgular, atamalar ve repoya özel token silinir. GitHub’daki repo korunur. Otomatik keşif repoyu tekrar ekleyebilir.") %}
+{% elif kind == "host" %}
+  {% set path = "/infra/servers/" ~ key %}
+  {% set label = _("Sunucuyu sil") %}
+  {% set title = _("%(name)s panelden silinsin mi?", name=name) %}
+  {% set body = _("%(host)s kaydı, taramaları ve bulguları silinir. Hedefteki toplayıcıyı ve authorized_keys satırını ayrıca kaldırmanız gerekir.", host=name) %}
+{% else %}
+  {% set path = "/infra/images/" ~ key %}
+  {% set label = _("İmajı sil") %}
+  {% set title = _("%(name)s panelden silinsin mi?", name=name) %}
+  {% set body = _("Yalnızca bu imaj sürümünün kaydı, tarama geçmişi ve bulguları silinir. Registry ve çalışan konteynerler etkilenmez. Keşif sırasında imaj tekrar eklenebilir.") %}
+{% endif %}
+<form class="inline" method="post" action="{{ path }}/delete" data-confirm="{{ title }}" data-confirm-body="{{ body }}" data-confirm-label="{{ label }}" data-confirm-variant="danger">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if kind == "repo" %}<button class="menu-option is-danger" type="submit">{{ label }}</button>
+  {% elif text_button %}<button class="btn btn-danger-outline" type="submit">{{ label }}</button>
+  {% else %}<button type="submit" class="btn-icon asset-delete" title="{{ label }}" aria-label="{{ label }} · {{ name }}">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></svg>
+  </button>{% endif %}
+</form>
+{%- endmacro %}

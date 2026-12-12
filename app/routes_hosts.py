@@ -10,7 +10,7 @@ from typing import Dict, List
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
@@ -37,7 +37,7 @@ from core.image_usage import digests_in_use
 from core.netbox_client import NetboxError, load_credentials as netbox_credentials, search_servers
 from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import (
-    CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, User,
+    CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, ScanRun, User,
 )
 from core.settings_store import DEFAULT_HOST_SCHEDULE, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting, set_setting
 from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
@@ -95,7 +95,9 @@ def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depe
         counts[hid] = {"open": total, "patch": patch, "kev": kev, "actionable": actionable}
     return render_page(
         request, "infra_servers.html",
-        {"hosts": hosts, "counts": counts, "owners": owner_names_by_key(db, KIND_HOST, (h.id for h in hosts)),
+        {"flash_error": _("Tarama sürüyor. Silmek için taramanın bitmesini bekleyin.")
+         if request.query_params.get("delete_busy") else None,
+         "hosts": hosts, "counts": counts, "owners": owner_names_by_key(db, KIND_HOST, (h.id for h in hosts)),
          "kill": kill_switch_state(db),
          "dry": _settings.host_dry_inventory, "enabled": _settings.host_scan_enabled,
          "eol": {h.id: eol_status(h.os_id, h.os_version_id)[0] for h in hosts if h.os_id}},
@@ -363,8 +365,15 @@ def server_accept_inventory(
 
 @router.post("/infra/servers/{host_id}/delete")
 def server_delete(host_id: int, db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf)):
-    host = _host_or_404(db, host_id)
+    host = db.get(Host, host_id, with_for_update=True)
+    if host is None:
+        raise HTTPException(404, detail="sunucu bulunamadi")
+    jobs = db.scalars(select(CollectionJob.status).where(CollectionJob.host_id == host_id,
+                      CollectionJob.status.in_(("pending", "running"))).with_for_update()).all()
+    if "running" in jobs:
+        return RedirectResponse("/infra/servers?delete_busy=1", status_code=303)
     detail = {"hostname": host.hostname, "ip": host.ip}
+    db.execute(delete(ScanRun).where(ScanRun.run_type == "host_scan", ScanRun.details["host_id"].astext == str(host_id)))
     scan_ids = db.execute(select(HostScan.id).where(HostScan.host_id == host_id)).scalars().all()
     finding_ids = db.execute(select(HostFinding.id).where(HostFinding.host_id == host_id)).scalars().all()
     if finding_ids:

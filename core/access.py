@@ -217,11 +217,6 @@ def set_owned(session: Session, user_id: int, kind: str, keys: Iterable[str], *,
     added = sorted(wanted - set(current))
     removed = sorted(set(current) - wanted)
     for key in removed:
-        # Yonetici OTOMATIK atanmis sahibi kaldirdi: o repoda otomatik atama bir daha eklemesin (kilitle).
-        if kind == KIND_REPO and current[key].source == "auto":
-            repo = session.get(Repository, int(key)) if key.isdigit() else None
-            if repo is not None:
-                repo.owner_locked = True
         session.delete(current[key])
     for key in added:
         session.add(ResourceOwner(user_id=user_id, resource_type=kind, resource_key=key, source="manual",
@@ -257,8 +252,6 @@ def set_resource_owners(session: Session, kind: str, key: str, user_ids: Iterabl
     added = sorted(wanted - current.keys())
     removed = sorted(current.keys() - wanted)
     promoted = sorted(uid for uid in wanted & current.keys() if current[uid].source == "auto")
-    if repo is not None and not wanted and any(current[uid].source == "auto" for uid in removed):
-        repo.owner_locked = True
     for uid in removed:
         session.delete(current[uid])
     for uid in promoted:

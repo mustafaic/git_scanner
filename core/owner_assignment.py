@@ -1,5 +1,5 @@
 """Repository suggestions and auto-assignment use the highest eligible commit count.
-Manual owners and locked repositories always take precedence.
+Manual owners always take precedence.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ SOURCE_MANUAL, SOURCE_AUTO = "manual", "auto"
 STATUS_OK = "ok"              # otomatik sahip(ler) adayla uyumlu
 STATUS_SUGGEST = "suggest"    # degisiklik gerekli (oneri / uygulanacak)
 STATUS_MANUAL = "manual"      # elle atanmis sahip var
-STATUS_LOCKED = "locked"      # yonetici otomatik atamayi kapatti
 STATUS_NO_DATA = "no_data"    # commit verisi henuz cekilmedi
 STATUS_NO_MATCH = "no_match"  # commit verisi var ama eslesen / yeterli commit'li kisi yok
 
@@ -130,8 +129,6 @@ def plan_repos(session: Session, settings: Optional[Dict[str, Any]] = None, *, i
             plan.top_unmapped = plan.top_login
         if not repo.is_active:
             plan.status = "inactive"
-        elif repo.owner_locked:
-            plan.status = STATUS_LOCKED
         elif held[SOURCE_MANUAL]:
             plan.status = STATUS_MANUAL
         elif not rows:
@@ -156,7 +153,7 @@ def apply_plan(session: Session, plans: Iterable[RepoPlan], *, actor_id: Optiona
         if plan.status not in (STATUS_MANUAL, STATUS_SUGGEST):
             continue
         repo = session.get(Repository, plan.repo.github_repo_id, with_for_update=True, populate_existing=True)
-        if repo is None or not repo.is_active or repo.owner_locked:
+        if repo is None or not repo.is_active:
             continue
         key = str(repo.github_repo_id)
         owners = session.execute(select(ResourceOwner.source, User).join(User, User.id == ResourceOwner.user_id)
@@ -224,15 +221,6 @@ def set_github_login(session: Session, user: User, raw: Optional[str]) -> Option
             return f"Bu GitHub kullanıcı adı zaten {taken.username} kullanıcısına bağlı."
     user.github_login = login
     return None
-
-
-def release_auto_owner(session: Session, user_id: int, repo_key: str) -> bool:
-    """Yonetici otomatik sahibi elle kaldirdi: repo kilitlenir (otomatik atama bir daha eklemez)."""
-    repo = session.get(Repository, int(repo_key)) if repo_key.isdigit() else None
-    if repo is None or repo.owner_locked:
-        return False
-    repo.owner_locked = True
-    return True
 
 
 # ---- elle "commit verisini yenile" istegi (panel kaydeder, orchestrator calistirir) -----------------------------

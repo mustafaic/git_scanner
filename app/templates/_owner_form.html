@@ -3,8 +3,8 @@
   <input type="hidden" name="resource" value="{{ resource }}">
   <h3 class="modal-title">{{ selected.label }}</h3>
   <input type="hidden" name="return_to" value="">
-  <fieldset class="check-list">
-    <legend>{{ _("Sorumlular") }}</legend>
+  <strong>{{ _("Sorumlular") }}</strong>
+  <div class="check-list" role="group" aria-label="{{ _('Sorumlular') }}" tabindex="0">
     {% for person in people %}
     <label class="checkbox-row">
       <input type="checkbox" name="user_id" value="{{ person.id }}" {% if person.id in assigned %}checked{% endif %}>
@@ -14,7 +14,7 @@
       {% if not person.is_active %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}
     </label>
     {% else %}<p>{{ _("Henüz kullanıcı yok.") }}</p>{% endfor %}
-  </fieldset>
+  </div>
   <p class="hint">{{ _("Birden fazla kişi seçebilirsiniz. Kaydedilen seçim elle atama olarak kullanılır.") }}</p>
   <div class="modal-actions">
     <button type="button" class="btn" data-owner-close hidden>{{ _("Vazgeç") }}</button>

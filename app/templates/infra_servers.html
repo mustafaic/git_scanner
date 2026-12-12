@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import assets_nav, confirm_action %}
+{% from "_macros.html" import asset_delete, assets_nav, confirm_action %}
 {% block content %}
 <div class="page-header">
   <h2>{{ _("Varlıklar") }}</h2>
@@ -35,7 +35,7 @@
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("İşletim sistemi") }}</th><th>{{ _("Son toplama") }}</th><th>{{ _("Açık bulgu") }}</th><th title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}">{{ _("Aksiyon alınabilir") }}</th><th>{{ _("Durum") }}</th></tr></thead>
+  <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("İşletim sistemi") }}</th><th>{{ _("Son toplama") }}</th><th>{{ _("Açık bulgu") }}</th><th title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}">{{ _("Aksiyon alınabilir") }}</th><th>{{ _("Durum") }}</th>{% if user.role == "admin" %}<th></th>{% endif %}</tr></thead>
   <tbody>
     {% for h in hosts %}
     {% set c = counts.get(h.id) %}
@@ -49,9 +49,10 @@
       <td>{{ c.open if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
       <td>{% if c and c.actionable %}<span class="count-strong">{{ c.actionable | num }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td>{% if h.enabled %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}</td>
+      {% if user.role == "admin" %}<td class="cell-actions">{{ asset_delete("host", h.id, h.hostname, csrf_token) }}</td>{% endif %}
     </tr>
     {% else %}
-    <tr><td colspan="9">{{ _("Henüz sunucu yok.") }}{% if user.role == "admin" %} <a href="/infra/servers/new">{{ _("İlk sunucuyu ekleyin") }}</a> {{ _("(önce RUNBOOK §13: hedefe toplayıcıyı kurun ve SOC'u bilgilendirin).") }}{% endif %}</td></tr>
+    <tr><td colspan="{{ 10 if user.role == 'admin' else 9 }}">{{ _("Henüz sunucu yok.") }}{% if user.role == "admin" %} <a href="/infra/servers/new">{{ _("İlk sunucuyu ekleyin") }}</a> {{ _("(önce RUNBOOK §13: hedefe toplayıcıyı kurun ve SOC'u bilgilendirin).") }}{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>

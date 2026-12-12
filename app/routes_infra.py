@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
+from app.asset_deletion import remove_image
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.finding_queries import finding_query
@@ -173,6 +174,17 @@ def infra_image_detail(
          "counts": open_counts_by_digest(db).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0, "actionable": 0})},
         user=user,
     )
+
+
+@router.post("/infra/images/{digest}/delete")
+def delete_image(digest: str, db: DbSession = Depends(get_db), user: User = Depends(require_admin),
+                 _csrf: None = Depends(require_csrf)):
+    image = db.get(Image, digest, with_for_update=True) if DIGEST_RE.fullmatch(digest) else None
+    if image is None:
+        raise HTTPException(404, detail="imaj bulunamadi")
+    detail = remove_image(db, image)
+    record_audit(db, user, "image_deleted", "image", digest, detail)
+    return RedirectResponse("/infra/images", status_code=303)
 
 
 @router.post("/infra/images/{digest}/exclude")

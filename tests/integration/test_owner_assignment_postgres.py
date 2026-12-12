@@ -1,5 +1,5 @@
 """Otomatik sahip atama (2026-12-11, gercek Postgres): repoda en cok commit atan kisi sahip olur; elle atama
-kazanir; oneri / otomatik mod; kilit; eslestirme sayfasi; orchestrator veri cekisi."""
+kazanir; oneri / otomatik mod; eslestirme sayfasi; orchestrator veri cekisi."""
 
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ def test_suggest_mode_changes_nothing_until_approved(db):
     assert _owners(db, 1) == [("ali", "auto")]
 
 
-def test_manual_assignment_always_wins_and_removing_an_auto_owner_locks_the_repo(db):
+def test_manual_assignment_always_wins(db):
     ali, veli = _setup(db)
     _repo(db, 1, "api")
     _repo(db, 2, "web")
@@ -129,14 +129,10 @@ def test_manual_assignment_always_wins_and_removing_an_auto_owner_locks_the_repo
     oa.run_auto_assignment(db)
     db.commit()
     assert _owners(db, 1) == [("veli", "manual")]
-    # 2. repoda ali hala OTOMATIK sahip; tum repolarini elle bosaltmak (formu temizlemek) o repoyu kilitler.
-    assert _owners(db, 2) == [("ali", "auto")] and db.get(Repository, 1).owner_locked is False
-    set_owned(db, ali.id, KIND_REPO, [])
-    db.commit()
-    assert db.get(Repository, 2).owner_locked is True and _owners(db, 2) == []
+    assert _owners(db, 2) == [("ali", "auto")]
 
 
-def test_removing_an_auto_assigned_owner_by_hand_locks_the_repo(db):
+def test_removed_auto_owner_is_eligible_again(db):
     ali, _veli = _setup(db)
     _repo(db, 1, "api")
     _contrib(db, 1, [("ali-y", 50)])
@@ -145,11 +141,11 @@ def test_removing_an_auto_assigned_owner_by_hand_locks_the_repo(db):
     set_owned(db, ali.id, KIND_REPO, [])
     db.commit()
     db.expire_all()
-    assert db.get(Repository, 1).owner_locked is True and _owners(db, 1) == []
+    assert _owners(db, 1) == []
     oa.run_auto_assignment(db)
     db.commit()
-    assert _owners(db, 1) == [], "kilitli repoya otomatik atama eklemez"
-    assert oa.plan_repos(db)[0].status == "locked"
+    assert _owners(db, 1) == [("ali", "auto")]
+    assert oa.plan_repos(db)[0].status == "ok"
 
 
 def test_repo_without_matching_person_is_reported_with_the_unmapped_leader(db):
@@ -204,10 +200,8 @@ def test_panel_flow_settings_mapping_and_approval(db):
     assert _owners(db, 1) == [("ali", "auto")]
     audit = db.execute(text("SELECT action FROM audit_log WHERE action IN ('owner_assigned','owner_github_logins_mapped')")).scalars().all()
     assert "owner_assigned" in audit and "owner_github_logins_mapped" in audit
-    # Kilitle / kilidi ac.
-    c.post("/owners/repos/1/lock", data={"csrf_token": token})
-    db.expire_all()
-    assert db.get(Repository, 1).owner_locked is True
+    assert "/lock" not in c.get("/owners").text
+    assert c.post("/owners/repos/1/lock", data={"csrf_token": token}).status_code == 404
     # Goruntuleyici sayfayi goremez.
     viewer = _login("ali")
     assert viewer.get("/owners").status_code == 403

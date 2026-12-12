@@ -81,10 +81,7 @@ class Repository(Base):
     # V3-2 D1: imaj referanslarinin (Dockerfile/compose) son BASARILI toplanma zamani;
     # NULL = hic toplanmadi (ozellik yeni acildiysa geri-doldurma isi bunu hedefler).
     image_refs_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Otomatik sahip atama (2026-12-11): contributors verisinin son basarili cekilis zamani; `owner_locked` = bu
-    # repoda otomatik atama yapma (yonetici elle karar verdi / otomatik sahibi kaldirdi).
     contributors_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    owner_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
     discovered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

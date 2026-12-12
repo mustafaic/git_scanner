@@ -272,7 +272,7 @@ kullanır ve konum dahil görselin üst verilerini kaldırır. 0023 geçişiyle
 192 × 192 küçük resme ek olarak uzun kenarı en çok 1600 piksel olan,
 oranı korunmuş bir JPEG kaydedilir. Eski fotoğraflarda yüksek çözünürlük
 için dosyayı yeniden yükleyin. Fotoğrafı tıklayarak büyütün. Önizleme merkezden kare
-kırpılır ve ekrana göre en fazla 640 × 640 piksel gösterilir. Dışına tıklayarak veya Esc ile kapatabilirsiniz.
+kırpılır ve ekrana göre en fazla 520 × 520 piksel gösterilir. Dışına tıklayarak veya Esc ile kapatabilirsiniz.
 Kendi parolasını değiştiren kullanıcının diğer panel oturumları kapanır.
 Yönetici parolayı sıfırladığında kişinin tüm panel oturumları kapanır.
 
@@ -290,7 +290,12 @@ Yönetici parolayı sıfırladığında kişinin tüm panel oturumları kapanır
    atama da değişebilir. Eski minimum commit ayarı artık kullanılmaz.
 4. Repolarda, sunucularda ve imajlarda *Sorumlular* penceresinden bir veya
    daha çok kişiyi elle seçebilirsiniz. Kaydedilen seçim mevcut ekibin yerini alır.
-   Bir repodaki son otomatik sorumluyu kaldırırsanız otomatik atama kilitlenir.
+   Elle atanan sorumlular korunur. Otomatik modda sorumlusuz kalan repolar bir sonraki eşleştirmede yeniden değerlendirilir.
+
+Varlık listelerinden yöneticiler paneldeki repo, sunucu ve imaj kayıtlarını silebilir.
+Silme, kaynağın paneldeki bulgularını ve tarama geçmişini kaldırır. Repo ve sunucu
+atamaları da temizlenir. İmaj atamaları imaj adına bağlı olduğu için diğer sürümler
+için korunur. Repo veya imaj kaynakta görünüyorsa otomatik keşif tekrar ekleyebilir.
 
 *Varlıklar → Sunucular → Sunucu ekle* formunda SSH parolası gerekmez.
 [Toplayıcı kurulumunu](../deploy/host-collector/INSTALL.md) ve

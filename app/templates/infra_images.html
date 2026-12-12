@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import assets_nav %}
+{% from "_macros.html" import asset_delete, assets_nav %}
 {% block content %}
 <div class="page-header"><h2>{{ _("Varlıklar") }}</h2></div>
 {{ assets_nav("/infra/images") }}
@@ -8,7 +8,7 @@
   <thead><tr>
     <th>{{ _("İmaj") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Çalışan") }}</th>
     <th>{{ _("Açık bulgu") }}</th><th>{{ _("Durum") }}</th>
-  </tr></thead>
+{% if user.role == "admin" %}<th></th>{% endif %}</tr></thead>
   <tbody>
     {% for i in images %}
     {% set c = counts.get(i.digest) %}
@@ -34,9 +34,10 @@
         {% if i.eosl %}<span class="badge badge-warning" title="{{ _('İşletim sistemi sürümü destek ömrünü doldurmuş: sonuçlar eksik olabilir') }}">{{ _("EOL") }}</span>{% endif %}
         {% if i.last_matched_at %}<span class="muted ts">{{ i.last_matched_at | ts }}</span>{% endif %}
       </div></td>
+      {% if user.role == "admin" %}<td class="cell-actions">{{ asset_delete("image", i.digest, (names[0] ~ " · " if names else "") ~ i.digest[:19], csrf_token) }}</td>{% endif %}
     </tr>
     {% else %}
-    <tr><td colspan="5">{{ _("Henüz imaj yok.") }}</td></tr>
+    <tr><td colspan="{{ 6 if user.role == 'admin' else 5 }}">{{ _("Henüz imaj yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

@@ -66,7 +66,7 @@
     {% endif %}
   </div>
   <nav class="view-tabs" aria-label="{{ _('Durum') }}">
-    {% for key, label in (("all", _("Tümü")), ("suggest", _("Öneri bekleyen")), ("no_match", _("Eşleşme yok")), ("manual", _("Elle atanmış / kilitli")), ("no_data", _("Veri bekleyen"))) %}
+    {% for key, label in (("all", _("Tümü")), ("suggest", _("Öneri bekleyen")), ("no_match", _("Eşleşme yok")), ("manual", _("Elle atanmış")), ("no_data", _("Veri bekleyen"))) %}
     <a class="view-tab{% if tab == key %} active{% endif %}" href="{{ url_with(tab=(key if key != 'all' else none), notice=none) }}"{% if tab == key %} aria-current="true"{% endif %}>{{ label }}<span class="count">{{ counts[key] | num }}</span></a>
     {% endfor %}
   </nav>
@@ -93,7 +93,6 @@
             <div class="hint">{% for c in p.candidates %}{{ c.user.username }} ({{ c.login }}, {{ _("%(n)s commit", n=c.contributions | num) }}){% if not loop.last %}, {% endif %}{% endfor %}</div>
           {% elif p.status == "inactive" %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>
           {% elif p.status == "manual" %}<span class="badge badge-neutral">{{ _("Elle atanmış") }}</span>
-          {% elif p.status == "locked" %}<span class="badge badge-ACCEPTED_RISK">{{ _("Kilitli") }}</span> <span class="hint">{{ _("otomatik atama kapalı") }}</span>
           {% elif p.status == "no_data" %}<span class="badge badge-neutral">{{ _("Veri bekleniyor") }}</span>
           {% else %}<span class="badge badge-danger">{{ _("Eşleşme yok") }}</span>
             <div class="hint">{% if p.top_unmapped %}{{ _("%(login)s eşleşmemiş", login=p.top_unmapped) }}{% else %}{{ _("Etkin bir kullanıcı eşleşmedi.") }}{% endif %}</div>
@@ -108,10 +107,6 @@
             <button class="btn" type="submit">{{ _("Uygula") }}</button>
           </form>
           {% endif %}
-          {% if p.repo.is_active %}<form method="post" action="/owners/repos/{{ p.repo.github_repo_id }}/lock" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="tab" value="{{ tab }}">
-            <button class="btn btn-ghost" type="submit" title="{{ _('Kilitliyken otomatik atama bu repoyu değiştirmez') }}">{% if p.status == "locked" %}{{ _("Kilidi aç") }}{% else %}{{ _("Kilitle") }}{% endif %}</button>
-          </form>{% endif %}
           </div>
         </td>
       </tr>

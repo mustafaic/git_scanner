@@ -359,7 +359,10 @@ def test_admin_deletes_user_with_tokens_and_sessions_but_not_self_or_last_admin(
     session.add(ApiToken(user_id=victim_id, name="t", token_hash="nr-hash-1", scope="read"))
     session.commit()
     page = admin.get("/users").text
-    assert ">Kilit<" not in page and f'action="/users/{victim_id}/delete"' in page and "btn-warning-outline" in page
+    assert ">Kilit<" not in page and f'action="/users/{victim_id}/delete"' in page
+    assert 'class="popover row-menu"' in page
+    assert f'class="menu-option is-warning" data-modal-open="deactivate-user-{victim_id}"' in page
+    assert f'class="menu-option is-danger" data-modal-open="delete-user-{victim_id}"' in page
 
     token = _csrf(admin, "/users")
     r = admin.post(f"/users/{victim_id}/delete", data={"csrf_token": token}, follow_redirects=False)
