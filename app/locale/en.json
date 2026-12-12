@@ -1780,5 +1780,10 @@
  "%(name)s panelden silinsin mi?": "Remove %(name)s from the panel?",
  "Repo kaydı, tarama geçmişi, bulgular, atamalar ve repoya özel token silinir. GitHub’daki repo korunur. Otomatik keşif repoyu tekrar ekleyebilir.": "The repository record, scan history, findings, assignments and repository-specific token will be deleted. The GitHub repository is unaffected. Discovery may add it again.",
  "İmajı sil": "Delete image",
- "Yalnızca bu imaj sürümünün kaydı, tarama geçmişi ve bulguları silinir. Registry ve çalışan konteynerler etkilenmez. Keşif sırasında imaj tekrar eklenebilir.": "Only this image version, its scan history and findings will be removed from the panel. The registry and running containers are unaffected. Discovery may add the image again."
+ "Yalnızca bu imaj sürümünün kaydı, tarama geçmişi ve bulguları silinir. Registry ve çalışan konteynerler etkilenmez. Keşif sırasında imaj tekrar eklenebilir.": "Only this image version, its scan history and findings will be removed from the panel. The registry and running containers are unaffected. Discovery may add the image again.",
+ "Şu anki liste (filtreler uygulanır)": "Current list (filters applied)",
+ "Tüm liste (filtresiz)": "Whole list (no filters)",
+ "Yapay zeka için": "For AI",
+ "Giderme brifi (.md)": "Remediation brief (.md)",
+ "Adları gizli brif (.md)": "Brief with names hidden (.md)"
 }

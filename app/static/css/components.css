@@ -530,6 +530,7 @@ a.menu-option { text-decoration: none; }
 .menu-heading + .menu-option { margin-top: 0; }
 .menu-panel .menu-heading:not(:first-child) { margin-top: 0.3rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
 .export-menu > summary.btn { gap: 0.4rem; }
+.menu-panel .menu-heading.menu-note { font-weight: 400; }
 
 /* ---- Acilir form karti (ör. "Repo ekle"): liste once gorunur, form istenince acilir ---- */
 details.disclosure > summary {
@@ -563,7 +564,11 @@ details.disclosure > summary + * { margin-top: var(--space-3); }
 .card-row > .text > * + * { margin-top: 0.25rem; }
 
 /* ---- Onay penceresi (native <dialog>) ---- */
-html:has(dialog:modal), body:has(dialog:modal) { overflow: hidden; overscroll-behavior: none; }
+/* Sayfa kilidi YALNIZ <html>'de: body'ye overflow:hidden verilirse body kendi kaydirma kutusu olur ve
+   `position: sticky` sidebar viewport'a degil body'ye baglanip modal acilinca yukari kayar (2026-12-12).
+   scrollbar-gutter: kaydirma cubugu kaybolunca sayfa genisligi/yerlesimi oynamasin. */
+html { scrollbar-gutter: stable; }
+html:has(dialog:modal) { overflow: hidden; overscroll-behavior: none; }
 dialog.modal {
   overscroll-behavior: contain;
   border: 1px solid var(--border-strong);

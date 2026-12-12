@@ -110,30 +110,29 @@
 </nav>
 {%- endmacro %}
 
-{# Liste sayfalarinin tek "Disa aktar" menusu: bu listenin CSV/JSON'u + (bulgu
-   sayfalarinda) tum kaynaklarin tek dosyasi. Iki ayri buton + alt satirdaki
-   link yerine tek, etiketli bir menu (daha az gorsel gurultu). #}
+{# Liste sayfalarinin tek "Disa aktar" menusu: ekrandaki liste (filtre/siralama dahil) ya da tum liste
+   (CSV/JSON) + yapay zeka brifi. #}
 {% macro export_menu(limit, brief_href="") -%}
 <details class="popover export-menu">
   <summary class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>{{ _("Dışa aktar") }}</summary>
   <div class="popover-panel menu-panel">
-    <p class="menu-heading">{{ _("Filtrelenmiş sonuçlar") }} · {{ _("En fazla %(limit)s kayıt", limit=limit | num) }}</p>
-    <a class="menu-option" href="{{ download_href("csv") }}">{{ _("CSV olarak indir") }}</a>
-    <a class="menu-option" href="{{ download_href("json") }}">{{ _("JSON olarak indir") }}</a>
-    <p class="menu-heading">{{ _("Tüm kaynaklar (repo, imaj, sunucu)") }}</p>
-    <p class="menu-heading">{{ _("Açık bulgular · En fazla %(limit)s kayıt", limit=20000 | num) }}</p>
-    <a class="menu-option" href="/infra/all-findings/export.csv">{{ _("CSV olarak indir") }}</a>
-    <a class="menu-option" href="/infra/all-findings/export.json">{{ _("JSON olarak indir") }}</a>
+    <p class="menu-heading">{{ _("Şu anki liste (filtreler uygulanır)") }}</p>
+    <a class="menu-option" href="{{ download_href("csv") }}">CSV</a>
+    <a class="menu-option" href="{{ download_href("json") }}">JSON</a>
+    <p class="menu-heading">{{ _("Tüm liste (filtresiz)") }}</p>
+    <a class="menu-option" href="{{ download_href("csv", everything=True) }}">CSV</a>
+    <a class="menu-option" href="{{ download_href("json", everything=True) }}">JSON</a>
     {% if brief_href %}{{ brief_options(brief_href) }}{% endif %}
+    <p class="menu-heading menu-note">{{ _("En fazla %(limit)s kayıt", limit=limit | num) }}</p>
   </div>
 </details>
 {%- endmacro %}
 
 {# Yapay zeka icin giderme brifi (app/remediation_brief.py): prompt + gruplanmis duzeltme listesi, .md dosyasi. #}
 {% macro brief_options(href) -%}
-    <p class="menu-heading">{{ _("Yapay zeka için giderme brifi") }}</p>
-    <a class="menu-option" href="{{ href }}" title="{{ _('Açıkların nasıl kapatılacağını planlaması için bir yapay zeka aracına verilecek Markdown dosyası') }}">{{ _("Markdown indir (.md)") }}</a>
-    <a class="menu-option" href="{{ href }}&mask=1" title="{{ _('Repo, sunucu ve imaj adları takma adla değiştirilir') }}">{{ _("Adları gizleyerek indir (.md)") }}</a>
+    <p class="menu-heading">{{ _("Yapay zeka için") }}</p>
+    <a class="menu-option" href="{{ href }}" title="{{ _('Açıkların nasıl kapatılacağını planlaması için bir yapay zeka aracına verilecek Markdown dosyası') }}">{{ _("Giderme brifi (.md)") }}</a>
+    <a class="menu-option" href="{{ href }}&mask=1" title="{{ _('Repo, sunucu ve imaj adları takma adla değiştirilir') }}">{{ _("Adları gizli brif (.md)") }}</a>
 {%- endmacro %}
 
 {# Detay sayfalari icin tek basina brif menusu. #}

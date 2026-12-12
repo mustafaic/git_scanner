@@ -73,8 +73,11 @@ def request_target(request: Request) -> str:
     return request.url.path + ("?" + query if query else "")
 
 
-def download_href(extension: str) -> str:
+def download_href(extension: str, everything: bool = False) -> str:
+    """Export URL of the current list. `everything` drops every filter, so the whole list is downloaded."""
     request = _current_request.get()
+    if everything:
+        return f"{request.url.path}/export.{extension}"
     params = dict(request.query_params)
     params.pop("page", None)
     params["filtered"] = "1"
