@@ -123,10 +123,9 @@
     <div class="account">
       {{ prefs() }}
       <div class="account-identity">
-      {% if user.avatar_version %}{{ avatar(user) }}{% endif %}
       <details class="popover account-menu">
         <summary class="account-row" aria-label="{{ _('Hesap menüsü') }}">
-          {% if not user.avatar_version %}{{ avatar(user) }}{% endif %}
+          {{ avatar(user) }}
           <span class="who-meta">
             <span class="who-name">{{ user.full_name or user.username }}</span>
             <span class="who-role">{% if user.role == "admin" %}{{ _("Yönetici") }}{% elif user.role == "viewer" %}{{ _("Görüntüleyici") }}{% else %}{{ user.role }}{% endif %}</span>

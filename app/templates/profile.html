@@ -8,7 +8,7 @@
   </div>
 </div>
 <div class="card profile-identity">
-  {{ avatar(target) }}
+  {{ avatar(target, true) }}
   <div><h3>{{ target.full_name or target.username }}</h3>
     <div class="muted">{{ target.username }} · {{ _("Yönetici") if target.role == "admin" else _("Görüntüleyici") }}</div>
     {% if target.email and (self_view or user.role == "admin") %}<div>{{ target.email }}</div>{% endif %}

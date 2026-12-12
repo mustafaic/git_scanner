@@ -1,4 +1,4 @@
-"""SMTP ayarini dener: sunucu config'indeki ayarlarla tek bir test e-postasi gonderir.
+"""SMTP ayarini dener: panelden girilen (yoksa sunucu config'indeki) ayarlarla tek bir test e-postasi gonderir.
 
   docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_test_email.py --to ad@sirket.com.tr
 
@@ -15,7 +15,9 @@ from typing import List, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.config import load_settings  # noqa: E402
-from core.notifications import parse_domains, send_email, smtp_from_config, split_recipients  # noqa: E402
+from core.db import init_engine, session_scope  # noqa: E402
+from core.notifications import effective_smtp, parse_domains, send_email, split_recipients  # noqa: E402
+from core.settings_store import SMTP_KEY, get_setting  # noqa: E402
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -23,9 +25,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--to", required=True)
     args = parser.parse_args(argv)
     config = load_settings()
-    smtp = smtp_from_config(config)
+    init_engine(config.database_url)
+    with session_scope() as session:
+        smtp = effective_smtp(config, get_setting(session, SMTP_KEY, default={}))
     if smtp is None:
-        print("SMTP kapali ya da eksik: SMTP_HOST, SMTP_FROM_ADDRESS ve (varsa) parola dosyasini denetleyin.", file=sys.stderr)
+        print("SMTP kapali ya da eksik: panelde Bildirimler > E-posta > Kanal ayarlari (ya da SMTP_HOST, SMTP_FROM_ADDRESS) ve parolayi denetleyin.", file=sys.stderr)
         return 2
     if not split_recipients([args.to], parse_domains(config.smtp_allowed_recipient_domains))[0]:
         print("Alici SMTP_ALLOWED_RECIPIENT_DOMAINS icinde degil (bos liste = hicbir alici).", file=sys.stderr)

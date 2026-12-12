@@ -16,6 +16,14 @@ SLA_DAYS_KEY = "sla_days"
 NOTIFICATIONS_KEY = "notifications"
 VIEWER_TRIGGER_KEY = "viewer_manual_trigger"
 TEAMS_KEY = "teams"
+# Panelden girilen e-posta sunucusu (Bildirimler > E-posta > Kanal ayarlari). Dolu ise env'deki SMTP_* ayarlarinin
+# yerine gecer; bos ise env kullanilir. security: "starttls" (587/25) | "ssl" (bastan TLS, 465) | "none" (sifresiz,
+# yalniz kimliksiz ic relay). password_encrypted: Fernet token -- DUZ METIN PAROLA BURADA ASLA TUTULMAZ.
+SMTP_KEY = "smtp"
+SMTP_SECURITY = ("starttls", "ssl", "none")
+DEFAULT_SMTP: dict[str, Any] = {
+    "host": "", "port": 587, "security": "starttls", "username": "", "password_encrypted": None, "from_address": "",
+}
 # V3-3 S7: kill-switch -- {"stopped": bool, "by": str, "at": iso}. stopped=True iken executor HICBIR SSH baglantisi kurmaz.
 HOST_KILL_SWITCH_KEY = "host_scan_kill_switch"
 # Admin panelden ayarlanabilir sunucu tarama zamanlamasi (kullanici istegi: "saat kacta

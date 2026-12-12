@@ -29,7 +29,7 @@ from core.models import ApiToken, Host, HostFindingEvent, Repository, Session as
 from core.notifications import SmtpSettings, TeamsSettings  # noqa: E402
 
 PASSWORD = "Sifre-123456!"
-SETTING_KEYS = ("notifications", "teams", "notification_rules", "host_schedule", "scan_schedule", "panel_url")
+SETTING_KEYS = ("notifications", "teams", "smtp", "notification_rules", "host_schedule", "scan_schedule", "panel_url")
 
 
 @pytest.fixture()
@@ -453,3 +453,56 @@ def test_pat_repos_are_polled_without_a_github_app_and_count_as_checked(session,
         session.execute(text("DELETE FROM jobs WHERE idempotency_key = 't-pat-881'"))
         session.execute(text("DELETE FROM repo_credentials WHERE github_repo_id = ANY(:i)"), {"i": list(ids)})
         session.commit()
+
+
+# --- E-posta sunucusu panelden (2026-12-12) -----------------------------------------------------------------
+
+def test_smtp_server_is_set_from_the_panel_validated_and_used_by_the_orchestrator(session, monkeypatch, tmp_path):
+    from core.config import load_settings
+    from core.notifications import effective_smtp
+
+    client = _client(session)
+    token = _csrf(client, "/notifications")
+    form = {"csrf_token": token, "smtp_host": "smtp.sirket.local", "smtp_port": "465", "smtp_security": "ssl",
+            "smtp_username": "", "smtp_password": "", "smtp_from_address": "stackguard@sirket.com.tr"}
+
+    for bad in ({"smtp_host": "bad host;"}, {"smtp_port": "70000"}, {"smtp_security": "x"},
+                {"smtp_from_address": "not-an-address"}, {"smtp_security": "none", "smtp_username": "u", "smtp_password": "p"},
+                {"smtp_username": "kullanici"}):  # kullanici adi var, parola yok
+        assert client.post("/settings/smtp", data={**form, **bad}).status_code == 400, bad
+    assert _setting(session, "smtp") is None
+
+    assert client.post("/settings/smtp", data=form).status_code == 200
+    saved = _setting(session, "smtp")
+    assert saved["host"] == "smtp.sirket.local" and saved["port"] == 465 and saved["password_encrypted"] is None
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    built = effective_smtp(load_settings(), saved)
+    assert (built.host, built.port, built.implicit_tls, built.use_tls, built.username) == (
+        "smtp.sirket.local", 465, True, False, None)
+    assert "smtp.sirket.local" in client.get("/notifications").text
+
+    assert client.post("/settings/smtp", data={**form, "smtp_host": "", "smtp_from_address": ""}).status_code == 200
+    assert _setting(session, "smtp")["host"] == ""
+    assert effective_smtp(load_settings(), _setting(session, "smtp")) is None  # panel ayari yok, env de bos
+
+
+def test_smtp_password_is_stored_encrypted_and_never_shown(tmp_path):
+    from core.backup_crypto import encrypt_bytes
+    from core.config import Settings
+    from core.notifications import effective_smtp
+    from cryptography.fernet import Fernet
+
+    key = Fernet.generate_key()
+    key_file = tmp_path / "teams_key"
+    key_file.write_bytes(key)
+    config = Settings(database_url="postgresql://unused", teams_encryption_key_path=str(key_file))
+    stored = {"host": "smtp.sirket.local", "port": 587, "security": "starttls", "username": "svc",
+              "password_encrypted": encrypt_bytes(b"gizli-parola-001", key).decode("ascii"),
+              "from_address": "stackguard@sirket.com.tr"}
+    built = effective_smtp(config, stored)
+    assert built.password == "gizli-parola-001" and built.use_tls and not built.implicit_tls
+    assert "gizli-parola-001" not in str(stored)
+    # Anahtar yok / bozuk token = e-posta kapali (sessizce env'e dusulmez)
+    assert effective_smtp(Settings(database_url="postgresql://unused"), stored) is None
+    assert effective_smtp(config, {**stored, "password_encrypted": "bozuk"}) is None
+

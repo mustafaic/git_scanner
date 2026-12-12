@@ -1,7 +1,8 @@
 """Bildirimler (2026-12-06): hangi olayda hangi kanala ne gittigini HERKES gorur, ayarlari yalniz admin degistirir.
 
-E-posta: SMTP sunucu parametreleri sunucu config'inde (orchestrator env) kalir; burada yalniz ac/kapat, alici
-listesi ve olay secimi. Teams: webhook URL'si SIFRELI saklanir (docs/THREAT_MODEL.md 9). Gunluk ozet saati
+E-posta: SMTP sunucusu panelden girilebilir (`/settings/smtp`, parola SIFRELI saklanir); girilmezse sunucu
+config'indeki (orchestrator env) SMTP_* ayarlari kullanilir. Burada ayrica ac/kapat, alici listesi ve olay secimi.
+Izinli alici alan adlari yine yalniz sunucu config'indedir (panelden degistirilemez). Teams: webhook URL'si SIFRELI saklanir (docs/THREAT_MODEL.md 9). Gunluk ozet saati
 gosterim diliminde (Turkiye saati) girilir, `send_hour_utc` olarak saklanir. Form adresleri eski Ayarlar
 sayfasindakiyle ayni (`/settings/...`). `_settings` app/routes_settings.py ile ORTAK nesnedir."""
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
@@ -30,11 +32,12 @@ from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_
 from core.digest import build_digest, digest_counts
 from core.digest_report import XLSX_MEDIA_TYPE, digest_list_filename, digest_list_xlsx
 from core.models import SystemHeartbeat, User
-from core.notifications import parse_domains, send_teams_message, split_recipients
+from core.notifications import parse_domains, send_teams_message, smtp_stored_complete, split_recipients
 from core.schedule import DIGEST_INTERVAL_CHOICES, effective_digest_interval_hours, with_current
 from core.settings_store import (
-    DEFAULT_DIGEST_SCHEDULE, DEFAULT_NOTIFICATIONS, DEFAULT_TEAMS, DIGEST_SCHEDULE_KEY, EMAIL_FORMATS,
-    NOTIFICATIONS_KEY, NOTIFICATION_EVENTS, NOTIFICATION_RULES_KEY, NOTIFICATION_SCOPES, PANEL_URL_KEY, TEAMS_KEY,
+    DEFAULT_DIGEST_SCHEDULE, DEFAULT_NOTIFICATIONS, DEFAULT_SMTP, DEFAULT_TEAMS, DIGEST_SCHEDULE_KEY, EMAIL_FORMATS,
+    NOTIFICATIONS_KEY, NOTIFICATION_EVENTS, NOTIFICATION_RULES_KEY, NOTIFICATION_SCOPES, PANEL_URL_KEY, SMTP_KEY,
+    SMTP_SECURITY, TEAMS_KEY,
     effective_panel_url, get_setting, notification_rules, parse_cvss_threshold, set_setting,
 )
 
@@ -93,6 +96,13 @@ SCOPE_LABELS = {
     "all": N_("Tüm kritik bulgular"),
     "patchable": N_("Yalnız yaması yayımlanmış olanlar"),
 }
+SMTP_SECURITY_LABELS = {
+    "starttls": N_("STARTTLS (genellikle 587 ya da 25)"),
+    "ssl": N_("Baştan TLS / SSL (genellikle 465)"),
+    "none": N_("Şifresiz (yalnız kimlik doğrulamasız iç sunucu)"),
+}
+_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+_FROM_RE = re.compile(r"^[^@\s<>\"',;]{1,64}@[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\.[A-Za-z]{2,}$")
 EMAIL_FORMAT_LABELS = {
     "text": N_("Yalnız özet metni"),
     "both": N_("Özet metni + açık listesi eki (Excel)"),
@@ -222,12 +232,14 @@ def _channel_states(db: DbSession, notifications: dict, teams: dict) -> Dict[str
     orch = db.get(SystemHeartbeat, "orchestrator")
     smtp_known = orch is not None and "smtp_configured" in (orch.detail or {})
     smtp_ok = bool((orch.detail or {}).get("smtp_configured")) if smtp_known else None
+    if smtp_stored_complete(get_setting(db, SMTP_KEY)):
+        smtp_ok = True
     domains = parse_domains(_settings.smtp_allowed_recipient_domains)
     recipients = [r for r in notifications.get("recipients") or [] if r]
     allowed = split_recipients(recipients, domains)[0] if domains else []
     email_problems: List[str] = []
     if smtp_ok is False:
-        email_problems.append(N_("Sunucuda SMTP yapılandırılmamış."))
+        email_problems.append(N_("E-posta sunucusu (SMTP) tanımlı değil: aşağıdaki Kanal ayarlarından girin."))
     if not domains:
         email_problems.append(N_("Sunucuda izinli alıcı alan adı (SMTP_ALLOWED_RECIPIENT_DOMAINS) tanımlı değil."))
     if not allowed:
@@ -243,6 +255,15 @@ def _channel_states(db: DbSession, notifications: dict, teams: dict) -> Dict[str
         "teams": {"on": bool(teams.get("enabled")), "problems": teams_problems,
                   "webhook_configured": bool(teams.get("webhook_url_encrypted"))},
     }
+
+
+def _smtp_view(db: DbSession) -> Dict[str, Any]:
+    """Forma gosterilecek e-posta sunucusu ayari (parola ASLA donmez: yalniz kayitli olup olmadigi)."""
+    stored = {**DEFAULT_SMTP, **(get_setting(db, SMTP_KEY) or {})}
+    return {"host": stored["host"], "port": stored["port"], "security": stored["security"],
+            "username": stored["username"], "from_address": stored["from_address"],
+            "password_configured": bool(stored["password_encrypted"]), "stored": smtp_stored_complete(stored),
+            "env": bool(_settings.smtp_host and _settings.smtp_from_address)}
 
 
 def _notifications_context(db: DbSession, user: Optional[User] = None) -> dict:
@@ -274,6 +295,8 @@ def _notifications_context(db: DbSession, user: Optional[User] = None) -> dict:
         "notifications": notifications,
         "teams": {**teams, "events": teams_events, "webhook_configured": bool(teams.get("webhook_url_encrypted"))},
         "teams_crypto_ready": _settings.teams_encryption_key_path is not None,
+        "smtp": _smtp_view(db),
+        "smtp_security_labels": SMTP_SECURITY_LABELS,
         "channels": channels,
         "events": events,
         "mail_domains": channels["email"]["domains"],
@@ -359,6 +382,71 @@ def update_notifications(
     record_audit(db, user, "settings_notifications_updated", "settings", NOTIFICATIONS_KEY,
                  {"email_enabled": email_enabled, "recipient_count": len(recipient_list), "events": events})
     return _page(request, db, user, flash_ok=_("E-posta bildirim ayarları kaydedildi."))
+
+
+def _encrypt_smtp_password(password: str) -> str:
+    key = _teams_fernet_key()
+    if key is None:
+        raise RuntimeError("teams_encryption_key_path yapilandirilmamis")
+    return encrypt_bytes(password.encode("utf-8"), key).decode("ascii")
+
+
+@router.post("/settings/smtp")
+def update_smtp(
+    request: Request,
+    smtp_host: str = Form(""),
+    smtp_port: str = Form("587"),
+    smtp_security: str = Form("starttls"),
+    smtp_username: str = Form(""),
+    smtp_password: str = Form(""),
+    smtp_from_address: str = Form(""),
+    db: DbSession = Depends(get_db),
+    user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    """E-posta sunucusu. Sunucu ve gonderen adresi BOSSA panel ayari silinir (sunucu config'indeki SMTP_* gecerli
+    olur). Parola bos birakilirsa kayitli parola korunur; kullanici adi bos birakilirsa parola da silinir."""
+    existing = {**DEFAULT_SMTP, **(get_setting(db, SMTP_KEY) or {})}
+    host, from_address = smtp_host.strip(), smtp_from_address.strip()
+    username, password = smtp_username.strip(), smtp_password
+    if not host and not from_address:
+        set_setting(db, SMTP_KEY, dict(DEFAULT_SMTP), updated_by_user_id=user.id)
+        record_audit(db, user, "settings_smtp_cleared", "settings", SMTP_KEY, {})
+        return _page(request, db, user, flash_ok=_("E-posta sunucusu ayarı kaldırıldı (sunucu yapılandırması geçerli)."))
+
+    def fail(message: str):
+        return _page(request, db, user, status_code=400, error=message)
+
+    if not host or not _HOST_RE.fullmatch(host):
+        return fail(_("Sunucu adresi geçersiz (ör. smtp.sirket.local)."))
+    try:
+        port = int(smtp_port.strip())
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        return fail(_("Port 1-65535 arasında olmalı."))
+    if smtp_security not in SMTP_SECURITY:
+        return fail(_("Geçersiz bağlantı güvenliği seçimi."))
+    if not _FROM_RE.fullmatch(from_address):
+        return fail(_("Gönderen adresi geçersiz (ör. stackguard@sirket.com.tr)."))
+    if any(ch in username for ch in "\r\n") or len(username) > 256 or len(password) > 1024:
+        return fail(_("Kullanıcı adı ya da parola geçersiz."))
+    password_encrypted = existing.get("password_encrypted") if username else None
+    if username and smtp_security == "none":
+        return fail(_("Kimlik doğrulama şifresiz bağlantıda kullanılamaz: STARTTLS ya da SSL seçin."))
+    if username and password:
+        if _settings.teams_encryption_key_path is None:
+            return fail(_("Sunucuda TEAMS_ENCRYPTION_KEY_PATH yapılandırılmamış -- parola kaydedilemez."))
+        password_encrypted = _encrypt_smtp_password(password)
+    if username and not password_encrypted:
+        return fail(_("Kullanıcı adı girildi: parola da gerekli."))
+    value = {"host": host, "port": port, "security": smtp_security, "username": username,
+             "password_encrypted": password_encrypted, "from_address": from_address}
+    set_setting(db, SMTP_KEY, value, updated_by_user_id=user.id)
+    record_audit(db, user, "settings_smtp_updated", "settings", SMTP_KEY,
+                 {"host": host, "port": port, "security": smtp_security, "username_set": bool(username),
+                  "password_set": bool(password_encrypted), "from_address": from_address})
+    return _page(request, db, user, flash_ok=_("E-posta sunucusu ayarları kaydedildi."))
 
 
 @router.post("/settings/teams")

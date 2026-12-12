@@ -480,8 +480,10 @@ def test_profile_upload_password_and_session_revocation(db):
     assert Image.open(BytesIO(client.get(large_path).content)).size == (180, 320)
     _user(db, "observer")
     viewer = _login("observer")
-    for location in ("/users", f"/users/{person.id}/profile"):
-        assert large_path in viewer.get(location).text
+    # Buyutme yalniz kullanicinin kendi profil sayfasinda; listede/menude kucuk resim, buyutme baglantisi yok.
+    assert large_path in viewer.get(f"/users/{person.id}/profile").text
+    listing = viewer.get("/users").text
+    assert large_path not in listing and f"{path}?v=" in listing and "avatar-zoom" not in listing
     assert viewer.get(large_path).content == client.get(large_path).content
     # The pre-0023 thumbnail remains usable without a stored large photo.
     person.avatar_large = None

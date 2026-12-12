@@ -53,10 +53,11 @@ from core.notifications import (
     EVENT_DAILY_DIGEST,
     SmtpSettings,
     TeamsSettings,
+    effective_smtp,
     parse_domains,
     record_and_maybe_send,
     record_and_maybe_send_teams,
-    smtp_from_config,
+    smtp_configured,
     split_recipients,
 )
 from core.repo_scan_policy import (
@@ -71,6 +72,7 @@ from core.settings_store import (
     DIGEST_SCHEDULE_KEY,
     GITHUB_KEY,
     NOTIFICATIONS_KEY,
+    SMTP_KEY,
     TEAMS_KEY,
     get_setting,
     notification_rules,
@@ -241,7 +243,7 @@ def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Au
     notif = get_setting(session, NOTIFICATIONS_KEY, default={}) or {}
     if not notif.get("email_enabled"):
         return None, []
-    smtp_settings = smtp_from_config(settings)
+    smtp_settings = effective_smtp(settings, get_setting(session, SMTP_KEY, default={}))
     if smtp_settings is None:
         return None, []
     domains = parse_domains(settings.smtp_allowed_recipient_domains)
@@ -484,7 +486,7 @@ def _claim_loop_tick() -> bool:
         # otomatik commit yoklamasinin (GitHub App gerekir) calisip calismadigini buradan okur -- SMTP/App kimligi
         # app'e verilmez. Yalniz var/yok; adres/kimlik YAZILMAZ.
         _write_heartbeat(session, "orchestrator", {
-            "smtp_configured": bool(settings.smtp_host and settings.smtp_from_address),
+            "smtp_configured": smtp_configured(settings, get_setting(session, SMTP_KEY, default={})),
             "github_app": _auth is not None,
         })
         QUEUE_LENGTH.labels(job_type="repo_check").set(count_pending_jobs(session, "repo_check"))

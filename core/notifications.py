@@ -4,8 +4,8 @@ bulgulari hicbir zaman bildirim uretmez" kurallari BURADA (karar
 fonksiyonlarinda) uygulanir; caglıran taraf (orchestrator) sadece bu
 fonksiyonlarin sonucuna gore hareket eder.
 
-GUVENLIK: SMTP sifresi core/config.py'den (env/Docker secret) okunur,
-DB'ye ASLA yazilmaz; register_secret ile loglama maskeleme listesine
+GUVENLIK: SMTP sifresi core/config.py'den (env/Docker secret) ya da panelden girildiyse DB'den SIFRELI
+(Fernet) okunur, duz metin ASLA saklanmaz; register_secret ile loglama maskeleme listesine
 eklenir (core/auth.py ile ayni desen)."""
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import httpx
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from core.backup_crypto import InvalidToken, decrypt_bytes, load_fernet_key
 from core.logging_setup import register_secret
 from core.models import NotificationLog
 
@@ -112,6 +113,44 @@ def smtp_from_config(config: Any) -> Optional[SmtpSettings]:
         host=config.smtp_host, port=config.smtp_port, use_tls=config.smtp_use_tls,
         from_address=config.smtp_from_address, username=config.smtp_username or None, password=password or None,
         implicit_tls=config.smtp_implicit_tls, ca_file=config.smtp_ca_file or None,
+    )
+
+
+def smtp_stored_complete(stored: Optional[Dict[str, Any]]) -> bool:
+    return bool(stored and stored.get("host") and stored.get("from_address"))
+
+
+def smtp_configured(config: Any, stored: Optional[Dict[str, Any]]) -> bool:
+    """Panelden girilen ya da env'deki SMTP ayari tam mi (parola okunabilirligine bakmaz)."""
+    return smtp_stored_complete(stored) or bool(config.smtp_host and config.smtp_from_address)
+
+
+def effective_smtp(config: Any, stored: Optional[Dict[str, Any]]) -> Optional[SmtpSettings]:
+    """Panelden girilen e-posta sunucusu (DB, parola SIFRELI) doluysa o; degilse env (`smtp_from_config`).
+    Sifreleme anahtari Teams webhook ile ayni dosya (TEAMS_ENCRYPTION_KEY_PATH). Okunamayan parola = e-posta
+    kapali (sessizce env'e dusulmez: yanlis sunucuya kimlik gitmesin)."""
+    if not smtp_stored_complete(stored):
+        return smtp_from_config(config)
+    password: Optional[str] = None
+    if stored.get("password_encrypted"):
+        if not config.teams_encryption_key_path:
+            LOG.error("Panelden girilen SMTP parolasi var ama TEAMS_ENCRYPTION_KEY_PATH yok (e-posta devre disi)")
+            return None
+        try:
+            key = load_fernet_key(config.teams_encryption_key_path)
+            password = decrypt_bytes(stored["password_encrypted"].encode("ascii"), key).decode("utf-8")
+        except (OSError, InvalidToken, ValueError):
+            LOG.error("Panelden girilen SMTP parolasi cozulemedi (e-posta devre disi)")
+            return None
+    username = stored.get("username") or None
+    if username and not password:
+        LOG.error("SMTP kullanici adi var ama parola yok (e-posta devre disi)")
+        return None
+    security = stored.get("security") or "starttls"
+    return SmtpSettings(
+        host=stored["host"], port=int(stored.get("port") or 587), use_tls=security == "starttls",
+        from_address=stored["from_address"], username=username, password=password if username else None,
+        implicit_tls=security == "ssl", ca_file=config.smtp_ca_file or None,
     )
 
 

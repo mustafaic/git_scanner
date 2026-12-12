@@ -1495,20 +1495,11 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 }
 
 .avatar-zoom { display: inline-flex; border-radius: 50%; cursor: pointer; flex: none; }
-.avatar-zoom .who-avatar { border: 0; }
+img.who-avatar { border: 0; object-fit: cover; }
 .avatar-zoom:hover img, .avatar-zoom:focus-visible img { transform: scale(1.09); }
 @media (prefers-reduced-motion: no-preference) {
   .avatar-zoom img { transition: transform 150ms var(--ease); }
 }
-.account-identity { position: relative; }
-.account-identity > .avatar-zoom {
-  position: absolute;
-  z-index: 1;
-  top: 50%;
-  left: .6rem;
-  transform: translateY(-50%);
-}
-.account-identity > .avatar-zoom + .account-menu > summary { padding-left: calc(30px + 1.2rem); }
 dialog.photo-viewer {
   --photo-size: min(520px, 92vw, 88dvh);
   width: var(--photo-size);

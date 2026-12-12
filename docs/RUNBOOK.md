@@ -737,7 +737,13 @@ sertifika kurum içi CA'dan ise CA dosyası (PEM). Yalnız parola ya da kimliksi
 
 ### 17.2 Ayar
 
-`deploy/.env`:
+**Panelden (önerilen):** Bildirimler > E-posta > Kanal ayarları > "E-posta sunucusu (SMTP)": sunucu, port, bağlantı
+güvenliği, gönderen adresi, gerekiyorsa kullanıcı adı ve parola. Parola şifreli saklanır (Teams webhook ile aynı
+anahtar: `TEAMS_ENCRYPTION_KEY_PATH`). Panelde girilen sunucu varsa `.env`'deki `SMTP_*` yerine o kullanılır; sunucu ve
+gönderen adresi boş kaydedilirse panel ayarı silinir ve `.env` geçerli olur. İzinli alıcı alan adları
+(`SMTP_ALLOWED_RECIPIENT_DOMAINS`) ve kurum içi CA (`SMTP_CA_FILE`) güvenlik gereği yalnız `.env`'dedir.
+
+**`.env` ile:** `deploy/.env`:
 
 ```
 SMTP_HOST=mail.sirket.com.tr

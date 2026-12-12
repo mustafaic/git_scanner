@@ -395,13 +395,14 @@
 </nav>
 {%- endmacro %}
 
-{% macro avatar(person) -%}
-{% if person.avatar_version %}
+{% macro avatar(person, zoom=False) -%}
+{% if person.avatar_version and zoom %}
 <a class="avatar-zoom" href="/users/{{ person.id }}/avatar?large=1&amp;v={{ person.avatar_version }}"
    data-photo-name="{{ person.full_name or person.username }}" aria-haspopup="dialog"
    aria-label="{{ _('%(name)s adlı kullanıcının fotoğrafını büyüt', name=person.full_name or person.username) }}">
   <img class="who-avatar" src="/users/{{ person.id }}/avatar?v={{ person.avatar_version }}" alt="">
 </a>
+{% elif person.avatar_version %}<img class="who-avatar" src="/users/{{ person.id }}/avatar?v={{ person.avatar_version }}" alt="">
 {% else %}<span class="who-avatar" aria-hidden="true">{{ (person.full_name or person.username)[:1] }}</span>{% endif %}
 {%- endmacro %}
 

@@ -42,8 +42,31 @@
     <p class="hint">{{ _("Biçim:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
     {% if email.on and email.problems %}<ul class="channel-problems">{% for p in email.problems %}<li>{{ tr(p) }}</li>{% endfor %}</ul>{% endif %}
     {% if is_admin %}
-    <details class="channel-edit" id="email-settings"{% if not email.recipient_count %} open{% endif %}>
+    <details class="channel-edit" id="email-settings"{% if not email.recipient_count or email.smtp_ok is sameas false %} open{% endif %}>
       <summary>{{ _("Kanal ayarları") }}</summary>
+      <h4>{{ _("E-posta sunucusu (SMTP)") }}</h4>
+      <p class="hint">{% if smtp.stored %}{{ _("Panelden girilen sunucu kullanılıyor.") }}{% elif smtp.env %}{{ _("Panelden girilmedi: sunucu yapılandırmasındaki (SMTP_*) ayarlar kullanılıyor.") }}{% else %}{{ _("Henüz e-posta sunucusu tanımlı değil. Bilgi işlemden sunucu adresini, portu ve gönderen adresini isteyin.") }}{% endif %}</p>
+      <form method="post" action="/settings/smtp" class="stack-form"
+            data-confirm="{{ _('E-posta sunucusu ayarları kaydedilsin mi?') }}" data-confirm-body="{{ _('Bildirimler bu sunucu üzerinden gönderilir. Sunucu ve gönderen adresi boş bırakılırsa panel ayarı kaldırılır.') }}" data-confirm-label="{{ _('Kaydet') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="server-fields">
+          <div class="field"><label for="smtp_host">{{ _("SMTP sunucu adresi") }}</label>
+            <input type="text" id="smtp_host" name="smtp_host" value="{{ smtp.host }}" placeholder="smtp.sirket.local" autocomplete="off" spellcheck="false"></div>
+          <div class="field"><label for="smtp_port">{{ _("Port") }}</label>
+            <input type="number" id="smtp_port" name="smtp_port" value="{{ smtp.port }}" min="1" max="65535"></div>
+          <div class="field"><label for="smtp_security">{{ _("Bağlantı güvenliği") }}</label>
+            <select id="smtp_security" name="smtp_security">{% for key, label in smtp_security_labels.items() %}<option value="{{ key }}" {% if smtp.security == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="smtp_from_address">{{ _("Gönderen adresi") }}</label>
+            <input type="email" id="smtp_from_address" name="smtp_from_address" value="{{ smtp.from_address }}" placeholder="stackguard@sirket.com.tr" autocomplete="off"></div>
+          <div class="field"><label for="smtp_username">{{ _("Kullanıcı adı (gerekmiyorsa boş)") }}</label>
+            <input type="text" id="smtp_username" name="smtp_username" value="{{ smtp.username }}" autocomplete="off" spellcheck="false"></div>
+          <div class="field"><label for="smtp_password">{{ _("Parola") }}</label>
+            <input type="password" id="smtp_password" name="smtp_password" autocomplete="new-password" placeholder="{% if smtp.password_configured %}{{ _('değiştirmek için yeni parola yazın (boş bırakılırsa mevcut parola korunur)') }}{% endif %}"></div>
+        </div>
+        <p class="hint">{{ _("Parola şifreli saklanır, kaydedildikten sonra ekranda gösterilmez. Bağlantıyı denemek için: docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_test_email.py --to adres@sirket.com.tr") }}</p>
+        <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Sunucuyu kaydet") }}</button></p>
+      </form>
+      <h4>{{ _("Alıcılar ve açma/kapama") }}</h4>
       {% if not mail_domains %}<div class="flash flash-error">{{ _("Sunucuda SMTP_ALLOWED_RECIPIENT_DOMAINS boş: e-posta gönderilmez. Bkz. RUNBOOK.md §17.") }}</div>{% endif %}
       <form method="post" action="/settings/notifications"
             data-confirm="{{ _('E-posta kanalı ayarları kaydedilsin mi?') }}" data-confirm-body="{{ _('Kanal kapatılırsa hiçbir olay e-postayla gitmez; alıcı listesi değişirse bildirimler yeni listeye gider.') }}" data-confirm-label="{{ _('Kaydet') }}">
